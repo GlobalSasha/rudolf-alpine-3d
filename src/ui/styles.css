@@ -2971,3 +2971,113 @@ body,
     bottom: calc(18px + env(safe-area-inset-bottom));
   }
 }
+
+/* Delivery report */
+.delivery-card, .delivery-skip {
+  pointer-events: auto;
+  font: 700 clamp(12px, 2.45vh, 17px)/1.2 var(--alpine-font);
+  color: #113864;
+  border: 2px solid white;
+  box-shadow: inset 0 2px white, 0 14px 48px #001c5080;
+}
+.delivery-skip {
+  position: absolute;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  right: max(18px, env(safe-area-inset-right));
+  border-radius: 30px;
+  padding: 11px 20px;
+  background: #f3fbffed;
+  cursor: pointer;
+}
+.delivery-card {
+  --gap: clamp(8px, 2vh, 18px);
+  width: min(940px, 100%);
+  border-radius: 28px;
+  padding: var(--gap);
+  display: grid;
+  gap: var(--gap);
+  background: linear-gradient(155deg,#fff 8%,#e0f3ff 70%,#bbdfff);
+}
+.delivery-card header, .delivery-card footer, .delivery-key, [data-role="finish-stats"] > div {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+}
+.delivery-card header { padding-inline: 1%; }
+.delivery-card h2 { font: 900 1.8em/1.1 var(--alpine-font); letter-spacing: -.04em; margin: 0 0 .12em; }
+[data-role="finish-subtitle"] { color: #476688; font-size: .94em; }
+.delivery-stamp { margin-left: auto; display: grid; justify-items: center; gap: .22em; }
+.delivery-stamp b, .delivery-stamp span {
+  border-radius: 2em;
+  padding: .3em .85em;
+  background: #cefaed;
+  color: #006451;
+  border: 1px solid #68dbbd;
+  font-size: .93em;
+}
+.delivery-stamp span { background: #ffecab; border-color: #ffcd57; color: #854402; }
+.delivery-card button {
+  font: 800 1em var(--alpine-font);
+  cursor: pointer;
+  min-height: clamp(40px, 8vh, 58px);
+  border-radius: 32px;
+  border: 1px solid #aecff2;
+  background: linear-gradient(white,#e3f2ff);
+  color: #103c79;
+  box-shadow: 0 3px 0 #92b9e8;
+}
+.delivery-card button:active { transform: translateY(2px); box-shadow: none; }
+.delivery-card header button { font-size: 1.55em; min-height: 36px; width: 36px; }
+.delivery-body { display: grid; grid-template-columns: 1.15fr 1fr; gap: var(--gap); }
+.delivery-map, [data-role="finish-stats"] {
+  display: grid;
+  border-radius: 18px;
+  padding: var(--gap);
+  background: #ffffffcf;
+  box-shadow: 0 2px 6px #123e6a18;
+}
+.delivery-map {
+  color: white;
+  background: radial-gradient(ellipse at 60% 0%, #216ab6, #092b68);
+  grid-template-rows: 1fr auto auto;
+  gap: .55em;
+}
+[data-role="finish-route"] { display: grid; place-items: center; }
+.delivery-map svg { width: 100%; height: clamp(100px, 26vh, 185px); }
+.delivery-key { font-size: .9em; justify-content: space-evenly; gap: 2px; }
+.delivery-key span:first-child, .delivery-key span:last-child { color: #ffe270; }
+.delivery-key span:nth-child(3) { color: #ffaca5; }
+[data-role="finish-medal"] {
+  text-align: center;
+  border-radius: 12px;
+  background: #ffffff1a;
+  color: #ffecaa;
+  padding: .65em .2em;
+}
+[data-role="finish-stats"] { font-variant-numeric: tabular-nums; }
+[data-role="finish-stats"] > div { gap: .55em; min-height: 1.72em; }
+[data-role="finish-stats"] b { margin-left: auto; }
+[data-role="finish-stats"] strong { color: #0061cb; }
+.delivery-total { justify-content: space-between; border-top: 1px solid #cde2f7; padding-top: .3em; font-size: 1.1em; }
+.delivery-total output { font-size: 1.55em; color: #005ee8; font-weight: 900; }
+.delivery-card footer { display: grid; grid-template-columns: .8fr 1.65fr .9fr 2fr; }
+.delivery-card [data-action="next-track"] {
+  font-size: 1.12em;
+  color: white;
+  border-color: #1e95fa;
+  background: linear-gradient(#40baff, #0477ff 46%, #034ed7);
+  box-shadow: inset 0 2px #8ce2ff, 0 3px #003ba8, 0 5px 14px #0973f442;
+  text-shadow: 0 1px 3px #003786;
+}
+@media (max-height: 450px), (max-width: 720px) {
+  .delivery-card { border-radius: 18px; font-size: 12px; --gap: 8px; }
+  .delivery-map svg { height: min(28vh, 112px); }
+  .delivery-card h2 { font-size: 1.65em; }
+  .delivery-card footer { gap: 6px; }
+  .delivery-card button { padding: 0 3px; }
+  .delivery-map { gap: 4px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .delivery-draw { stroke-dasharray: 1; animation: delivery-draw 1.45s ease-out both; }
+}
+@keyframes delivery-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }

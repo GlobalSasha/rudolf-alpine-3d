@@ -317,7 +317,31 @@ export interface SurfaceSampler {
   getFeatures?(): TrackFeature[];
 }
 
+export interface RunTelemetryPoint {
+  progress: number;
+  lateral: number;
+  speedKmh: number;
+}
+export type RunTelemetryEventKind = 'gift' | 'trick' | 'rail' | 'wipeout' | 'peak';
+export interface RunTelemetryEvent {
+  progress: number;
+  lateral: number;
+  kind: RunTelemetryEventKind;
+}
+export interface RunScoreBreakdown {
+  gifts: number;
+  tricks: number;
+  speed: number;
+  cleanBonus: number;
+  tricksCount: number;
+  railsCount: number;
+  wipeouts: number;
+}
+
 export interface RunResult {
+  telemetry?: RunTelemetryPoint[];
+  events?: RunTelemetryEvent[];
+  breakdown?: RunScoreBreakdown;
   trackId: TrackId;
   gear: GearType;
   score: number;

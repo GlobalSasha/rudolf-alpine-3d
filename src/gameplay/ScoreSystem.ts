@@ -1,4 +1,4 @@
-import type { GearType, GiftItem, RunResult, TrackId } from '../core/Contracts';
+import type { GearType, GiftItem, RunResult, RunTelemetryPoint, RunTelemetryEvent, RunTelemetryEventKind, TrackId } from '../core/Contracts';
 
 export interface TrackBestRecord {
   bestScore: number;
@@ -63,6 +63,15 @@ export class ScoreSystem {
   private timeSeconds = 0;
   private maxSpeedKmh = 0;
   private wipeouts = 0;
+  private giftPoints = 0;
+  private trickPoints = 0;
+  private tricksCount = 0;
+  private railsCount = 0;
+  private telemetry: RunTelemetryPoint[] = [];
+  private events: RunTelemetryEvent[] = [];
+  private peak?: RunTelemetryPoint;
+  private nextSample = 0;
+  private sampleInterval = 0.25;
 
   private records: Record<string, TrackBestRecord> = {};
   private leaderboard: LeaderboardEntry[] = [];
@@ -84,6 +93,38 @@ export class ScoreSystem {
     this.timeSeconds = 0;
     this.maxSpeedKmh = 0;
     this.wipeouts = 0;
+    this.giftPoints = this.trickPoints = this.tricksCount = this.railsCount = 0;
+    this.telemetry = [];
+    this.events = [];
+    this.peak = undefined;
+    this.nextSample = 0;
+    this.sampleInterval = 0.25;
+  }
+
+  // Check the peak every frame. Thin the whole route evenly on long runs.
+  public recordTelemetry(progress: number, lateral: number, speedKmh: number): void {
+    const point = { progress: Math.max(0, Math.min(1, progress)),
+      lateral: Math.max(-1.5, Math.min(1.5, lateral)), speedKmh: Math.max(0, speedKmh) };
+    if (!this.peak || point.speedKmh > this.peak.speedKmh) this.peak = point;
+    this.maxSpeedKmh = Math.max(this.maxSpeedKmh, point.speedKmh);
+    if (this.timeSeconds < this.nextSample && progress < 1) return;
+    if (this.telemetry.length >= 240) {
+      this.telemetry = this.telemetry.filter((_, i) => i % 2 === 0);
+      this.sampleInterval *= 2;
+    }
+    this.telemetry.push(point);
+    this.nextSample = this.timeSeconds + this.sampleInterval;
+  }
+
+  public recordEvent(progress: number, lateral: number, kind: RunTelemetryEventKind): void {
+    if (kind === 'trick') this.tricksCount++;
+    if (kind === 'rail') this.railsCount++;
+    if (kind !== 'peak' && this.events.length < 59) this.events.push({ progress, lateral, kind });
+  }
+
+  public addTrickPoints(points: number): void {
+    this.trickPoints += Math.max(0, Math.round(points));
+    this.addBonusPoints(points);
   }
 
   /**
@@ -130,6 +171,7 @@ export class ScoreSystem {
     const basePoints = gift.points > 0 ? gift.points : gift.golden ? 250 : 100;
     const awardedPoints = Math.round(basePoints * this.combo);
     this.score += awardedPoints;
+    this.giftPoints += awardedPoints;
     this.giftsCollected += 1;
 
     return { awardedPoints, newCombo: this.combo };
@@ -166,10 +208,23 @@ export class ScoreSystem {
   }
 
   public finalizeRun(): FinalizeRunOutcome {
+    const cleanBonus = this.wipeouts === 0 && this.timeSeconds >= 5 ? 250 : 0;
+    const events = this.events.slice();
+    if (this.peak && this.peak.speedKmh > 25) {
+      const { progress, lateral } = this.peak;
+      events.push({ progress, lateral, kind: 'peak' });
+    }
     const result: RunResult = {
+      telemetry: this.telemetry.slice(),
+      events,
+      breakdown: {
+        gifts: this.giftPoints, tricks: this.trickPoints,
+        speed: this.score - this.giftPoints - this.trickPoints, cleanBonus,
+        tricksCount: this.tricksCount, railsCount: this.railsCount, wipeouts: this.wipeouts,
+      },
       trackId: this.trackId,
       gear: this.gear,
-      score: this.score,
+      score: this.score + cleanBonus,
       giftsCollected: this.giftsCollected,
       totalGifts: this.totalGifts,
       timeSeconds: Math.round(this.timeSeconds * 100) / 100,

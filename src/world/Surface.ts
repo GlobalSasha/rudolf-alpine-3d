@@ -15,7 +15,7 @@ function mulberry32(seed: number) {
 
 // Natural cubic spline on unevenly spaced stations. Solve for knot second
 // derivatives once, then evaluate each interval in local metres.
-function spline(z: number[], values: number[]) {
+export function spline(z: number[], values: number[]) {
   const last = z.length - 1;
   const upper = new Float64Array(z.length);
   const second = new Float64Array(z.length);

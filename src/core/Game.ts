@@ -29,7 +29,7 @@ import {
   type RudolfChaletActivity,
 } from '../player/RudolfController';
 import { CameraController } from '../player/CameraController';
-import { ScoreSystem } from '../gameplay/ScoreSystem';
+import { ScoreSystem, type FinalizeRunOutcome } from '../gameplay/ScoreSystem';
 import {
   clearSavedSession,
   isHintDismissed,
@@ -73,6 +73,9 @@ export class Game {
   private readonly cameraCtrl: CameraController;
   private readonly snowTrails: SnowTrails;
   private readonly input: InputManager;
+  private pendingFinishOutcome?: FinalizeRunOutcome;
+  private finishCinematicTimer = 0;
+  private finishStartX = 0;
   private readonly score: ScoreSystem;
   private readonly audio: AudioEngine;
   private readonly ui: UIManager;
@@ -232,6 +235,12 @@ export class Game {
         this.audio.playUIClick();
         this.setMode('GEAR_SELECT');
       },
+      onNextTrack: () => {
+        this.audio.playUIClick();
+        const index = TRACK_LIST.findIndex(track => track.id === this.activeTrack.id);
+        void this.startSlopeRun(TRACK_LIST[(index + 1) % TRACK_LIST.length].id, this.activeGear);
+      },
+      onSkipFinish: () => this.showFinishReport(),
       onRetryRun: () => {
         this.audio.playUIClick();
         void this.startSlopeRun(this.activeTrack.id, this.activeGear);
@@ -358,6 +367,10 @@ export class Game {
   }
 
   private setMode(next: GameMode): void {
+    if (this.pendingFinishOutcome && next !== 'FINISH') {
+      this.pendingFinishOutcome = undefined;
+      this.ui.setFinishCinematic(false);
+    }
     this.mode = next;
     this.paused = false;
     this.ui.setPaused(false);
@@ -629,7 +642,7 @@ export class Game {
     this.lastFrameTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
 
-    this.update(dt);
+    this.update(dt, rawDt);
     // Avoid redundant/dual WebGL rendering while paused or while the Gear & Track 3D studio modal is open
     if (this.mode !== 'GEAR_SELECT' && !this.paused) {
       this.postFX.render();
@@ -639,7 +652,7 @@ export class Game {
     }
   };
 
-  private update(dt: number): void {
+  private update(dt: number, rawDt = dt): void {
     // Global hotkeys (mute, weather 1/2/3, escape)
     if (this.input.consumeMuteToggle()) {
       const muted = this.audio.toggleMute();
@@ -677,7 +690,7 @@ export class Game {
     } else if (this.mode === 'RIDING' || this.mode === 'WIPEOUT' || this.mode === 'RECOVERY') {
       this.updateRiding(dt);
     } else if (this.mode === 'FINISH' || (this.mode === 'GEAR_SELECT' && this.activeSlopeWorld)) {
-      this.updateFinish(dt);
+      this.updateFinish(this.pendingFinishOutcome ? rawDt : dt);
     }
 
     // Update sky, weather, snow shader uniforms, and audio
@@ -996,8 +1009,14 @@ export class Game {
       this.physicsAccumulator -= FIXED_DT;
     }
 
+    const { position, progress } = this.riderState;
+    const surface = this.activeSurface.sampleSurface(position.x, position.z);
+    const lateral = THREE.MathUtils.clamp((position.x - surface.centerX) / surface.trackHalfWidth, -1.5, 1.5);
     this.activeSlopeWorld.highlightRail(this.riderState.railId ?? null);
-    if (!wasGrinding && this.riderState.grinding) this.audio.playRailLand();
+    if (!wasGrinding && this.riderState.grinding) {
+      this.score.recordEvent(progress, lateral, 'rail');
+      this.audio.playRailLand();
+    }
     if (wasGrinding && !this.riderState.grinding) this.audio.playRailLand(true);
 
     // Detect mode transitions for audio & score
@@ -1007,6 +1026,7 @@ export class Game {
       } else if (this.riderState.mode === 'wipeout') {
         this.audio.playWipeout();
         this.score.onWipeout();
+        this.score.recordEvent(progress, lateral, 'wipeout');
         this.setMode('WIPEOUT');
         if (!this.wipeoutHintShown) {
           this.wipeoutHintShown = true;
@@ -1037,7 +1057,9 @@ export class Game {
     if (this.riderState.trickSeq !== this.lastSeenTrickSeq) {
       this.lastSeenTrickSeq = this.riderState.trickSeq;
       if (this.riderState.lastTrickBonus > 0) {
-        this.score.addBonusPoints(this.riderState.lastTrickBonus);
+        this.score.addTrickPoints(this.riderState.lastTrickBonus);
+        // A grind also increments trickSeq on exit. Its entry already has a rail marker.
+        if (!wasGrinding) this.score.recordEvent(progress, lateral, 'trick');
         if (this.riderState.mode !== 'air') this.audio.playTrickStomp(this.riderState.lastTrickBonus);
       }
       if (this.riderState.lastTrickText) {
@@ -1086,6 +1108,7 @@ export class Game {
       const dz = gift.z - rz;
       if (dx * dx + dy * dy + dz * dz <= GIFT_PICKUP_RADIUS * GIFT_PICKUP_RADIUS) {
         const res = this.score.collectGift(gift);
+        this.score.recordEvent(progress, lateral, 'gift');
         if (res) {
           gift.collected = true;
           this.activeSlopeWorld.collectGift(gift.id);
@@ -1097,6 +1120,9 @@ export class Game {
     // Update score, visuals, trails, and camera
     const sampleGroundY = (x: number, z: number) => this.activeSurface!.sampleSurface(x, z).height;
     this.score.update(dt, this.riderState.speed, this.riderState.mode !== 'wipeout');
+    if (this.mode === 'RIDING' || this.riderState.finished) {
+      this.score.recordTelemetry(progress, lateral, this.riderState.speed * 3.6);
+    }
     this.activeSlopeWorld.update(dt, this.elapsedTime, weatherState, this.sky.getSunDirection(), this.riderState.position);
     const ambushEv = this.activeSlopeWorld.updateGrinchAmbush(dt, this.elapsedTime, this.riderState);
     if (ambushEv) {
@@ -1126,20 +1152,43 @@ export class Game {
     if (this.riderState.finished) {
       const outcome = this.score.finalizeRun();
       this.audio.playFinish();
+      this.activeSlopeWorld.triggerFinishDelivery(outcome.result.giftsCollected, () => {
+        if (this.pendingFinishOutcome) this.audio.playGiftPickup(1.4, false);
+      });
       this.activeSlopeWorld.triggerFinishFireworks(() => this.audio.playFireworkPop());
+      this.finishStartX = position.x;
+      this.pendingFinishOutcome = outcome;
+      this.finishCinematicTimer = 2.6;
+      this.ui.setFinishCinematic(true);
       this.setMode('FINISH');
-      this.ui.showFinishModal(outcome.result, outcome.isNewRecord);
     }
   }
 
+  private showFinishReport(): void {
+    const outcome = this.pendingFinishOutcome;
+    if (!outcome) return;
+    this.pendingFinishOutcome = undefined;
+    this.finishCinematicTimer = 0;
+    this.ui.setFinishCinematic(false);
+    this.ui.showFinishModal(outcome.result, outcome.isNewRecord);
+  }
+
   private updateFinish(dt: number): void {
-    if (this.activeSlopeWorld) {
-      this.activeSlopeWorld.update(dt, this.elapsedTime, this.weather.getState(), this.sky.getSunDirection());
-    }
-    this.rudolf.updateFinish(dt, this.weather.getState());
-    if (this.riderState) {
-      this.cameraCtrl.updateRiding(dt, this.riderState, 'FINISH');
-    }
+    if (!this.activeSlopeWorld || !this.riderState || !this.activeSurface) return;
+    const ground = (x: number, z: number) => this.activeSurface!.sampleSurface(x, z).height;
+    this.finishCinematicTimer = Math.max(0, this.finishCinematicTimer - dt);
+    const age = 2.6 - this.finishCinematicTimer;
+    const glide = 1 - Math.pow(1 - Math.min(1, age / 0.85), 2);
+    const end = this.activeTrack.length;
+    const center = this.activeSurface.sampleSurface(0, end).centerX;
+    const pos = this.riderState.position;
+    pos.x = THREE.MathUtils.lerp(this.finishStartX, center, glide);
+    pos.z = end + 10.5 * glide;
+    pos.y = ground(pos.x, pos.z);
+    this.activeSlopeWorld.update(dt, this.elapsedTime, this.weather.getState(), this.sky.getSunDirection());
+    this.rudolf.updateFinish(dt, this.weather.getState(), pos, age);
+    this.cameraCtrl.updateRiding(dt, this.riderState, 'FINISH', ground);
+    if (this.pendingFinishOutcome && !this.finishCinematicTimer) this.showFinishReport();
   }
 
   private readonly handleResize = (): void => {

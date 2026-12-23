@@ -437,27 +437,21 @@ export class CameraController {
     const thumpOffset = dampScalar(this.thumpSpring, 0, 0.16, safeDt);
 
     if (isFinish) {
-      this.finishOrbitAngle += safeDt * 0.55;
-      const radius = 5.4;
-      this.desiredPos.set(
-        state.position.x + Math.sin(this.finishOrbitAngle) * radius,
-        state.position.y + 2.35 + Math.sin(this.finishOrbitAngle * 0.7) * 0.25,
-        state.position.z + Math.cos(this.finishOrbitAngle) * radius
-      );
-      this.desiredLookAt.set(
-        state.position.x,
-        state.position.y + 1.25,
-        state.position.z
-      );
-
-      dampVec3(this.currentPos, this.posVelocity, this.desiredPos, 0.35, safeDt);
-      dampVec3(this.currentLookAt, this.lookVelocity, this.desiredLookAt, 0.25, safeDt);
+      this.finishOrbitAngle = Math.min(1, this.finishOrbitAngle + dt / 2.6);
+      const angle = -0.14 + 0.43 * THREE.MathUtils.smoothstep(this.finishOrbitAngle, 0, 1);
+      const { x, y, z } = state.position;
+      this.desiredPos.set(x + Math.sin(angle) * 7.6, y + 3.25, z + 2 - Math.cos(angle) * 7.6);
+      this.desiredLookAt.set(x, y + 2.15, z + 2.5);
+      dampVec3(this.currentPos, this.posVelocity, this.desiredPos, 0.19, safeDt);
+      dampVec3(this.currentLookAt, this.lookVelocity, this.desiredLookAt, 0.16, safeDt);
+      if (sampleGroundY) this.currentPos.y = Math.max(this.currentPos.y, sampleGroundY(this.currentPos.x, this.currentPos.z) + 1.25);
       dampScalar(this.fovSpring, 58, 0.4, safeDt);
       dampScalar(this.bankSpring, 0, 0.3, safeDt);
       this.applyCameraTransform(0);
       return;
     }
 
+    this.finishOrbitAngle = 0;
     // Blend heading and velocity for smooth velocity-aligned chase direction
     this.chaseForward.set(state.heading.x, 0, state.heading.z);
     if (this.chaseForward.lengthSq() < 1e-4) {

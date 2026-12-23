@@ -1,3 +1,4 @@
+import { DeliveryPlaza } from './DeliveryPlaza';
 import { APPROACH, railX, railProfile } from '../physics/Rail';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -330,6 +331,7 @@ export class SlopeWorld {
   private readonly fireworkMats: THREE.MeshBasicMaterial[];
   private fireworkOnPop?: () => void;
 
+  private delivery?: DeliveryPlaza;
   private finishArch: THREE.Group | null = null;
   private mountainRange: AlpineMountainRange | null = null;
   private resortProps: AlpineResortProps | null = null;
@@ -1966,12 +1968,26 @@ export class SlopeWorld {
     addGroup(bluePoles, blueMat);
   }
 
+  public triggerFinishDelivery(giftsCollected: number, onGiftDelivered?: () => void): void {
+    // The chase camera passes under the lintel after the rider. Keep it out of the close-up.
+    if (this.finishArch) this.finishArch.visible = false;
+    this.delivery?.trigger(giftsCollected, onGiftDelivered);
+  }
+
   private buildFinishArch(propsRoot: THREE.Group | null): void {
     const finishSample = this.surface.sampleSurface(0, this.track.length);
     const fx = finishSample.centerX;
-    const fy = finishSample.height;
+    const fy = this.surface.sampleSurface(fx, this.track.length).height;
     const fz = this.track.length;
     this.finishArchOrigin.set(fx, fy, fz);
+
+    const plaza = this.surface.sampleSurface(0, fz + 14.5);
+    this.delivery = new DeliveryPlaza(
+      Math.min(11, Math.max(7, finishSample.trackHalfWidth * 0.625)), plaza.centerX - fx,
+      this.surface.sampleSurface(plaza.centerX, fz + 14.5).height - fy,
+      this.surface.sampleSurface(fx, fz + 10.5).height - fy);
+    this.delivery.position.copy(this.finishArchOrigin);
+    this.group.add(this.delivery);
 
     const glbArch = propsRoot?.getObjectByName('FinishArch');
     if (glbArch) {
@@ -2893,6 +2909,10 @@ export class SlopeWorld {
   ): void {
     const safeDt = Math.min(dt, 0.05);
 
+    if (this.delivery) {
+      this.delivery.visible = !riderPos || riderPos.z > this.track.length - 180;
+      this.delivery.update(dt);
+    }
     if (this.mountainRange && weather && sunDir) {
       this.mountainRange.update(weather, sunDir);
     }
@@ -3129,6 +3149,7 @@ export class SlopeWorld {
   }
 
   public dispose(): void {
+    this.delivery?.dispose();
     this.railBatch?.dispose();
     if (this.mountainRange) {
       this.group.remove(this.mountainRange.group);
@@ -3195,6 +3216,7 @@ export class SlopeWorld {
     this.disposableMats.length = 0;
     this.disposableTextures.length = 0;
     this.group.clear();
+    this.delivery = undefined;
     this.finishArch = null;
   }
 }

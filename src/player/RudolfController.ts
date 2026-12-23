@@ -1387,11 +1387,12 @@ export class RudolfController {
     this.updateSnowPuffs(safeDt);
   }
 
-  public updateFinish(dt: number, weather?: WeatherState): void {
+  public updateFinish(dt: number, weather?: WeatherState, position?: Vec3, age = 0): void {
+    if (position) this.root.position.set(position.x, position.y, position.z);
     const safeDt = clamp(dt, 0.001, 0.1);
     this.modelPivot.visible = true;
     this.animTime += safeDt;
-    this.targetQuat.setFromAxisAngle(this.worldUp, this.horizontalYaw());
+    this.targetQuat.setFromAxisAngle(this.worldUp, 2.65 * THREE.MathUtils.smoothstep(age, 0.48, 1.24));
     this.root.quaternion.slerp(this.targetQuat, 1 - Math.exp(-32 * safeDt));
     this.animateFinish(safeDt);
     this.updateNoseLight(weather);

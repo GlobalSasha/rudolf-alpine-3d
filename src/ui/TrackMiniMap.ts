@@ -1,4 +1,5 @@
-import type { GearType, RiderState, TrackDefinition, TrackDifficulty } from '../core/Contracts';
+import { spline } from '../world/Surface';
+import type { RunTelemetryPoint, RunTelemetryEvent, GearType, RiderState, TrackDefinition, TrackDifficulty } from '../core/Contracts';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const VIEW_W = 320;
@@ -714,4 +715,54 @@ export class TrackMiniMap {
     root.append(shadow, sprite);
     return { root, shadow, sprite, skis, board, sled, saucer };
   }
+}
+
+
+export function renderRunReplaySvg(track: TrackDefinition, telemetry: RunTelemetryPoint[] = [], events: RunTelemetryEvent[] = []): string {
+  const turns = track.turns;
+  const center = spline(turns.map(p => p.t), turns.map(p => p.x));
+  const at = (t: number) => {
+    let i = 0;
+    while (i < turns.length - 2 && turns[i + 1].t < t) i++;
+    return center.at(i, t);
+  };
+  const samples = Array.from({ length: 161 }, (_, i) => at(i / 160));
+  const lo = Math.min(...samples), hi = Math.max(...samples);
+  const scale = 76 / Math.max(hi - lo, 12);
+  const xy = (progress: number, lateral = 0) => {
+    const t = clamp(progress, 0, 1);
+    const slope = (at(t + 0.001) - at(t - 0.001)) * scale / 0.644;
+    const dy = 8 * clamp(lateral, -1.5, 1.5) / Math.hypot(1, slope);
+    return [(19 + t * 322 - dy * slope).toFixed(2), (66 + (at(t) - (lo + hi) / 2) * scale + dy).toFixed(2)];
+  };
+  const line = (a: number, b: number, n: number) => 'M' + Array.from({length:n+1}, (_,i) => xy(a+(b-a)*i/n).join(',')).join('L');
+  const bed = line(0,1,160);
+  const points = telemetry.map(p => xy(p.progress,p.lateral).join(','));
+  const route = points.length > 1 ? 'M'+points.join('L') : bed;
+  const color = (speed: number) => {
+    const t = clamp(speed / 95,0,1)*2;
+    const [a,b] = t < 1 ? [[45,103,255],[0,238,240]] : [[0,238,240],[255,197,47]];
+    return 'rgb('+a.map((v,i) => Math.round(v+(b[i]-v)*(t < 1 ? t : t-1))).join(',')+')';
+  };
+  const trail = points.length > 1 ? points.slice(1).map((p,i) =>
+    `<path d="M${points[i]}L${p}" stroke="${color(telemetry[i+1].speedKmh)}"/>`).join('') :
+    `<path d="${bed}" stroke="#68ecff"/>`;
+  const icons = {
+    gift: '<circle r="3.3" fill="#ffcf42"/>',
+    trick: '<path d="M0-6 2-2 6-2 3 1 4 5 0 3-4 5-3 1-6-2-2-2Z" fill="white"/>',
+    rail: '<path d="M0-6 2-2 6 0 2 2 0 6-2 2-6 0-2-2Z" fill="#94ffed"/>',
+    wipeout: '<path d="M-4-4 4 4M4-4-4 4" stroke="#ff6964" stroke-width="3"/>',
+    peak: '<circle r="8" fill="#133b80"/><path d="M1-6-4 1H0L-1 6 5-1H1Z" stroke="none" fill="#ffe346"/>',
+  };
+  return `<svg viewBox="0 0 360 132" role="img" aria-label="Маршрут спуска от старта до финиша" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="${bed}" stroke="#92dbff" stroke-width="25"/>
+    <path d="${bed}" stroke="#2668a6" stroke-width="22"/>
+    ${(track.tunnels ?? []).map(t => `<path d="${line(t.zStart/track.length,t.zEnd/track.length,12)}" stroke="#142f67" stroke-width="21" stroke-linecap="butt"/>`).join('')}
+    ${track.jumps.map(j => `<path transform="translate(${xy(j.zPeak/track.length)})" d="M-3-9 2-5-3-1" stroke="white" stroke-width="2"/>`).join('')}
+    <mask id="delivery-route" maskUnits="userSpaceOnUse" x="0" y="0" width="360" height="132"><path class="delivery-draw" pathLength="1" d="${route}" stroke="white" stroke-width="7"/></mask>
+    <g mask="url(#delivery-route)" stroke-width="3.8">${trail}</g>
+    <circle transform="translate(${xy(0)})" r="4" fill="white"/>
+    <g transform="translate(${xy(1)})" fill="#fff394"><circle r="11" opacity=".32"/><circle r="5" stroke="white" stroke-width="2"/></g>
+    ${events.map(e => `<g data-event="${e.kind}" transform="translate(${xy(e.progress,e.lateral)})" stroke="#103364" stroke-width="1.2">${icons[e.kind]}</g>`).join('')}
+  </svg>`;
 }

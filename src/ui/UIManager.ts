@@ -26,7 +26,7 @@ import { CHALET_TRACKS } from '../audio/AudioEngine';
 import type { InputManager } from '../core/Input';
 import { TouchControls } from './TouchControls';
 import { MenuBackdrop } from './MenuBackdrop';
-import { TrackMiniMap } from './TrackMiniMap';
+import { TrackMiniMap, renderRunReplaySvg } from './TrackMiniMap';
 import { GearPreview3D } from './GearPreview3D';
 import { TRACK_LIST } from '../data/tracks';
 
@@ -42,6 +42,8 @@ export interface UICallbacks {
   onStartRun: (trackId: TrackId, gear: GearType) => void;
   onCloseGearSelect: () => void;
   onOpenGearSelect?: () => void;
+  onNextTrack: () => void;
+  onSkipFinish: () => void;
   onRetryRun: () => void;
   onReturnToChalet: () => void;
   onResumeRun?: () => void;
@@ -484,6 +486,8 @@ export class UIManager {
   private visibleTrackIds: TrackId[] = [];
   private sliderScrollTimer: number | null = null;
 
+  private finishCinematic = false;
+  private totalFrame = 0;
   private finishModalEl!: HTMLElement;
   private finishRecordBadgeEl!: HTMLElement;
   private finishTitleEl!: HTMLElement;
@@ -794,34 +798,43 @@ export class UIManager {
     }
   }
 
+  public setFinishCinematic(active: boolean): void {
+    this.finishCinematic = active;
+    this.syncVisibility();
+  }
+
   public showFinishModal(result: RunResult, isNewRecord: boolean): void {
-    const track = this.tracks.find((t) => t.id === result.trackId);
-    const trackLabel = track ? track.name : result.trackId;
-    const gearLabel = GEAR_FULL_LABELS[result.gear] ?? result.gear;
-
-    this.finishTitleEl.textContent = `Финиш — ${trackLabel}`;
-    this.finishSubtitleEl.textContent = `Снаряжение: ${gearLabel}`;
+    const track = this.trackDefMap.get(result.trackId) ?? TRACK_LIST[0];
+    const medal = getMedal(result.score, getMedalThresholds(track));
+    const stamps = { gold: 'Экспресс-доставка!', silver: 'Подарки доставлены!',
+      bronze: 'Доставлено с приключениями!', none: 'Финиш пройден!' };
+    this.finishTitleEl.textContent = stamps[medal];
+    this.finishSubtitleEl.textContent = `${track.name} · ${GEAR_FULL_LABELS[result.gear]}`;
     this.finishRecordBadgeEl.classList.toggle('alpine-hidden', !isNewRecord);
-
-    const stats: Array<{ label: string; value: string }> = [
-      { label: 'Счёт', value: result.score.toLocaleString('ru-RU') },
-      { label: 'Подарки', value: `${result.giftsCollected} / ${result.totalGifts}` },
-      { label: 'Время', value: formatTime(result.timeSeconds) },
-      { label: 'Макс. скорость', value: `${Math.round(result.maxSpeedKmh)} км/ч` },
-      { label: 'Лучшее комбо', value: `×${result.bestCombo.toFixed(2).replace(/\.00$/, '')}` },
-      { label: 'Падения', value: String(result.wipeouts) },
+    this.q('[data-role="finish-route"]').innerHTML = renderRunReplaySvg(track, result.telemetry, result.events);
+    const b = result.breakdown;
+    const points = (n?: number) => n === undefined ? '' : '+' + n.toLocaleString('ru-RU');
+    const rows = [
+      ['Подарки', `${result.giftsCollected}/${result.totalGifts}`, points(b?.gifts)],
+      ['Трюки / рейлы', b ? `${b.tricksCount} / ${b.railsCount}` : '—', points(b?.tricks)],
+      ['Время', formatTime(result.timeSeconds), ''],
+      ['Макс. скорость', Math.round(result.maxSpeedKmh) + ' км/ч', ''],
+      ['Скорость и бонусы', '', points(b?.speed)],
+      [result.wipeouts ? 'Падения' : 'Чистый спуск', result.wipeouts || '', points(b?.cleanBonus)],
     ];
-
-    this.finishStatsEl.innerHTML = stats
-      .map(
-        (s) => `
-        <div class="alpine-stat-box">
-          <span class="alpine-stat-label">${s.label}</span>
-          <span class="alpine-stat-value">${s.value}</span>
-        </div>`
-      )
-      .join('');
-
+    this.finishStatsEl.innerHTML = rows.map(([label, value, score]) =>
+      `<div><span>${label}</span><b>${value}</b><strong>${score}</strong></div>`).join('') +
+      '<div class="delivery-total">Итоговый счёт <output>0</output></div>';
+    const output = this.finishStatsEl.querySelector('output')!;
+    cancelAnimationFrame(this.totalFrame);
+    const start = performance.now();
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const count = (now: number) => {
+      const t = reduced ? 1 : Math.min(1, Math.max(0, now - start) / 850);
+      output.value = Math.round(result.score * (1 - (1 - t) ** 3)).toLocaleString('ru-RU');
+      if (t < 1) this.totalFrame = requestAnimationFrame(count);
+    };
+    count(start);
     this.renderFinishMedal(result);
     this.setMode('FINISH');
   }
@@ -885,6 +898,7 @@ export class UIManager {
   }
 
   public dispose(): void {
+    cancelAnimationFrame(this.totalFrame);
     this.coverObserver?.disconnect();
     this.touchControls?.dispose();
     this.touchControls = null;
@@ -1260,23 +1274,30 @@ export class UIManager {
         </div>
       </div>
 
-      <!-- Finish Results Modal -->
+      <button class="delivery-skip alpine-hidden" data-role="finish-skip">Пропустить ››</button>
       <div class="alpine-modal-backdrop alpine-hidden" data-role="finish-modal">
-        <div class="alpine-modal" role="dialog" aria-label="Результаты спуска">
-          <div class="alpine-modal-header">
-            <div>
-              <div class="alpine-eyebrow">Спуск завершён</div>
-              <h2 class="alpine-modal-title" data-role="finish-title">Финиш!</h2>
-              <div class="alpine-subtitle" data-role="finish-subtitle"></div>
+        <section class="delivery-card" role="dialog" aria-modal="true" aria-label="Отчёт о доставке">
+          <header>
+            <div><h2>Отчёт о доставке</h2><div data-role="finish-subtitle"></div></div>
+            <div class="delivery-stamp"><b data-role="finish-title"></b>
+              <span data-role="finish-record">★ Новый рекорд!</span></div>
+            <button data-action="return-chalet" aria-label="Закрыть и вернуться в шале">×</button>
+          </header>
+          <div class="delivery-body">
+            <div class="delivery-map">
+              <div data-role="finish-route"></div>
+              <div class="delivery-key"><span>● Подарки</span><span>★ Трюки</span><span>✕ Падения</span><span>ϟ Пик</span></div>
+              <div data-role="finish-medal"></div>
             </div>
-            <div class="alpine-record-banner alpine-hidden" data-role="finish-record">★ Новый рекорд!</div>
+            <div data-role="finish-stats"></div>
           </div>
-
-          <div class="alpine-stats-grid" data-role="finish-stats"></div>
-          <div class="alpine-finish-medal" data-role="finish-medal"></div>
-
-          ${renderRunActions(false)}
-        </div>
+          <footer>
+            <button data-action="return-chalet">В шале</button>
+            <button data-action="open-gear-select">Снаряжение / трасса</button>
+            <button data-action="retry-run">Ещё раз</button>
+            <button data-action="next-track">Следующая трасса →</button>
+          </footer>
+        </section>
       </div>
 
       <!-- Toast -->
@@ -1555,6 +1576,8 @@ export class UIManager {
       this.callbacks.onStartRun(this.selectedTrackId, this.selectedGear);
     });
 
+    this.q('[data-role="finish-skip"]').addEventListener('click', () => this.callbacks.onSkipFinish());
+    this.q('[data-action="next-track"]').addEventListener('click', () => this.callbacks.onNextTrack());
     this.root.querySelectorAll('[data-action="retry-run"]').forEach((el) => {
       el.addEventListener('click', () => {
         this.setPaused(false);
@@ -1669,6 +1692,12 @@ export class UIManager {
   }
 
   private readonly handleMenuKeydown = (ev: KeyboardEvent): void => {
+    if (this.finishCinematic && (ev.code === 'Space' || ev.key === 'Enter')) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (!ev.repeat) this.callbacks.onSkipFinish();
+      return;
+    }
     if (this.started && this.currentMode === 'GEAR_SELECT') {
       if (ev.key === 'Escape' && this.pausedGearOrigin) {
         // Consume Escape before the game input handler resumes the run.
@@ -2134,7 +2163,9 @@ export class UIManager {
     this.gearModalEl.classList.toggle('alpine-hidden', !showGearModal);
     if (!showGearModal) this.coverObserver?.disconnect();
     this.gearPreview3D?.setActive(showGearModal && this.gearStep === 'gear');
-    this.finishModalEl.classList.toggle('alpine-hidden', !this.started || this.currentMode !== 'FINISH');
+    const finishing = this.started && this.currentMode === 'FINISH';
+    this.q('[data-role="finish-skip"]').classList.toggle('alpine-hidden', !finishing || !this.finishCinematic);
+    this.finishModalEl.classList.toggle('alpine-hidden', !finishing || this.finishCinematic);
 
     if (this.currentMode !== 'COUNTDOWN') {
       this.countdownEl.classList.add('alpine-hidden');
