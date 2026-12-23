@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Альпы Рудольфа</string>
+    <string name="title_activity_main">Альпы Рудольфа</string>
+    <string name="package_name">com.rudolfalpine.game</string>
+    <string name="custom_url_scheme">com.rudolfalpine.game</string>
+</resources>

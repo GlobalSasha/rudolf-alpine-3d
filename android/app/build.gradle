@@ -1,0 +1,85 @@
+apply plugin: 'com.android.application'
+
+def signingFile = [
+    rootProject.file('../keystore.properties'),
+    new File(System.getProperty('user.home'), '.android-keys/rudolf-alpine-keystore.properties')
+].find { it.isFile() }
+def signing = new Properties()
+if (signingFile) {
+    signingFile.withInputStream { signing.load(it) }
+} else {
+    [storeFile: 'KEYSTORE_PATH', storePassword: 'KEYSTORE_PASSWORD',
+     keyAlias: 'KEY_ALIAS', keyPassword: 'KEY_PASSWORD'].each { key, variable ->
+        def value = System.getenv(variable)
+        if (value) signing[key] = value
+    }
+}
+def canSign = ['storeFile', 'storePassword', 'keyAlias', 'keyPassword'].every { signing[it] }
+if (!canSign && (signingFile || !signing.isEmpty())) {
+    throw new GradleException('Incomplete release signing credentials')
+}
+
+android {
+    namespace "com.rudolfalpine.game"
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.rudolfalpine.game"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 2
+        versionName "1.0.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        release {
+            if (canSign) {
+                def path = new File(signing.storeFile)
+                storeFile path.isAbsolute() ? path : new File(signingFile?.parentFile ?: rootProject.projectDir.parentFile, signing.storeFile)
+                storePassword signing.storePassword
+                keyAlias signing.keyAlias
+                keyPassword signing.keyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (canSign) signingConfig signingConfigs.release
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

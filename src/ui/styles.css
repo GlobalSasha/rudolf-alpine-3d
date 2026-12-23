@@ -1,0 +1,2973 @@
+:root {
+  --alpine-glass: rgba(13, 19, 29, 0.72);
+  --alpine-glass-strong: rgba(11, 16, 25, 0.86);
+  --alpine-glass-border: rgba(255, 245, 228, 0.14);
+  --alpine-glass-border-hi: rgba(245, 184, 92, 0.45);
+  --alpine-text: #f7f4ee;
+  --alpine-text-muted: rgba(235, 232, 224, 0.72);
+  --alpine-amber: #f2b35a;
+  --alpine-amber-bright: #ffd48a;
+  --alpine-amber-glow: rgba(242, 179, 90, 0.32);
+  --alpine-ice: #8bd3ff;
+  --alpine-danger: #ff6b63;
+  --alpine-radius: 16px;
+  --alpine-radius-sm: 10px;
+  --alpine-shadow: 0 18px 48px rgba(4, 8, 16, 0.48);
+  --alpine-font: 'Manrope', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
+  --alpine-font-display: 'Pattaya', 'Cormorant Garamond', Georgia, serif;
+  --grinch-crimson: #e43244;
+  --grinch-pine: #092119;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+* {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0b111b;
+  font-family: var(--alpine-font);
+  color: var(--alpine-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#ui-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.alpine-hud-interactive,
+.alpine-modal,
+.alpine-welcome-card,
+.ny-menu-screen {
+  pointer-events: auto;
+}
+
+.alpine-hidden {
+  display: none !important;
+}
+
+/* ==================== ALPINE LAUNCH MENU ==================== */
+.ny-menu-screen {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: 30;
+  background: #092461;
+  transition: opacity 240ms var(--ease-out);
+}
+
+.ny-menu-screen.ny-exiting {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ny-menu-bg-wrap,
+.ny-menu-bg,
+.ny-menu-scrim,
+.ny-menu-canvas,
+.ny-menu-layout {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.ny-menu-bg-wrap,
+.ny-menu-canvas { pointer-events: none; }
+.ny-menu-canvas { z-index: 1; }
+
+.ny-menu-bg {
+  object-fit: cover;
+  object-position: 50% 42%;
+  will-change: transform;
+}
+
+.ny-menu-scrim {
+  background: linear-gradient(90deg, #02195099, #06379638 32%, transparent 56%);
+}
+
+.ny-menu-layout {
+  display: flex;
+  align-items: center;
+  padding-left: max(5vw, env(safe-area-inset-left));
+}
+
+.ny-menu-column {
+  --row: min(8.5dvh, 68px);
+  --gap: min(1.7dvh, 15px);
+  display: flex;
+  flex-direction: column;
+  gap: min(3dvh, 28px);
+  width: min(36vw, 410px);
+  animation: nyFadeLift 420ms var(--ease-out);
+}
+
+.ny-menu-header { text-align: center; }
+.ny-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 13px;
+  border: 1px solid #98eaff85;
+  border-radius: 30px;
+  background: #0047a399;
+  color: #d3faff;
+  font-size: min(1.2vw, 11px);
+  font-weight: 800;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+
+.ny-eyebrow svg { width: 2em; color: #84f6ff; }
+
+.ny-title {
+  margin: .14em 0 .08em;
+  font: 1000 min(7vw, 10dvh, 82px)/.95 var(--alpine-font);
+  letter-spacing: -.055em;
+  color: white;
+  transform: rotate(-4deg) skewX(-6deg);
+  filter: drop-shadow(0 .045em 0 #3889eb) drop-shadow(0 .045em 0 #003ca2)
+          drop-shadow(0 0 .15em #4acaff88);
+}
+
+.ny-title span {
+  display: block;
+  padding: 0 .05em .12em;
+  font-size: .87em;
+  background: linear-gradient(white 38%, #a4e6ff 78%, #fff);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+.ny-menu-nav { display: grid; gap: var(--gap); }
+
+.ny-menu-btn,
+.ny-sound-row,
+.ny-settings-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: var(--row);
+  padding: 0 5% 0 7%;
+  border: 1px solid white;
+  border-radius: 999px;
+  background: linear-gradient(#fff 25%, #e1f3ff);
+  box-shadow: 0 4px 0 #87b6e4, 0 8px 14px #001c5b40, inset 0 -2px 3px #c5e1fc;
+  color: #073774;
+  font: 800 min(2.1vw, 3dvh, 19px)/1.15 var(--alpine-font);
+  text-align: left;
+}
+
+.ny-menu-btn,
+.ny-settings-summary {
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 230ms cubic-bezier(.2,1.7,.35,1);
+}
+
+.ny-btn-primary {
+  background: linear-gradient(#28abff, #0070f3);
+  border-color: #96e5ff;
+  color: white;
+  text-shadow: 0 1px 3px #00449a;
+  box-shadow: 0 4px 0 #0047a3, 0 7px 22px #009dff85, inset 0 2px 1px #ffffff66;
+}
+
+.ny-btn-disabled { opacity: .73; cursor: not-allowed; }
+.ny-btn-main { display: grid; gap: 2px; min-width: 0; }
+.ny-btn-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: min(1.3vw, 1.7dvh, 12px);
+  font-weight: 600;
+}
+
+.ny-btn-arrow,
+.ny-settings-summary::after {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.85em;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  color: #0668cf;
+  background: #cce8ff;
+  font-size: .9em;
+  text-shadow: none;
+}
+
+.ny-btn-primary .ny-btn-arrow { background: white; }
+.ny-settings-summary::after { content: '＋'; }
+.ny-settings[open] summary::after { content: '−'; }
+.ny-settings-summary::-webkit-details-marker { display: none; }
+
+@media (hover: hover) {
+  .ny-menu-btn:enabled:hover,
+  .ny-settings-summary:hover { transform: translateY(-2px) scale(1.025); }
+}
+
+.ny-menu-screen :is(.ny-menu-btn:enabled, .ny-settings-summary):active {
+  transform: translateY(3px) scale(.97);
+  transition-duration: 65ms;
+}
+
+.ny-menu-screen :focus-visible {
+  outline: 3px solid #79faff;
+  outline-offset: 4px;
+}
+
+.ny-filter-pill:focus-visible,
+.ny-seg-btn:focus-visible {
+  outline: 2px solid #0064cc;
+  outline-offset: 2px;
+}
+
+.ny-sound-segment {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  gap: 2px;
+  border: none;
+  border-radius: 24px;
+  background: #cde5fa;
+  box-shadow: inset 0 1px 3px #17518c38;
+}
+
+.ny-menu-screen .ny-seg-btn {
+  min-width: min(6vw, 52px);
+  padding: 0 .7em;
+  height: min(32px, var(--row) * .68);
+  border-radius: 22px;
+  font-size: min(1.8vw, 3.6dvh, 14px);
+  color: #144879;
+}
+
+.ny-seg-btn {
+  appearance: none;
+  border: none;
+  min-width: 48px;
+  padding: 7px 12px;
+  border-radius: 22px;
+  background: transparent;
+  color: #144879;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, transform 130ms var(--ease-out);
+}
+
+.ny-seg-btn:active {
+  transform: scale(0.95);
+}
+
+.ny-seg-btn.active {
+  background: linear-gradient(#28abff, #0070f3);
+  color: #fff;
+  box-shadow: inset 0 1px #ffffff80, 0 2px 0 #0052b8;
+}
+
+/* ==================== GEAR PREVIEW THUMBNAILS ==================== */
+.alpine-gear-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.alpine-gear-thumb {
+  height: 76px;
+  width: auto;
+  border-radius: 8px;
+  object-fit: contain;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+
+.alpine-gear-thumb.ski-thumb {
+  width: 24px;
+}
+
+.alpine-gear-thumb.board-thumb {
+  width: 38px;
+}
+
+.ny-menu-footer {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  font-size: min(1vw, 12px);
+  color: #d8efff;
+}
+
+.alpine-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--alpine-amber);
+}
+
+.alpine-subtitle {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.48;
+  color: var(--alpine-text-muted);
+}
+
+/* ==================== FESTIVE LEADERBOARD MODAL ==================== */
+.ny-leaderboard-backdrop {
+  z-index: 40;
+  background: rgba(5, 10, 24, 0.66);
+}
+
+.ny-leaderboard-modal {
+  min-height: 0;
+  animation: nyModalIn 210ms var(--ease-out) both;
+}
+
+.ny-filter-row {
+  display: flex;
+  flex: none;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #8ab8ed transparent;
+  padding: 4px;
+  gap: 8px;
+}
+
+.ny-filter-pill {
+  flex: none;
+  white-space: nowrap;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid #c5dcfb;
+  background: white;
+  box-shadow: 0 2px #b3cff5;
+  color: #17345e;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.ny-filter-pill.active {
+  background: linear-gradient(#28abff, #0070f3);
+  border-color: #005cd1;
+  box-shadow: 0 2px #00439b;
+  color: white;
+}
+
+.ny-lb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.ny-lb-row {
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: white;
+  border: 1px solid #c5dcfb;
+}
+
+.ny-lb-row.top-1,
+.alpine-record-banner,
+.alpine-finish-medal {
+  background: linear-gradient(155deg, #fffdf1, #ffe296);
+  border: 1px solid #e8ad35;
+  color: #774600;
+  box-shadow: inset 0 2px #fff9;
+}
+
+.ny-lb-rank-col {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.ny-lb-medal {
+  font-size: 20px;
+}
+
+.ny-lb-rank {
+  font-size: 14px;
+  font-weight: 800;
+  color: #476185;
+  font-variant-numeric: tabular-nums;
+}
+
+.ny-lb-track-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ny-lb-track-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #0e2240;
+}
+
+.ny-lb-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--alpine-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ny-lb-score-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.05;
+}
+
+.ny-lb-score {
+  font-size: 20px;
+  font-weight: 800;
+  color: #005abf;
+  font-variant-numeric: tabular-nums;
+}
+
+.ny-lb-score-unit {
+  font-size: 11px;
+  color: var(--alpine-text-muted);
+}
+
+.ny-lb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 36px 20px;
+  border-radius: 16px;
+  background: #ffffffa8;
+  border: 1px dashed #a8c9ef;
+}
+
+.ny-lb-empty-icon {
+  font-size: 32px;
+  color: #0070d1;
+}
+
+.ny-lb-empty-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #0e2240;
+}
+
+.ny-lb-empty-sub {
+  font-size: 13px;
+  color: var(--alpine-text-muted);
+  max-width: 340px;
+  line-height: 1.45;
+}
+
+.ny-lb-actions {
+  justify-content: space-between;
+}
+
+@keyframes nyFadeLift {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes nyModalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ny-menu-header,
+  .ny-menu-btn,
+  .ny-sound-row,
+  .ny-menu-footer,
+  .ny-leaderboard-modal {
+    animation: none;
+  }
+  .ny-menu-bg {
+    transform: none !important;
+  }
+}
+
+.alpine-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 12px 22px;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.alpine-btn:active {
+  transform: scale(0.97);
+}
+
+
+
+/* ==================== GLASS PILLS & TOP BAR ==================== */
+.alpine-hud-top {
+  position: absolute;
+  top: 18px;
+  left: 20px;
+  right: 20px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.alpine-glass-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  background: var(--alpine-glass);
+  border: 1px solid var(--alpine-glass-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+.alpine-location-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.alpine-location-name {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #fff;
+}
+
+.alpine-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--alpine-amber);
+  box-shadow: 0 0 10px var(--alpine-amber);
+}
+
+.alpine-controls-hint {
+  font-size: 12px;
+  color: var(--alpine-text-muted);
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: rgba(10, 15, 24, 0.54);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(10px);
+}
+
+.alpine-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.alpine-weather-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--alpine-glass);
+  border: 1px solid var(--alpine-glass-border);
+  backdrop-filter: blur(14px);
+}
+
+.alpine-weather-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--alpine-text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.alpine-weather-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.alpine-weather-btn.active {
+  background: rgba(242, 179, 90, 0.22);
+  color: var(--alpine-amber-bright);
+  box-shadow: inset 0 0 0 1px rgba(242, 179, 90, 0.45);
+}
+
+.alpine-icon-btn {
+  appearance: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--alpine-glass-border);
+  background: var(--alpine-glass);
+  color: var(--alpine-text);
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(14px);
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.alpine-icon-btn:hover {
+  background: rgba(28, 38, 54, 0.85);
+  border-color: var(--alpine-glass-border-hi);
+}
+
+.alpine-icon-btn.muted {
+  color: var(--alpine-text-muted);
+  opacity: 0.78;
+}
+
+/* ==================== INTERACTION PROMPT ==================== */
+.alpine-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 42px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 18px;
+  border-radius: 14px;
+  background: var(--alpine-glass-strong);
+  border: 1px solid var(--alpine-glass-border-hi);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--alpine-shadow);
+  animation: alpineFloatIn 0.2s ease-out;
+}
+
+.alpine-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #ffd389 0%, #e59d3d 100%);
+  color: #1a1208;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 2px 8px rgba(242, 179, 90, 0.35);
+}
+
+.alpine-prompt-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+}
+
+/* ==================== DOWNHILL RIDING HUD ==================== */
+.alpine-ride-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.alpine-score-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+  border-radius: var(--alpine-radius);
+  background: var(--alpine-glass);
+  border: 1px solid var(--alpine-glass-border);
+  backdrop-filter: blur(14px);
+}
+
+.alpine-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.alpine-metric-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--alpine-text-muted);
+}
+
+.alpine-metric-value {
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+
+.alpine-combo-badge {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: rgba(242, 179, 90, 0.18);
+  border: 1px solid rgba(242, 179, 90, 0.55);
+  box-shadow: 0 6px 20px rgba(242, 179, 90, 0.22);
+  width: fit-content;
+  transition: transform 0.15s ease;
+}
+
+.alpine-combo-badge.pop {
+  transform: scale(1.1);
+}
+
+.alpine-combo-text {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--alpine-amber-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.alpine-combo-bar-track {
+  width: 84px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.15);
+  overflow: hidden;
+}
+
+.alpine-combo-bar-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #ffd48a, #f29d38);
+  border-radius: 99px;
+  transition: width 0.08s linear;
+}
+
+/* Track progress curvy piste map top center */
+.alpine-progress-wrap {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 280px;
+  max-width: 390px;
+  width: 32vw;
+  padding: 9px 15px 6px;
+  border-radius: 18px;
+  background: var(--alpine-glass);
+  border: 1px solid var(--alpine-glass-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 10px 28px rgba(4, 10, 20, 0.34);
+}
+
+.alpine-progress-header {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.alpine-progress-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.alpine-progress-title-group .alpine-diff-dot {
+  margin-right: 0;
+  flex-shrink: 0;
+}
+
+.alpine-progress-track-name {
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.alpine-progress-timer {
+  color: var(--alpine-amber-bright);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.alpine-track-map-wrap {
+  width: 100%;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  overflow: visible;
+}
+
+.alpine-track-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  display: block;
+}
+
+.alpine-track-rim {
+  stroke: rgba(255, 255, 255, 0.16);
+  stroke-width: 13;
+}
+
+.alpine-track-bed {
+  stroke: rgba(18, 30, 48, 0.78);
+  stroke-width: 10.4;
+}
+
+.alpine-track-groove {
+  stroke: rgba(212, 232, 252, 0.28);
+  stroke-width: 1.8;
+  stroke-dasharray: 4 5;
+}
+
+.alpine-track-ice-seg {
+  stroke: rgba(125, 211, 252, 0.56);
+  stroke-width: 8.2;
+}
+
+.alpine-track-tunnel-seg {
+  stroke: rgba(246, 189, 92, 0.44);
+  stroke-width: 13.5;
+  stroke-dasharray: 3.5 2.5;
+}
+
+.alpine-track-tunnel-seg.ice {
+  stroke: rgba(103, 232, 249, 0.58);
+}
+
+.alpine-track-trail-glow {
+  stroke-width: 9.5;
+  opacity: 0.28;
+}
+
+.alpine-track-trail {
+  stroke-width: 5.2;
+}
+
+.alpine-track-start {
+  fill: #e8f4ff;
+  stroke: rgba(14, 24, 40, 0.85);
+  stroke-width: 1.5;
+}
+
+.alpine-track-jump-tick {
+  color: #ffd17a;
+  transition: opacity 0.2s ease;
+}
+
+.alpine-track-jump-tick.passed {
+  opacity: 0.28;
+}
+
+.alpine-track-rudolf {
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6));
+}
+
+.alpine-track-rudolf.is-airborne {
+  filter: drop-shadow(0 4px 8px rgba(255, 212, 120, 0.55));
+}
+
+.alpine-track-rudolf.is-wipeout {
+  filter: drop-shadow(0 0 8px rgba(255, 90, 82, 0.85));
+}
+
+/* Speedometer bottom-right */
+.alpine-speedo {
+  position: absolute;
+  right: 22px;
+  bottom: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 14px 20px;
+  border-radius: 18px;
+  background: var(--alpine-glass);
+  border: 1px solid var(--alpine-glass-border);
+  backdrop-filter: blur(16px);
+  min-width: 146px;
+}
+
+.alpine-speedo-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.alpine-speedo-num {
+  font-size: 42px;
+  line-height: 0.95;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+
+.alpine-speedo-unit {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--alpine-amber);
+}
+
+.alpine-speedo-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--alpine-text-muted);
+}
+
+.alpine-surface-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #e9f4ff;
+}
+
+.alpine-surface-tag.ice {
+  background: rgba(139, 211, 255, 0.22);
+  color: #b5e4ff;
+}
+
+.alpine-surface-tag.powder {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+/* Bottom center riding hints & alerts */
+.alpine-ride-bottom {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.alpine-alert-banner {
+  padding: 8px 16px;
+  border-radius: 12px;
+  background: rgba(190, 48, 42, 0.82);
+  border: 1px solid rgba(255, 168, 160, 0.45);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(120, 20, 20, 0.35);
+}
+
+.alpine-ride-hints {
+  font-size: 12px;
+  color: var(--alpine-text-muted);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(10, 15, 24, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(10px);
+  text-align: center;
+  max-width: min(92vw, 940px);
+}
+
+/* Upcoming Hazard Radar pill */
+.alpine-hazard-pill {
+  position: absolute;
+  top: 106px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 26px rgba(4, 10, 20, 0.42);
+  animation: alpineHazardPulse 1.15s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.alpine-hazard-pill.hazard-jump {
+  background: rgba(242, 165, 58, 0.24);
+  border: 1px solid rgba(255, 209, 122, 0.68);
+  color: #ffe3a3;
+}
+
+.alpine-hazard-pill.hazard-turn {
+  background: rgba(235, 96, 62, 0.28);
+  border: 1px solid rgba(255, 164, 134, 0.72);
+  color: #ffd5c7;
+}
+
+.alpine-hazard-pill.hazard-ice {
+  background: rgba(74, 185, 255, 0.26);
+  border: 1px solid rgba(158, 224, 255, 0.72);
+  color: #d4f1ff;
+}
+
+/* Trick Stomp Celebration Banner */
+.alpine-trick-popup {
+  position: absolute;
+  top: 23%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 11px 24px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(245, 184, 72, 0.26) 0%, rgba(56, 189, 248, 0.26) 100%);
+  border: 1.5px solid rgba(255, 222, 138, 0.75);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    0 12px 38px rgba(4, 10, 22, 0.5),
+    0 0 28px rgba(245, 184, 72, 0.34),
+    inset 0 0 18px rgba(139, 211, 255, 0.22);
+  font-size: 20px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fff8e6;
+  text-shadow: 0 2px 14px rgba(242, 179, 90, 0.65), 0 0 24px rgba(56, 189, 248, 0.45);
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+
+.alpine-trick-popup.pop {
+  animation: alpineTrickPop 0.32s cubic-bezier(0.22, 1.25, 0.36, 1) forwards;
+}
+
+.alpine-trick-popup.fade-out {
+  opacity: 0;
+  transform: translate(-50%, -14px) scale(0.96);
+}
+
+@keyframes alpineHazardPulse {
+  0%,
+  100% {
+    box-shadow: 0 8px 26px rgba(4, 10, 20, 0.42);
+  }
+  50% {
+    box-shadow: 0 8px 30px rgba(245, 184, 92, 0.34);
+  }
+}
+
+@keyframes alpineTrickPop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 14px) scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+/* ==================== COUNTDOWN ==================== */
+.alpine-countdown {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.alpine-countdown-num {
+  font-size: 92px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: #fff;
+  text-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 32px rgba(242, 179, 90, 0.5);
+  animation: alpineCountPop 0.45s ease-out;
+}
+
+/* ==================== MODALS (GEAR & FINISH & PAUSE) ==================== */
+.alpine-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(6, 10, 18, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+@media (pointer: coarse) {
+  .alpine-modal-backdrop {
+    background: rgba(6, 10, 18, 0.88);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+.alpine-modal {
+  width: 100%;
+  max-width: 820px;
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  padding: 28px 30px;
+  border-radius: 28px;
+  --alpine-text-muted: #466183;
+  background: linear-gradient(160deg, #f4f9ff 0%, #e4f0ff 56%, #d2e6ff 100%);
+  border: 2px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.98),
+    0 10px 0 rgba(0, 74, 168, 0.28),
+    0 28px 64px rgba(4, 24, 58, 0.58);
+  color: #0e2240;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.alpine-modal-sm {
+  max-width: 620px;
+}
+
+.alpine-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.alpine-modal-title {
+  margin: 4px 0 0;
+  font-size: 24px;
+  font-weight: 800;
+  color: #0e2240;
+}
+
+.alpine-section-title {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--alpine-amber);
+}
+
+/* Gear selector */
+.alpine-gear-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.alpine-card {
+  position: relative;
+  text-align: left;
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--alpine-glass-border);
+  color: var(--alpine-text);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.14s ease;
+}
+
+.alpine-card:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+.alpine-card.selected {
+  background: rgba(242, 179, 90, 0.12);
+  border-color: var(--alpine-amber);
+  box-shadow: 0 0 0 1px rgba(242, 179, 90, 0.35), 0 10px 26px rgba(0, 0, 0, 0.28);
+}
+
+.alpine-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.alpine-card-title {
+  font-size: 17px;
+  font-weight: 800;
+  color: #fff;
+}
+
+.alpine-card-sub {
+  font-size: 12px;
+  color: var(--alpine-text-muted);
+  margin-bottom: 12px;
+  line-height: 1.4;
+}
+
+.alpine-traits {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.alpine-trait-row {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--alpine-text-muted);
+}
+
+.alpine-trait-bar {
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.alpine-trait-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #8bd3ff, #f2b35a);
+}
+
+/* ==================== ASTRO BOT PS5 STYLE GEAR & HERO TRACK SLIDER ==================== */
+.alpine-badge-black {
+  background: linear-gradient(135deg, #2e1065, #581c87);
+  color: #f5d0fe;
+  border: 1px solid rgba(192, 132, 252, 0.55);
+}
+
+.gs-modal {
+  width: min(1160px, calc(100vw - 24px));
+  max-width: 1160px;
+  height: min(680px, calc(100dvh - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 16px 20px;
+  gap: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.alpine-modal .alpine-eyebrow {
+  color: #0070d1;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+.alpine-modal .alpine-icon-btn {
+  flex: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: #ffffff;
+  color: #0e2240;
+  border: 2px solid #cbe0fb;
+  box-shadow: 0 3px 0 #b7d2f5;
+  font-weight: 900;
+}
+
+.alpine-modal .alpine-icon-btn:hover {
+  background: #eef6ff;
+  border-color: #0084ff;
+  color: #0066cc;
+}
+
+.gs-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.gs-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.gs-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: -0.025em;
+  color: #0d2244;
+}
+
+.gs-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gs-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 14px 5px 7px;
+  border-radius: 999px;
+  border: 2px solid #cbe0fb;
+  background: #ffffff;
+  color: #294973;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #bad3f5;
+  transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.gs-step-pill:hover {
+  border-color: #3ca3ff;
+  background: #f2f8ff;
+}
+
+.gs-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #e1eeff;
+  color: #006ce5;
+  font-size: 12px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gs-step-pill.active {
+  background: linear-gradient(180deg, #28abff 0%, #0070f3 100%);
+  border-color: #0058c7;
+  color: #ffffff;
+  box-shadow: 0 3px 0 #00439b;
+}
+
+.gs-step-pill.active .gs-step-num {
+  background: rgba(255, 255, 255, 0.95);
+  color: #0066dc;
+}
+
+.gs-step-pill.done {
+  background: #eef9f4;
+  border-color: #6ee7b7;
+  color: #046c4e;
+  box-shadow: 0 3px 0 #a7f3d0;
+}
+
+.gs-step-pill.done .gs-step-num {
+  background: #10b981;
+  color: #ffffff;
+}
+
+.gs-step-sep {
+  font-size: 20px;
+  font-weight: 900;
+  color: #7ea8de;
+  line-height: 1;
+}
+
+.gs-trophies {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fff6d6 0%, #ffe396 100%);
+  border: 1.5px solid #f5b700;
+  box-shadow: 0 2px 0 #d99b00;
+  color: #7c4a00;
+  font-size: 12.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.gs-body.gs-wizard-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.gs-step-pane {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gs-step-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.gs-step-heading {
+  font-size: 13px;
+  font-weight: 800;
+  color: #2f517d;
+}
+
+/* Step 1: Large Swipeable Astro Bot PS5 Gear Slider */
+.gs-gear-slider {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 18px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
+  padding: 6px 12% 10px;
+  scrollbar-width: none;
+}
+
+.gs-gear-slider::-webkit-scrollbar {
+  display: none;
+}
+
+.gs-gear-slide {
+  flex: 0 0 80%;
+  max-width: 740px;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+  display: grid;
+  grid-template-columns: minmax(210px, 46%) minmax(0, 1fr);
+  gap: 0;
+  border-radius: 26px;
+  border: 2.5px solid #cde2fd;
+  background: #ffffff;
+  color: #0e2240;
+  overflow: hidden;
+  cursor: pointer;
+  opacity: 0.72;
+  transform: scale(0.93) translateZ(0);
+  box-shadow: 0 6px 0 #c2d9f7, 0 12px 28px rgba(10, 42, 96, 0.14);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.gs-gear-slide:hover {
+  opacity: 0.92;
+  border-color: #4eb2ff;
+}
+
+.gs-gear-slide.selected {
+  opacity: 1;
+  transform: scale(1) translateZ(0);
+  border-color: #0084ff;
+  box-shadow:
+    0 0 0 3px rgba(0, 132, 255, 0.22),
+    0 7px 0 #005cd1,
+    0 18px 36px rgba(0, 96, 214, 0.24);
+}
+
+.gs-gear-visual {
+  position: relative;
+  min-height: 180px;
+  background: linear-gradient(155deg, #1d53a6 0%, #0f2f66 100%);
+  border-right: 2px solid #cde2fd;
+  overflow: hidden;
+}
+
+.gs-gear-emblem {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: rgba(235, 246, 255, 0.92);
+  pointer-events: none;
+}
+
+.gs-gear-emblem-icon {
+  font-size: 64px;
+  line-height: 1;
+}
+
+.gs-gear-emblem-name {
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.gs-gear-stage-slot {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+.gs-stage {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.gs-stage:active {
+  cursor: grabbing;
+}
+
+.gear-3d-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.gs-stage-hint {
+  position: absolute;
+  z-index: 3;
+  bottom: 9px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 11px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #e8f4ff;
+  background: rgba(11, 32, 68, 0.72);
+  border: 1px solid rgba(162, 214, 255, 0.45);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.gs-gear-details {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 11px;
+  min-width: 0;
+  background: #ffffff;
+}
+
+.gs-gear-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gs-gear-card-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: -0.025em;
+  color: #0d2244;
+}
+
+.gs-gear-card-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.42;
+  color: #425e84;
+  font-weight: 600;
+}
+
+.gs-traits-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 9px 14px;
+}
+
+.gs-trait {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gs-trait-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #2f517d;
+  font-weight: 800;
+}
+
+.gs-trait-val {
+  color: #0070d1;
+  font-variant-numeric: tabular-nums;
+}
+
+.gs-gear-details .alpine-trait-bar {
+  height: 9px;
+  background: #dcebff;
+  border-radius: 999px;
+}
+
+.gs-gear-details .alpine-trait-fill {
+  background: linear-gradient(90deg, #0078ff, #26c6ff);
+}
+
+.gs-gear-trick-pill {
+  align-self: flex-start;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: #eef6ff;
+  border: 1.5px solid #c5dffb;
+  color: #0b4f9c;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+/* Right Pane: Astro Bot Hero Track Slider */
+.gs-tracks-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.gs-tracks-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.gs-diff-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.gs-diff-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 2px solid #cbe0fb;
+  background: #ffffff;
+  color: #1a3761;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 2px 0 #bdd5f6;
+  transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.gs-diff-tab .alpine-diff-dot {
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+}
+
+.gs-diff-tab:hover {
+  border-color: #38a3ff;
+  background: #f0f7ff;
+}
+
+.gs-diff-tab.active {
+  background: linear-gradient(180deg, #25a8ff 0%, #0070f3 100%);
+  border-color: #0058c7;
+  color: #ffffff;
+  box-shadow: 0 2px 0 #00439b;
+}
+
+.gs-slide-counter {
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 2px solid #cbe0fb;
+  color: #0066cc;
+  font-size: 12px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.gs-slider-shell {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+}
+
+.gs-slider-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 6;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: linear-gradient(180deg, #ffffff 0%, #e7f2ff 100%);
+  color: #006ce5;
+  font-size: 28px;
+  line-height: 1;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 4px 0 #a8c9f5, 0 8px 18px rgba(8, 36, 86, 0.24);
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), background 0.14s ease;
+  padding: 0 0 2px;
+}
+
+.gs-slider-arrow.prev {
+  left: 6px;
+}
+
+.gs-slider-arrow.next {
+  right: 6px;
+}
+
+.gs-slider-arrow:hover {
+  background: linear-gradient(180deg, #28abff 0%, #0070f3 100%);
+  color: #ffffff;
+  border-color: #ffffff;
+  box-shadow: 0 4px 0 #0047a3, 0 10px 20px rgba(0, 112, 243, 0.35);
+}
+
+.gs-slider-arrow:active {
+  transform: translateY(calc(-50% + 2px));
+}
+
+.gs-track-grid.gs-track-slider {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
+  padding: 6px 13% 10px;
+  scrollbar-width: none;
+}
+
+.gs-track-grid.gs-track-slider::-webkit-scrollbar {
+  display: none;
+}
+
+.gs-track-card {
+  flex: 0 0 86%;
+  max-width: 520px;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: 22px;
+  border: 2.5px solid #cde2fd;
+  background: #ffffff;
+  color: #0e2240;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  opacity: 0.72;
+  transform: scale(0.93) translateZ(0);
+  box-shadow: 0 5px 0 #c2d9f7, 0 10px 24px rgba(10, 42, 96, 0.14);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.gs-track-card:hover {
+  opacity: 0.92;
+  border-color: #4eb2ff;
+}
+
+.gs-track-card.selected {
+  opacity: 1;
+  transform: scale(1) translateZ(0);
+  border-color: #0084ff;
+  box-shadow:
+    0 0 0 3px rgba(0, 132, 255, 0.22),
+    0 6px 0 #005cd1,
+    0 16px 32px rgba(0, 96, 214, 0.24);
+}
+
+.gs-track-card.selected[data-difficulty='Black'] {
+  border-color: #9333ea;
+  box-shadow:
+    0 0 0 3px rgba(147, 51, 234, 0.24),
+    0 6px 0 #6b21a8,
+    0 16px 32px rgba(107, 33, 168, 0.28);
+}
+
+.gs-track-hero {
+  position: relative;
+  flex: 1 1 54%;
+  min-height: 112px;
+  overflow: hidden;
+  background: #174c94;
+}
+
+.gs-track-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.gs-route-badge {
+  position: absolute;
+  right: 3%;
+  bottom: 7%;
+  width: min(29%, 128px);
+  aspect-ratio: 280 / 114;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #082647de, #15538bba);
+  border: 1px solid #ffffffa6;
+  box-shadow: 0 3px 9px #0e224044, inset 0 1px #ffffff42;
+  pointer-events: none;
+}
+
+.gs-track-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.gs-hero-badges {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.gs-diff-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #0e2240;
+  font-size: 11.5px;
+  font-weight: 900;
+  box-shadow: 0 3px 8px rgba(8, 28, 66, 0.22);
+}
+
+.gs-diff-pill.diff-black {
+  background: linear-gradient(135deg, #1e1038, #3b0764);
+  color: #f3e8ff;
+  border: 1px solid rgba(216, 180, 254, 0.65);
+}
+
+.gs-hero-right-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gs-track-medal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.95);
+  font-size: 16px;
+  box-shadow: 0 3px 8px rgba(8, 28, 66, 0.22);
+}
+
+.gs-track-rec {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fff4cc, #ffd966);
+  color: #6e3f00;
+  font-size: 11.5px;
+  font-weight: 900;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 3px 8px rgba(8, 28, 66, 0.2);
+}
+
+.gs-track-info {
+  flex: 0 0 auto;
+  padding: 12px 15px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: #ffffff;
+}
+
+.gs-track-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gs-track-name {
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: #0d2244;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gs-track-loc {
+  font-size: 12px;
+  font-weight: 700;
+  color: #0070d1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gs-track-sub {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #466185;
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gs-track-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gs-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: #eaf3ff;
+  border: 1px solid #cce2fd;
+  color: #163766;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.gs-chip-tunnel {
+  background: #fff4d6;
+  border-color: #f6c744;
+  color: #7c4a00;
+}
+
+.gs-slider-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 2px 0;
+}
+
+.gs-dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: #b5d1f5;
+  cursor: pointer;
+  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.2s ease;
+}
+
+.gs-dot.active {
+  width: 24px;
+  background: #0084ff;
+}
+
+.gs-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 2px solid rgba(168, 204, 248, 0.55);
+  flex-shrink: 0;
+}
+
+.gs-summary {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #163661;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gs-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.alpine-modal .alpine-btn-secondary {
+  background: #ffffff;
+  color: #17345e;
+  border: 2px solid #c5dcfb;
+  box-shadow: 0 3px 0 #b3cff5;
+  font-weight: 800;
+}
+
+.alpine-modal .alpine-btn-secondary:hover {
+  background: #f0f7ff;
+  border-color: #3ca3ff;
+}
+
+.alpine-modal .alpine-btn-primary {
+  background: linear-gradient(180deg, #28abff 0%, #0070f3 100%);
+  color: #ffffff;
+  border: 2px solid #005cd1;
+  box-shadow: 0 4px 0 #00439b, 0 8px 18px rgba(0, 112, 243, 0.34);
+  font-weight: 900;
+}
+
+.alpine-modal .alpine-btn-primary:hover {
+  filter: brightness(1.06);
+}
+
+.alpine-modal .alpine-btn-primary:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #00439b;
+}
+
+/* Landscape phones (short height, wide screen): spacious full-width 2-step Astro Bot sliders! */
+@media (max-height: 520px) and (orientation: landscape) {
+  .gs-modal {
+    width: calc(100vw - 12px);
+    height: calc(100dvh - 10px);
+    max-height: calc(100dvh - 10px);
+    padding: 8px 12px;
+    gap: 6px;
+    border-radius: 20px;
+  }
+
+  .gs-step-pill {
+    padding: 3px 11px 3px 5px;
+    font-size: 11.5px;
+  }
+
+  .gs-step-num {
+    width: 19px;
+    height: 19px;
+    font-size: 11px;
+  }
+
+  .gs-trophies {
+    padding: 2px 9px;
+    font-size: 11px;
+  }
+
+  .gs-step-bar {
+    gap: 6px;
+  }
+
+  .gs-step-heading {
+    font-size: 11.5px;
+  }
+
+  .gs-gear-slider {
+    padding: 3px 9% 6px;
+    gap: 12px;
+  }
+
+  .gs-gear-slide {
+    flex: 0 0 84%;
+    grid-template-columns: minmax(175px, 42%) minmax(0, 1fr);
+    border-radius: 18px;
+  }
+
+  .gs-gear-visual {
+    min-height: 120px;
+  }
+
+  .gs-stage-hint {
+    bottom: 6px;
+    padding: 2px 8px;
+    font-size: 9.5px;
+  }
+
+  .gs-gear-details {
+    padding: 10px 14px;
+    gap: 6px;
+  }
+
+  .gs-gear-card-title {
+    font-size: 17px;
+  }
+
+  .gs-gear-card-desc {
+    font-size: 11px;
+    line-height: 1.3;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .gs-traits-grid {
+    gap: 5px 10px;
+  }
+
+  .gs-trait-head {
+    font-size: 10.5px;
+  }
+
+  .gs-gear-details .alpine-trait-bar {
+    height: 7px;
+  }
+
+  .gs-gear-trick-pill {
+    padding: 3px 9px;
+    font-size: 10.5px;
+  }
+
+  .gs-diff-tab {
+    padding: 3px 9px;
+    font-size: 10.5px;
+  }
+
+  .gs-slide-counter {
+    padding: 2px 8px;
+    font-size: 10.5px;
+  }
+
+  .gs-slider-arrow {
+    width: 34px;
+    height: 34px;
+    font-size: 22px;
+  }
+
+  .gs-track-grid.gs-track-slider {
+    padding: 3px 12% 6px;
+    gap: 12px;
+  }
+
+  .gs-track-grid.gs-track-slider {
+    --cover-width: min(74%, 520px, 112dvh);
+  }
+
+  .gs-track-card:first-child { margin-left: calc((100% - var(--cover-width)) / 2); }
+  .gs-track-card:last-child { margin-right: calc((100% - var(--cover-width)) / 2); }
+
+  .gs-track-card {
+    flex: 0 0 var(--cover-width);
+    border-radius: 18px;
+  }
+
+  .gs-track-hero {
+    min-height: 0;
+  }
+
+  .gs-track-metrics {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .gs-track-metrics .gs-chip-detail {
+    display: none;
+  }
+
+  .gs-track-cover {
+    object-position: 50% 57%;
+  }
+
+  .gs-route-badge {
+    width: min(26%, 27dvh);
+    border-radius: 9px;
+  }
+
+  .gs-hero-badges {
+    top: 7px;
+    left: 9px;
+    right: 9px;
+  }
+
+  .gs-diff-pill {
+    padding: 2px 9px;
+    font-size: 10.5px;
+  }
+
+  .gs-track-info {
+    padding: 8px 13px 9px;
+    gap: 3px;
+  }
+
+  .gs-track-name {
+    font-size: 16px;
+  }
+
+  .gs-track-loc {
+    font-size: 11px;
+  }
+
+  .gs-track-sub {
+    display: none;
+  }
+
+  .gs-chip {
+    padding: 3px 8px;
+    font-size: 10.5px;
+  }
+
+  .gs-footer {
+    padding-top: 5px;
+  }
+
+  .gs-summary {
+    font-size: 11.5px;
+  }
+
+  .gs-footer .alpine-btn {
+    padding: 6px 15px;
+    min-height: 34px;
+    font-size: 12px;
+  }
+}
+
+@media (max-height: 400px) and (orientation: landscape) {
+  .gs-tracks-pane { gap: 4px; }
+  .gs-track-info { padding: 5px 9px 6px; gap: 1px; }
+  .gs-track-loc { display: none; }
+  .gs-track-metrics { margin-top: 1px; }
+  .gs-track-metrics .gs-chip { padding: 2px 6px; font-size: 10px; }
+  .gs-track-grid.gs-track-slider { --cover-width: min(74%, 100dvh - 16px); }
+  .gs-hero-badges { top: 4px; left: 5px; right: 5px; }
+  .gs-diff-pill { font-size: 9px; padding: 2px 6px; }
+  .gs-route-badge { bottom: 5px; right: 5px; }
+}
+
+/* Promote modal sub-layers on touch/Android WebView to keep sliders silky smooth */
+@media (pointer: coarse) {
+  .gs-modal,
+  .gs-header,
+  .gs-step-pane,
+  .gs-tracks-bar,
+  .gs-slider-shell,
+  .gs-footer {
+    transform: translateZ(0);
+  }
+}
+
+/* Tablet portrait & narrow vertical screens: clean single-screen stacked cards */
+@media (max-width: 920px) and (orientation: portrait) {
+  .gs-modal {
+    width: calc(100vw - 14px);
+    height: calc(100dvh - 14px);
+    max-height: calc(100dvh - 14px);
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .gs-gear-slide {
+    flex: 0 0 88%;
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(150px, 44%) minmax(0, 1fr);
+  }
+
+  .gs-gear-visual {
+    border-right: none;
+    border-bottom: 2px solid #cde2fd;
+  }
+
+  .gs-gear-details {
+    padding: 12px 14px;
+    gap: 8px;
+  }
+
+  .gs-track-card {
+    flex: 0 0 88%;
+  }
+
+  .gs-summary {
+    display: none;
+  }
+
+  .gs-footer-actions {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .gs-footer-actions .alpine-btn {
+    flex: 1;
+    min-height: 42px;
+  }
+}
+
+@media (max-width: 560px) {
+  .gs-title {
+    font-size: 17px;
+  }
+
+  .gs-header-left .alpine-eyebrow {
+    display: none;
+  }
+}
+
+/* Tracks selector */
+.alpine-track-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(225px, 1fr));
+  gap: 11px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 6px;
+}
+
+.alpine-track-location {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: rgba(186, 214, 245, 0.78);
+  margin: -2px 0 6px;
+}
+
+.alpine-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.alpine-diff-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  margin-right: 7px;
+  vertical-align: middle;
+  box-shadow: 0 0 8px currentColor;
+}
+
+.alpine-badge-green {
+  background: rgba(46, 204, 113, 0.24);
+  color: #6ef2a6;
+  border: 1px solid rgba(46, 204, 113, 0.4);
+}
+
+.alpine-badge-blue {
+  background: rgba(74, 158, 255, 0.24);
+  color: #97caff;
+  border: 1px solid rgba(74, 158, 255, 0.4);
+}
+
+.alpine-badge-red {
+  background: rgba(235, 86, 75, 0.26);
+  color: #ffa39b;
+  border: 1px solid rgba(235, 86, 75, 0.45);
+}
+
+.alpine-track-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--alpine-text-muted);
+  margin: 8px 0 10px;
+}
+
+.alpine-track-record {
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  color: var(--alpine-amber-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.alpine-track-record.empty {
+  color: rgba(235, 232, 224, 0.45);
+}
+
+.alpine-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.run-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+
+.run-actions .alpine-btn { padding: 12px 8px; }
+.run-actions [data-action="resume-run"] { grid-column: 1 / -1; }
+.ny-lb-actions .alpine-btn-primary { margin-left: auto; }
+
+.alpine-modal .ny-btn-danger-ghost.confirming {
+  color: #a21c30;
+  background: #fff1f2;
+  border-color: #ee8b99;
+}
+
+/* ==================== FINISH RESULTS ==================== */
+.alpine-record-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+  width: fit-content;
+}
+
+.alpine-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.alpine-stat-box {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid #c5dcfb;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.alpine-stat-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--alpine-text-muted);
+}
+
+.alpine-stat-value {
+  font-size: 22px;
+  font-weight: 800;
+  color: #0e2240;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== TOAST ==================== */
+.alpine-toast {
+  z-index: 31;
+  width: max-content;
+  max-width: 92vw;
+  text-align: center;
+  position: absolute;
+  top: 78px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: var(--alpine-glass-strong);
+  border: 1px solid var(--alpine-glass-border-hi);
+  color: var(--alpine-amber-bright);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--alpine-shadow);
+  opacity: 0;
+  transition: opacity 0.24s ease, transform 0.24s ease;
+  pointer-events: none;
+}
+
+.alpine-toast.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+@keyframes alpineFloatIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@keyframes alpineCountPop {
+  from {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (max-width: 760px) {
+  .alpine-gear-grid,
+  .alpine-track-grid {
+    grid-template-columns: 1fr;
+  }
+  .alpine-progress-wrap {
+    display: none;
+  }
+}
+
+/* ==================== SETTINGS PANEL ==================== */
+.ny-settings[open] {
+  border-radius: calc(var(--row) / 2);
+  background: #e4f0ff;
+  box-shadow: 0 6px #87b6e4, 0 16px 36px #04245255;
+}
+
+.ny-settings .alpine-settings {
+  padding: 16px;
+  max-height: calc(90dvh - var(--row));
+  overflow-y: auto;
+}
+
+.alpine-settings {
+  color: #0e2240;
+  background: linear-gradient(160deg, #f4f9ff, #e4f0ff 56%, #d2e6ff);
+  border: 1px solid white;
+  border-radius: 20px;
+  padding: 14px;
+  box-shadow: inset 0 2px white, 0 3px #bbd5f7;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.alpine-legal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: #466183;
+  font-size: clamp(11px, 1.5vw, 13px);
+  line-height: 1.4;
+}
+
+.alpine-legal a {
+  color: #0756ac;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+.alpine-setting-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.alpine-setting-group .ny-sound-segment {
+  width: 100%;
+}
+
+.alpine-settings .ny-seg-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: auto;
+  padding: 8px 3px;
+  font-size: 13px;
+}
+
+.alpine-setting-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #294d77;
+  min-width: 68px;
+}
+
+.alpine-setting-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.alpine-range {
+  flex: 1;
+  min-width: 0;
+  accent-color: #0078ff;
+  margin: 0;
+  height: 24px;
+}
+
+.alpine-setting-value {
+  width: 40px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== MEDALS ==================== */
+.gs-track-medal {
+  flex-shrink: 0;
+}
+
+.gs-track-medal + .gs-track-rec {
+  margin-left: 4px;
+}
+
+.alpine-finish-medal {
+  font-size: 15px;
+  font-weight: 800;
+  text-align: center;
+  border-radius: 14px;
+  padding: 10px;
+}
+
+/* ==================== TOUCH CONTROLS ==================== */
+#game-canvas {
+  touch-action: none;
+}
+
+.alpine-touch {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.alpine-stick,
+.alpine-touch-btn {
+  pointer-events: auto;
+  touch-action: none;
+  background: var(--alpine-glass);
+  border: 1px solid var(--alpine-glass-border-hi);
+}
+
+.alpine-stick {
+  position: absolute;
+  left: calc(18px + env(safe-area-inset-left));
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  width: 128px;
+  height: 128px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.alpine-stick-knob {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: rgba(255, 212, 138, 0.55);
+  pointer-events: none;
+}
+
+.alpine-touch-buttons {
+  position: absolute;
+  right: calc(18px + env(safe-area-inset-right));
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-wrap: wrap-reverse;
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 170px;
+}
+
+.alpine-touch-btn {
+  appearance: none;
+  width: 80px;
+  height: 64px;
+  border-radius: 18px;
+  color: var(--alpine-text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+/* row-reverse puts the last button (jump) in the thumb corner */
+.alpine-touch-btn[data-touch='jump'] {
+  order: -2;
+}
+
+.alpine-touch-btn[data-touch='brake'] {
+  order: -1;
+}
+
+.alpine-touch-btn:active {
+  background: rgba(242, 179, 90, 0.45);
+}
+
+@media (pointer: coarse) {
+  .alpine-controls-hint,
+  .alpine-ride-hints {
+    display: none;
+  }
+
+  .alpine-speedo {
+    top: calc(68px + env(safe-area-inset-top));
+    bottom: auto;
+    right: calc(20px + env(safe-area-inset-right));
+    min-width: 0;
+    padding: 8px 12px;
+  }
+
+  .alpine-speedo-num {
+    font-size: 28px;
+  }
+
+  .alpine-prompt,
+  .alpine-ride-bottom {
+    bottom: calc(166px + env(safe-area-inset-bottom));
+    white-space: nowrap;
+  }
+}
+
+/* ==================== FIRST-VISIT HINT ==================== */
+.alpine-hint {
+  position: absolute;
+  top: calc(132px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(520px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 10px 16px;
+  border-radius: 14px;
+  background: var(--alpine-glass-strong);
+  border: 1px solid var(--alpine-glass-border-hi);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.alpine-hint-close {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--alpine-amber);
+  color: #19120a;
+  font-family: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+/* ==================== FIT: OPEN SETTINGS & SHORT LANDSCAPE ==================== */
+.ny-menu-column:has(.ny-settings[open]) :is(.ny-menu-header, .ny-menu-footer),
+.ny-menu-nav:has(.ny-settings[open]) > :not(.ny-settings) {
+  display: none;
+}
+
+@media (pointer: coarse), (max-height: 680px), (max-width: 980px) {
+  .ny-menu-footer { display: none; }
+}
+
+@media (orientation: portrait) {
+  .ny-menu-bg { object-position: 72% 42%; }
+  .ny-menu-layout {
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0 0 max(4dvh, env(safe-area-inset-bottom));
+  }
+  .ny-menu-column { width: min(84vw, 410px); --row: min(6.6dvh, 56px); }
+  .ny-menu-header { position: absolute; top: 5dvh; left: 0; width: 100%; }
+  .ny-title { font-size: min(13vw, 7dvh); }
+  .ny-eyebrow { font-size: 10px; }
+  .ny-menu-nav :is(.ny-menu-btn,.ny-sound-row,.ny-settings-summary) { font-size: 16px; }
+  .ny-menu-screen .ny-seg-btn { min-width: 42px; font-size: 13px; }
+  .ny-btn-meta { display: none; }
+}
+
+@media (orientation: landscape) and (max-height: 600px) {
+  .ny-menu-column {
+    --row: min(12dvh, 54px);
+    --gap: 2.4dvh;
+    gap: 3dvh;
+    width: min(39vw, 350px);
+  }
+  .ny-menu-column :is(.ny-eyebrow, .ny-btn-meta) { display: none; }
+  .ny-title { font-size: min(4.5vw, 9dvh, 42px); }
+  .ny-title span { display: inline; font-size: inherit; }
+  .ny-menu-btn, .ny-sound-row, .ny-settings-summary {
+    font-size: min(2.85vw, 4.5dvh, 18px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ny-menu-column { animation: none; }
+  .ny-menu-screen :is(.ny-menu-btn, .ny-settings-summary, .ny-seg-btn) { transition: none; }
+}
+
+@media (pointer: coarse) {
+  .alpine-prompt .alpine-keycap {
+    display: none;
+  }
+}
+
+/* Keep run controls visible while only the leaderboard entries scroll. */
+@media (max-width: 640px), (max-height: 620px) {
+  .alpine-modal-backdrop:not([data-role="gear-modal"]) { padding: 10px; }
+  .alpine-modal:not(.gs-modal) {
+    max-height: calc(100dvh - 22px);
+    padding: 12px 14px 16px;
+    gap: 10px;
+    border-radius: 20px;
+  }
+  .alpine-modal-header { gap: 8px; }
+  .alpine-modal-title { font-size: 19px; margin: 0; }
+  .alpine-modal-actions, .alpine-stats-grid { gap: 8px; }
+  .alpine-modal-actions .alpine-btn { padding: 9px 5px; font-size: 13px; }
+  .alpine-stat-box { padding: 6px 8px; gap: 2px; }
+  .alpine-stat-value { font-size: 17px; }
+  .alpine-record-banner { padding: 5px 8px; font-size: 12px; }
+  .alpine-finish-medal { padding: 6px; font-size: 13px; }
+  .ny-menu-column:has(.ny-settings[open]) { width: min(94vw, 360px); }
+  .ny-settings .alpine-settings, .alpine-settings { padding: 10px; gap: 6px; }
+  .alpine-settings .ny-seg-btn { min-width: 0; font-size: 12px; }
+}
+
+@media (max-width: 480px) {
+  .alpine-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .alpine-modal-header { flex-wrap: wrap; }
+  .alpine-modal-header > div:first-child { flex: 1 1 190px; }
+}
+
+@media (max-height: 620px) and (orientation: landscape) {
+  .alpine-modal-sm {
+    max-width: 820px;
+    display: grid;
+    grid-template-columns: 1.15fr 1fr;
+    align-items: center;
+  }
+  .alpine-modal-sm .alpine-modal-header { grid-column: 1 / -1; }
+  .alpine-modal-sm .run-actions { grid-template-columns: 1fr; padding: 0; }
+  .alpine-modal-header .alpine-eyebrow { display: none; }
+  .alpine-modal-header .alpine-subtitle { font-size: 12px; }
+  .alpine-record-banner { flex: none; }
+  .ny-lb-empty { padding: 10px; gap: 4px; }
+  .ny-lb-row { padding: 7px 10px; }
+  .ny-lb-list { max-height: 50dvh; }
+}
+
+@media (max-height: 360px) and (orientation: landscape) {
+  .alpine-modal:not(.gs-modal) { padding: 8px 10px 12px; gap: 6px; }
+  .alpine-modal-actions .alpine-btn { padding: 7px 4px; font-size: 12px; }
+  .alpine-stat-box { padding: 4px 8px; }
+  .alpine-modal-title { font-size: 16px; }
+  .alpine-settings .ny-seg-btn { padding: 7px 2px; font-size: 11px; }
+  .ny-lb-empty-icon { display: none; }
+}
+
+@media (max-height: 500px) {
+  .alpine-hint {
+    top: calc(104px + env(safe-area-inset-top));
+    max-width: min(470px, calc(100vw - 32px));
+  }
+}
+
+@media (pointer: coarse) and (max-height: 500px) {
+  .alpine-prompt,
+  .alpine-ride-bottom {
+    bottom: calc(18px + env(safe-area-inset-bottom));
+  }
+}

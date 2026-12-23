@@ -1,0 +1,900 @@
+import { APPROACH, railX, railProfile } from './Rail';
+import type {
+  FenceStretchState, FlipKind, GearType, GrabKind, ObstacleCollider, RiderInput, RiderState, SurfaceSample,
+  SurfaceSampler, TrackFeature, TrackFeatureEvent, Vec3, WeatherState,
+} from '../core/Contracts';
+
+const STEP = 1 / 120;
+const G = 9.81;
+const RADIUS = 0.36;
+const NET_CLEARANCE = 0.35;
+const MAX_STRETCH = 1.65;
+const NET_SPRING = 72;
+const TUMBLE = 1.3;
+const RESET = 0.7;
+const QUICK_UP_DELAY = 0.3;
+const QUICK_RESET = 0.35;
+const QUICK_UP_SPEED = 8;
+const PROTECT_TIME = 1.5;
+const COYOTE_TIME = 0.15;
+const TURBO_BOOST = 6;
+const TWO_PI = Math.PI * 2;
+const BACKFLIP_RATE = 7.4;
+const SKI_FLIP_RATE = 7.6;
+const SEATED_TUCK_RATE = 12.2;
+const FLIP_ASSIST_WINDOW = 0.65;
+const FLIP_LAND_TOLERANCE = 0.90;
+const FLIP_WIPEOUT_TOLERANCE = 0.92;
+const ZERO = { x: 0, y: 0, z: 0 };
+const FORWARD = { x: 0, y: 0, z: 1 };
+
+interface RiderClock {
+  exitedRail?: string;
+  time: number;
+  jump: boolean;
+  flip: boolean;
+  recover: boolean;
+  impactSeq: number;
+  catchTime: number;
+  peakStretch: number;
+  /** Seconds left to still jump after rolling off a lip */
+  coyote: number;
+  getUp: boolean;
+  featureSeq: number;
+  usedFeatures: Set<string>;
+  slalomStreak: number;
+}
+
+export const GEAR_CONFIG = {
+  ski: {
+    jumpVelocity: 3.8,
+    edgeTime: 0.14, maxEdge: 0.98, sidecutRadius: 14, grip: 1.36, spinRate: 5.6,
+    braking: 1.02, drag: 0.0044, tuckDrag: 0.00225, skidDrag: 0.34, slipAlign: 3.8,
+  },
+  snowboard: {
+    jumpVelocity: 3.8,
+    edgeTime: 0.24, maxEdge: 1.12, sidecutRadius: 18, grip: 1.03, spinRate: 6.2,
+    braking: 1.12, drag: 0.0052, tuckDrag: 0.0028, skidDrag: 0.28, slipAlign: 1.9,
+  },
+  sled: {
+    jumpVelocity: 3.6, spinRate: 6.1,
+    edgeTime: 0.34, maxEdge: 0.91, sidecutRadius: 22, grip: 0.94, slipAlign: 4.6,
+    braking: 0.82, drag: 0.00485, tuckDrag: 0.00265, skidDrag: 0.22,
+    friction: { packed: 0.016, powder: 0.135, ice: 0.006 },
+    spinName: 'Санки',
+  },
+  saucer: {
+    jumpVelocity: 4.25, spinRate: 8.1,
+    edgeTime: 0.18, maxEdge: 0, grip: 0.43, braking: 0.61,
+    drag: 0.0046, tuckDrag: 0.00285, skidDrag: 0.045,
+    friction: { packed: 0.012, powder: 0.048, ice: 0.004 },
+    spinName: 'Ледянка',
+  },
+} as const;
+
+const GRABS: Record<Exclude<GrabKind, 'none'>, { solo: string; combo: string; short: number; long: number }> = {
+  mute: { solo: 'MUTE GRAB', combo: 'Мьют-грэб', short: 250, long: 400 },
+  indy: { solo: 'INDY GRAB', combo: 'Инди-грэб', short: 250, long: 400 },
+  method: { solo: 'METHOD AIR', combo: 'Метод', short: 250, long: 400 },
+  tail: { solo: 'TAIL GRAB', combo: 'Тейл-грэб', short: 250, long: 400 },
+  superman: { solo: 'Супермен на санках', combo: 'Супермен', short: 160, long: 320 },
+  hands_up: { solo: 'Руки вверх на ледянке', combo: 'Руки вверх', short: 180, long: 350 },
+};
+
+const BOARD_FLIPS: Partial<Record<FlipKind, [single: string, double: string, triple: string]>> = {
+  backflip: ['Бэкфлип', 'Двойной бэкфлип', 'Тройной бэкфлип'],
+  frontflip: ['Фронтфлип', 'Двойной фронтфлип', 'Тройной фронтфлип'],
+  misty: ['Мисти-флип', 'Двойной мисти-флип', 'Тройной мисти-флип'],
+  barrel: ['Бочка', 'Двойная бочка', 'Тройная бочка'],
+};
+const FLIPS: Record<GearType, typeof BOARD_FLIPS> = {
+  ski: BOARD_FLIPS,
+  snowboard: BOARD_FLIPS,
+  sled: {
+    frontflip: ['Сальто на санках', 'Двойное сальто на санках', 'Тройное сальто на санках'],
+    loop: ['Мёртвая петля на санках', 'Двойная мёртвая петля на санках', 'Тройная мёртвая петля на санках'],
+    barrel: ['Бочка на санках', 'Двойная бочка на санках', 'Тройная бочка на санках'],
+  },
+  saucer: {
+    frontflip: ['Кувырок на ледянке', 'Двойной кувырок на ледянке', 'Тройной кувырок на ледянке'],
+    corkscrew: ['Вертолёт-штопор', 'Двойной вертолёт-штопор', 'Тройной вертолёт-штопор'],
+    barrel: ['Бочка на ледянке', 'Двойная бочка на ледянке', 'Тройная бочка на ледянке'],
+  },
+};
+
+const SNOW = {
+  packed: { friction: 0.032, grip: 1 },
+  powder: { friction: 0.081, grip: 0.8 },
+  ice: { friction: 0.012, grip: 0.42 },
+};
+
+const clamp = (x: number, min: number, max: number) => Math.max(min, Math.min(max, x));
+const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
+const length = (v: Vec3) => Math.hypot(v.x, v.y, v.z);
+const scale = (v: Vec3, s: number): Vec3 => ({ x: v.x * s, y: v.y * s, z: v.z * s });
+const add = (a: Vec3, b: Vec3, s = 1): Vec3 =>
+  ({ x: a.x + b.x * s, y: a.y + b.y * s, z: a.z + b.z * s });
+const tangent = (v: Vec3, n: Vec3) => add(v, n, -dot(v, n));
+function unit(v: Vec3, fallback: Vec3 = FORWARD) {
+  const size = length(v);
+  return size > 1e-8 ? scale(v, 1 / size) : { ...fallback };
+}
+function rightOf(v: Vec3, n: Vec3): Vec3 {
+  return { x: n.y * v.z - n.z * v.y, y: n.z * v.x - n.x * v.z, z: n.x * v.y - n.y * v.x };
+}
+function rotate(v: Vec3, n: Vec3, angle: number) {
+  return add(scale(v, Math.cos(angle)), rightOf(v, n), Math.sin(angle));
+}
+const smooth = (value: number, target: number, time: number) =>
+  target + (value - target) * Math.exp(-STEP / time);
+const downhill = (normal: Vec3) => unit(tangent(FORWARD, normal));
+
+function isInTunnel(surface: SurfaceSampler, z: number): boolean {
+  const tunnels = surface.getTunnels?.();
+  if (!tunnels || tunnels.length === 0) return false;
+  return tunnels.some(t => z >= t.zStart && z <= t.zEnd);
+}
+
+export function createInitialRiderState(gear: GearType, surface: SurfaceSampler): RiderState {
+  const x = surface.sampleSurface(0, 0).centerX;
+  const s = surface.sampleSurface(x, 0);
+  const position = { x, y: s.height, z: 0 };
+  const heading = downhill(s.normal);
+  return {
+    position, heading, velocity: { ...ZERO }, surfaceNormal: s.normal,
+    edgeAngle: 0, yawRate: 0, lateralSkid: 0, speed: 0, tuck: 0, brake: 0, compression: 0,
+    mode: 'ground', gear, snowType: s.snowType, airborneTime: 0, modeTimer: 0,
+    lastSafePos: { ...position }, lastSafeHeading: { ...heading },
+    progress: 0, distanceToCenter: 0, offPiste: false, wipeoutCount: 0,
+    saucerSpinAngle: 0, saucerSpinRate: 0,
+    airSpinAngle: 0, airGrabTime: 0, isGrabbing: false, grabKind: 'none',
+    flipAngle: 0, flipKind: 'none', flipCount: 0, inTunnel: isInTunnel(surface, 0),
+    lastTrickText: null, lastTrickBonus: 0, trickSeq: 0, stompBoost: 0, upcomingHazard: null,
+    protectTimer: 0, quickUpSeq: 0, lastFeature: null,
+    lastImpact: null, fenceStretch: null,
+    maxSpeedReached: 0, finished: false,
+  };
+}
+
+function lookAhead(surface: SurfaceSampler, z: number): RiderState['upcomingHazard'] {
+  const remaining = surface.getTrackLength() - z;
+  const centerX = (at: number) => surface.sampleSurface(0, at).centerX;
+  let iceDistance: number | undefined;
+  for (const distance of [24, 42, 62]) {
+    if (distance > remaining) break;
+    const at = z + distance;
+    const s = surface.sampleSurface(centerX(at), at);
+    if (s.curvature < -0.008 || s.hzz < -0.015) return { kind: 'jump', distance };
+    if (s.snowType === 'ice') iceDistance ??= distance;
+  }
+  if (iceDistance !== undefined) return { kind: 'ice', distance: iceDistance };
+  if (remaining >= 55) {
+    const deltaX = centerX(z + 55) - centerX(z + 20);
+    if (Math.abs(deltaX) > 9.5) return { kind: deltaX > 0 ? 'turn_left' : 'turn_right', distance: 35 };
+  }
+  return null;
+}
+
+function updateSurface(rider: RiderState, s: SurfaceSample) {
+  rider.surfaceNormal = s.normal;
+  rider.snowType = s.snowType;
+  rider.progress = s.progress;
+  rider.distanceToCenter = Math.abs(s.distanceToCenter);
+  rider.offPiste = rider.distanceToCenter > s.trackHalfWidth;
+}
+
+function changeMode(rider: RiderState, mode: RiderState['mode']) {
+  if (rider.mode === mode) return;
+  if (rider.grinding) {
+    rider.grinding = false;
+    rider.railId = null;
+    rider.railStyle = undefined;
+    rider.grindTime = rider.grindDistance = 0;
+    rider.grindTrickName = undefined;
+  }
+  rider.mode = mode;
+  rider.modeTimer = 0;
+  rider.airborneTime = 0;
+  rider.airSpinAngle = 0;
+  rider.airGrabTime = 0;
+  rider.isGrabbing = false;
+  rider.grabKind = 'none';
+  rider.flipAngle = 0;
+  rider.flipKind = 'none';
+  rider.flipCount = 0;
+  if (mode === 'wipeout') rider.wipeoutCount++;
+  if (mode === 'recover') {
+    rider.lastImpact = null;
+    rider.fenceStretch = null;
+    rider.velocity = { ...ZERO };
+    rider.speed = 0;
+    rider.lateralSkid = rider.yawRate = rider.edgeAngle = 0;
+    rider.brake = rider.tuck = 0;
+    rider.saucerSpinAngle = rider.saucerSpinRate = 0;
+  }
+}
+
+function advanceReset(r: RiderState, surface: SurfaceSampler) {
+  if (r.mode === 'wipeout') {
+    r.velocity = scale(r.velocity, Math.exp(-4.2 * STEP));
+    r.velocity.y -= G * STEP;
+    const to = add(r.position, r.velocity, STEP);
+    if (r.fenceStretch) {
+      const net = fenceAt(to, surface.sampleSurface(to.x, to.z), surface);
+      if (net && net.side * (to.x - net.x) > 0.15) {
+        to.x = net.x + net.side * 0.15;
+        r.velocity.x = 0;
+      }
+    }
+    // The snow normal can turn a slow rebound back downhill into the trunk.
+    const hit = sweep(r.position, to, surface, r.velocity);
+    r.position = hit?.position ?? to;
+    if (hit) r.velocity = { ...ZERO };
+    const s = surface.sampleSurface(r.position.x, r.position.z);
+    if (r.position.y <= s.height) {
+      r.position.y = s.height;
+      r.velocity = tangent(r.velocity, s.normal);
+    }
+    r.heading = rotate(r.heading, r.surfaceNormal, 5 * STEP);
+    r.speed = length(r.velocity);
+    r.compression = 1;
+    updateSurface(r, s);
+    r.inTunnel = isInTunnel(surface, r.position.z);
+    if (r.modeTimer >= TUMBLE - 1e-9) changeMode(r, 'recover');
+    return;
+  }
+
+  // Incremental smoothstep keeps all recovery state in the public RiderState.
+  const remaining = (t: number) => (1 - t) ** 2 * (1 + 2 * t);
+  const quick = r.protectTimer > 0;
+  const reset = quick ? QUICK_RESET : RESET;
+  const t = Math.min(1, r.modeTimer / reset);
+  const mix = 1 - remaining(t) / remaining(Math.max(0, (r.modeTimer - STEP) / reset));
+  r.position = add(r.position, add(r.lastSafePos, r.position, -1), mix);
+  const s = surface.sampleSurface(r.position.x, r.position.z);
+  r.position.y = Math.max(s.height, r.position.y);
+  r.heading = unit(add(scale(r.heading, 1 - mix), downhill(s.normal), mix));
+  r.compression *= 1 - mix;
+  updateSurface(r, s);
+  r.inTunnel = isInTunnel(surface, r.position.z);
+  if (r.modeTimer >= reset - 1e-9) {
+    r.position = { ...r.lastSafePos, y: s.height };
+    r.heading = downhill(s.normal);
+    r.speed = quick ? QUICK_UP_SPEED : 4;
+    r.velocity = scale(r.heading, r.speed);
+    changeMode(r, 'ground');
+  }
+}
+
+// Squared distance between the moving capsule axis and a finite vertical
+// cylinder is convex in time. Its zero-radius core spans boots to shoulders.
+function hitTime(from: Vec3, delta: Vec3, obstacle: ObstacleCollider): number {
+  const x = from.x - obstacle.x, z = from.z - obstacle.z;
+  const bottom = obstacle.y, top = bottom + obstacle.height;
+  const horizontal = delta.x ** 2 + delta.z ** 2;
+  const closest = horizontal ? clamp(-(x * delta.x + z * delta.z) / horizontal, 0, 1) : 0;
+  if ((x + closest * delta.x) ** 2 + (z + closest * delta.z) ** 2
+    > (obstacle.radius + RADIUS) ** 2) return Infinity;
+
+  function distanceSquared(t: number) {
+    const y = from.y + delta.y * t;
+    const dy = Math.max(0, bottom - (y + 1.38), y + RADIUS - top);
+    const dxz = Math.max(0, Math.hypot(x + delta.x * t, z + delta.z * t) - obstacle.radius);
+    return dy * dy + dxz * dxz;
+  }
+  const radius2 = RADIUS * RADIUS;
+  if (distanceSquared(0) <= radius2) return 0;
+  let lo = 0, hi = closest;
+  if (distanceSquared(hi) > radius2) {
+    // At a cap the vertical and horizontal closest times can differ.
+    hi = 1;
+    for (let i = 0; i < 32; i++) {
+      const a = (2 * lo + hi) / 3, b = (lo + 2 * hi) / 3;
+      if (distanceSquared(a) < distanceSquared(b)) hi = b;
+      else lo = a;
+    }
+    if (distanceSquared(hi) > radius2) return Infinity;
+    lo = 0;
+  }
+  for (let i = 0; i < 20; i++) {
+    const mid = (lo + hi) / 2;
+    if (distanceSquared(mid) <= radius2) hi = mid;
+    else lo = mid;
+  }
+  return hi;
+}
+
+function sweep(from: Vec3, to: Vec3, surface: SurfaceSampler, velocity: Vec3) {
+  const delta = add(to, from, -1);
+  const half = delta.z / 2;
+  let time = Infinity;
+  let obs: ObstacleCollider | undefined;
+  for (const obstacle of surface.getObstaclesNear(from.z + half, Math.abs(half) + 4)) {
+    const t = hitTime(from, delta, obstacle);
+    if (t < time) {
+      time = t;
+      obs = obstacle;
+    }
+  }
+  if (!obs) return;
+  const position = add(from, delta, time);
+  const dir = unit({ ...velocity, y: 0 });
+  const normal = unit({ x: position.x - obs.x, y: 0, z: position.z - obs.z }, scale(dir, -1));
+  // Leave positive clearance even for a rounded cap hit or an initial overlap.
+  const clearance = obs.radius + RADIUS + 1e-5;
+  position.x = obs.x + normal.x * clearance;
+  position.z = obs.z + normal.z * clearance;
+  return { position, obs, normal, dirX: dir.x, dirZ: dir.z, impactSpeed: length(velocity) };
+}
+
+function fenceAt(p: Vec3, s: SurfaceSample, surface: SurfaceSampler): FenceStretchState | null {
+  if (p.y - s.height >= 2.1) return null;
+  for (const seg of surface.getFenceSegments?.() ?? []) {
+    if (p.z < seg.zStart || p.z > seg.zEnd) continue;
+    const side = seg.outerSide;
+    const x = s.centerX + side * (s.trackHalfWidth + seg.margin);
+    const penetration = side * (p.x - x) + NET_CLEARANCE;
+    if (penetration > 0) {
+      return { active: true, x, y: s.height, z: p.z, side, amount: Math.min(penetration, MAX_STRETCH) };
+    }
+  }
+  return null;
+}
+
+function catchFence(r: RiderState, net: FenceStretchState, clock: RiderClock, surface: SurfaceSampler) {
+  const { side, amount, x, y, z } = net;
+  if (!r.fenceStretch?.active || r.fenceStretch.side !== side) {
+    clock.catchTime = clock.peakStretch = 0;
+    r.lastImpact = {
+      seq: ++clock.impactSeq, kind: 'fence', x, y, z, dirX: side, dirZ: r.heading.z, speed: r.speed,
+    };
+  }
+  r.fenceStretch = net;
+  clock.catchTime += STEP;
+  clock.peakStretch = Math.max(clock.peakStretch, amount);
+
+  // The mesh resists extension and dissipates motion along the fence faster.
+  const v = r.velocity;
+  v.x = (v.x - side * NET_SPRING * amount * STEP) * Math.exp(-8 * STEP);
+  v.z *= Math.exp(-12 * STEP);
+  v.y *= Math.exp(-12 * STEP);
+  if (amount === MAX_STRETCH && side * v.x > 0) v.x = 0;
+  const returning = clock.peakStretch >= 0.35 && side * v.x < 0;
+  const speed = length(v);
+  if (speed < 2.4 || clock.catchTime >= 0.48 || returning) {
+    net.active = false;
+    r.position.x = x + side * Math.min(side * (r.position.x - x), 0.15);
+    r.velocity = { x: -side * Math.min(1.2, speed * 0.5), y: 0, z: clamp(v.z * 0.15, -1, 1) };
+    const snow = surface.sampleSurface(r.position.x, z);
+    r.position.y = Math.max(r.position.y, snow.height);
+    updateSurface(r, snow);
+    changeMode(r, 'wipeout');
+  }
+}
+
+function steerRunners(r: RiderState, s: SurfaceSample, v: Vec3, speed: number) {
+  if (r.gear === 'saucer') return;
+  const gear = GEAR_CONFIG[r.gear];
+  const n = s.normal, forward = downhill(n);
+  const heading = unit(tangent(r.heading, n), forward);
+  const yaw = Math.atan2(dot(heading, rightOf(forward, n)), dot(heading, forward));
+  const edge = Math.sin(r.edgeAngle);
+  const asymmetry = r.gear === 'snowboard' ? 1 + 0.055 * Math.sign(edge) : 1;
+  const kappa = edge * asymmetry / gear.sidecutRadius;
+  // The equipment follows its sidecut. Slip gradually pulls it back towards
+  // the travel direction, while flat bases fall back down the slope.
+  const slip = Math.atan2(dot(v, rightOf(heading, n)), Math.max(0.1, dot(v, heading)));
+  // A hard heel drag pivots the sled around its nose, unloading the rear runners.
+  const release = r.gear === 'sled'
+    ? edge ** 2 * clamp((speed - 12) / 14 + (1 - SNOW[s.snowType].grip), 0, 1)
+    : 0;
+  const align = gear.slipAlign * (1 - release);
+  const steering = speed * kappa * (1 + 0.6 * release);
+  const yawTarget = yaw + STEP * (steering + align * slip - 1.65 * (1 - Math.abs(edge)) * yaw);
+  const nextYaw = clamp(yawTarget, -1.32, 1.32);
+  r.yawRate = (nextYaw - yaw) / STEP;
+  r.heading = rotate(forward, n, nextYaw);
+}
+
+function groundMotion(r: RiderState, s: SurfaceSample, wind: Vec3, load: number, steer: number) {
+  const gear = GEAR_CONFIG[r.gear], snow = SNOW[s.snowType];
+  const n = s.normal;
+  const v = tangent(r.velocity, n);
+  steerRunners(r, s, v, length(v));
+  const air = add(wind, v, -1);
+  const drag = gear.drag + (gear.tuckDrag - gear.drag) * r.tuck;
+  const force = add({ x: 0, y: -G, z: 0 }, air, drag * length(air));
+  const free = add(v, tangent(force, n), STEP);
+  const freeSpeed = length(free);
+  const direction = unit(free, r.heading);
+  const lateral = rightOf(direction, n);
+  // Friction ellipse: braking consumes the same contact patch as steering.
+  const grip = r.offPiste ? 0.64 : snow.grip;
+  const brakeForce = load * gear.braking * grip * r.brake;
+  const lateralLimit = load * gear.grip * grip * Math.sqrt(Math.max(0, 1 - r.brake ** 2));
+  const angle = Math.atan2(dot(r.heading, lateral), dot(r.heading, direction));
+  let turn: number;
+  if (r.gear === 'saucer') {
+    // The rider aims across the slide. Only a dragging foot can redirect momentum.
+    const aim = smooth(angle, steer * 0.96, gear.edgeTime);
+    r.heading = rotate(direction, n, aim);
+    r.yawRate = (aim - angle) / STEP;
+    turn = steer * lateralLimit * STEP / Math.max(freeSpeed, 5);
+  } else {
+    const limit = lateralLimit * STEP / Math.max(freeSpeed, 0.01);
+    turn = clamp(angle, -limit, limit);
+  }
+  const travel = rotate(direction, n, turn);
+  const skid = dot(travel, rightOf(r.heading, n));
+  const friction = 'friction' in gear ? gear.friction[s.snowType] : snow.friction;
+  const contactDrag = (r.offPiste ? 0.19 : friction) * load;
+  const skidDrag = gear.skidDrag * Math.abs(skid) * freeSpeed;
+  const losses = contactDrag + brakeForce + (r.gear === 'saucer' ? skidDrag * Math.abs(steer) : skidDrag);
+  const finalSpeed = Math.max(0, freeSpeed - losses * STEP);
+  r.velocity = scale(travel, finalSpeed);
+  r.lateralSkid = skid * finalSpeed;
+  r.position = add(r.position, r.velocity, STEP);
+}
+
+function spinSaucer(r: RiderState, s: SurfaceSample, next: SurfaceSample, steer: number) {
+  // Signed slip and changes in cross-slope tilt twist the rim. A straight,
+  // symmetric bump imparts no torque. Ice preserves angular momentum longer.
+  const speed = length(r.velocity);
+  const lateral = rightOf(unit(r.velocity, r.heading), s.normal);
+  const bump = dot(next.normal, lateral) * speed;
+  // At a patch boundary one side loses friction first. Bias toward the
+  // loaded foot, or the downhill edge of the disc on a traverse.
+  const enteringIce = s.snowType !== 'ice' && next.snowType === 'ice';
+  const rim = Math.sign(steer || -r.lateralSkid || lateral.y || 1);
+  const kick = enteringIce ? rim * Math.min(1.6, speed * 0.08) : 0;
+  const foot = steer * Math.abs(steer) * Math.min(speed, 20);
+  const torque = 0.38 * foot - 0.42 * r.lateralSkid;
+  const damping = (s.snowType === 'ice' ? 0.72 : s.snowType === 'powder' ? 2.4 : 1.45) + 2 * r.brake;
+  const rate = (r.saucerSpinRate ?? 0) * Math.exp(-damping * STEP) + torque * STEP + bump * 0.7 + kick;
+  r.saucerSpinRate = clamp(rate, -12, 12);
+  r.saucerSpinAngle = (r.saucerSpinAngle ?? 0) + r.saucerSpinRate * STEP;
+}
+
+function pickFlip(gear: GearType, steer: number, tuck: number): FlipKind {
+  if (Math.abs(steer) > 0.25) return gear === 'ski' ? 'misty' : 'barrel';
+  if (tuck > 0.5) return 'frontflip';
+  return gear === 'sled' ? 'loop' : gear === 'saucer' ? 'corkscrew' : 'backflip';
+}
+
+function pickGrab(gear: GearType, steer: number, brake: number): GrabKind {
+  if (gear === 'sled') return 'superman';
+  if (gear === 'saucer') return 'hands_up';
+  if (brake > 0.5) return 'tail';
+  if (Math.abs(steer) > 0.25) return steer > 0 ? 'method' : 'indy';
+  return gear === 'ski' ? 'mute' : 'indy';
+}
+
+function airMotion(
+  r: RiderState,
+  steer: number,
+  input: RiderInput,
+  grabHeld: boolean,
+  flipTriggered: boolean,
+  flipHeld: boolean,
+  wind: Vec3,
+) {
+  r.airborneTime += STEP;
+  if (flipTriggered && r.flipKind === 'none') {
+    r.flipKind = pickFlip(r.gear, steer, input.tuck);
+  }
+  if (r.flipKind !== 'none') {
+    // Tuck tightly on release to finish a seated flip even off a small hop.
+    const tucked = (r.gear === 'sled' || r.gear === 'saucer') && !flipHeld && !grabHeld;
+    const sign = r.flipKind === 'backflip' || r.flipKind === 'loop' ? -1 : 1;
+    const rate = sign * (tucked ? SEATED_TUCK_RATE : r.flipKind === 'backflip' ? BACKFLIP_RATE : SKI_FLIP_RATE);
+    const absFlip = Math.abs(r.flipAngle);
+    const targetMultiple = Math.max(1, Math.round(absFlip / TWO_PI)) * TWO_PI;
+    const nearUpright = absFlip >= TWO_PI - FLIP_ASSIST_WINDOW && Math.abs(absFlip - targetMultiple) <= FLIP_ASSIST_WINDOW;
+    if (!flipHeld && !grabHeld && nearUpright) {
+      r.flipAngle = smooth(r.flipAngle, sign * targetMultiple, 0.045);
+    } else {
+      r.flipAngle += rate * STEP;
+    }
+    r.flipCount = Math.floor((Math.abs(r.flipAngle) + 0.35) / TWO_PI);
+  }
+  if (r.airborneTime > 0.08) {
+    r.isGrabbing = grabHeld;
+    if (grabHeld) {
+      // Space may still be down from takeoff, so the steering can pick the grab a moment later.
+      if (r.airGrabTime < 0.2) r.grabKind = pickGrab(r.gear, steer, input.brake);
+      r.airGrabTime += STEP;
+    }
+    const spinRate = r.flipKind === 'misty'
+      ? SKI_FLIP_RATE
+      // Pulling into a tuck spins faster, which is what makes a 1080 fit into a mega jump.
+      : GEAR_CONFIG[r.gear].spinRate * (grabHeld ? 1.1 : 1) * (1 + 0.45 * r.tuck);
+    r.airSpinAngle += steer * spinRate * STEP;
+  }
+  const air = add(wind, r.velocity, -1);
+  const force = add({ x: 0, y: -G, z: 0 }, air, 0.0026 * length(air));
+  r.position = add(add(r.position, r.velocity, STEP), force, 0.5 * STEP ** 2);
+  r.velocity = add(r.velocity, force, STEP);
+  const direction = unit({ ...r.velocity, y: 0 });
+  const forward = unit({ ...r.heading, y: 0 });
+  const up = { x: 0, y: 1, z: 0 };
+  const error = Math.atan2(dot(direction, rightOf(forward, up)), dot(direction, forward));
+  // Keep the travel heading independent of spins, including switch landings.
+  r.yawRate = error * 0.95;
+  r.heading = rotate(forward, up, r.yawRate * STEP);
+  r.lateralSkid = 0;
+}
+
+function awardTrick(r: RiderState, halfSpins: number, landedFlips: number) {
+  const grab = r.airGrabTime >= 0.22 && r.grabKind !== 'none' ? GRABS[r.grabKind] : null;
+  if (!halfSpins && !grab && !landedFlips) return;
+
+  const seated = r.gear === 'sled' || r.gear === 'saucer' ? GEAR_CONFIG[r.gear] : null;
+  const spinPoints = halfSpins * 200 + (halfSpins >= 4 ? 100 : 0) + (halfSpins >= 6 ? 200 : 0);
+  const grabPoints = grab ? (r.airGrabTime >= 0.55 ? grab.long : grab.short) : 0;
+  const parts: string[] = [];
+  let flipPoints = 0;
+  if (landedFlips) {
+    const basic = !seated && (r.flipKind === 'backflip' || r.flipKind === 'frontflip');
+    flipPoints = basic ? 650 + (landedFlips - 1) * 850 : 750 + (landedFlips - 1) * 900;
+    const names = FLIPS[r.gear][r.flipKind]!;
+    parts.push(landedFlips > 3 ? `${names[0]} ×${landedFlips}` : names[landedFlips - 1]);
+  }
+  if (halfSpins) {
+    const spin = `${halfSpins * 180}°`;
+    if (seated && !landedFlips) parts.push(`${seated.spinName} ${spin}`);
+    else parts.push(landedFlips || grab ? spin : `${spin} SPIN`);
+  }
+  if (grab) parts.push(parts.length && (seated || landedFlips) ? grab.combo : grab.solo);
+
+  const total = flipPoints + spinPoints + grabPoints;
+  // Round styled combos to the nearest ten (360° + short ski grab = 810).
+  const combo = parts.length > 2 ? 1.5 : parts.length > 1 ? 1.25 : 1;
+  r.lastTrickBonus = combo > 1 ? Math.round(total * combo / 10) * 10 : total;
+  r.lastTrickText = `${parts.join(' + ')}${seated || landedFlips ? '!' : ''} +${r.lastTrickBonus}`;
+  r.trickSeq++;
+}
+
+function land(r: RiderState, s: SurfaceSample) {
+  const impact = Math.max(0, -dot(r.velocity, s.normal));
+  const along = tangent(r.velocity, s.normal);
+  const heading = unit(tangent(r.heading, s.normal), downhill(s.normal));
+  const alignment = Math.acos(clamp(dot(unit(along, heading), heading), -1, 1));
+  r.heading = heading;
+  r.velocity = along;
+  const spin = Math.abs(r.airSpinAngle);
+  const halfSpins = Math.round(spin / Math.PI);
+  // Real alpine skiers/snowboarders absorb moderate landing yaw (~45-49°) via knee flexion + brief edge slide,
+  // while a true 90° sideways landing still catches an edge and triggers a wipeout.
+  const badSpin = spin >= 0.78 && Math.abs(spin - halfSpins * Math.PI) > 0.86;
+  const absFlip = Math.abs(r.flipAngle);
+  const fullFlips = Math.round(absFlip / TWO_PI);
+  const pitchErr = Math.abs(absFlip - fullFlips * TWO_PI);
+  const badFlip = absFlip > 0.9 && pitchErr > FLIP_WIPEOUT_TOLERANCE;
+  const landedFlips = r.flipKind !== 'none' && pitchErr <= FLIP_LAND_TOLERANCE ? fullFlips : 0;
+  const badAngle = length(along) > 3 && alignment > 1.18;
+  // Clean straight-aligned landings absorb significantly higher vertical impact through knee suspension,
+  // preventing frustrating wipeouts when landing upright off big kickers (hard slams >= 11.8 m/s still crash).
+  const impactLimit = alignment < 0.28 ? 11.6 : 10.4;
+  const failed = badSpin || badFlip || impact > impactLimit || badAngle || (impact > 8.0 && alignment > 0.82);
+  if (failed && r.protectTimer <= 0) {
+    changeMode(r, 'wipeout');
+    r.compression = 1;
+    return false;
+  } else {
+    r.flipCount = landedFlips;
+    const tricks = r.trickSeq;
+    if (!failed) awardTrick(r, halfSpins, landedFlips);
+    if (r.trickSeq !== tricks) {
+      const clean = alignment < 0.45 && pitchErr < 0.5 && Math.abs(spin - halfSpins * Math.PI) < 0.5;
+      r.stompBoost = clean ? 2.5 + 2 * Math.min(1, r.lastTrickBonus / 1500) : 0;
+      r.velocity = add(along, unit(along, heading), r.stompBoost);
+    }
+    changeMode(r, 'ground');
+    r.compression = clamp(impact / 9 + alignment * 0.32, 0.1, 1);
+    r.lateralSkid = dot(along, rightOf(heading, s.normal));
+    return true;
+  }
+}
+
+function megaPop(r: RiderState, s: SurfaceSample, surface: SurfaceSampler) {
+  const { x, z } = r.position;
+  const jump = surface.getMegaJumps?.().find(j => z > (j.zStart + j.zPeak) / 2 && z < j.zPeak + 4
+    && Math.abs(x - s.centerX - j.xOffset) < j.width / 2);
+  return jump && r.speed > 8 ? jump.pop : 0;
+}
+
+/** Fall protection: slide off a trunk or net towards the piste instead of crashing. */
+function glanceOff(r: RiderState, normal: Vec3, centerX: number) {
+  const into = Math.min(0, dot(r.velocity, normal));
+  r.velocity = add(r.velocity, normal, 1.5 - into);
+  // A dead-centre head-on knock still needs a side to slide around the trunk.
+  r.velocity.x += 2 * (Math.sign(centerX - r.position.x) || Math.sign(normal.x) || 1);
+}
+
+function touchFeature(r: RiderState, f: TrackFeature, lateral: number, s: SurfaceSample, clock: RiderClock) {
+  const air = r.position.y - s.height;
+  const dir = unit({ ...r.velocity, y: 0 });
+  const report = (points: number, text: string | null, cleared = false) => {
+    const event: TrackFeatureEvent = {
+      seq: ++clock.featureSeq, featureId: f.id, kind: f.kind, cleared, points, text,
+      x: f.x, y: f.y, z: f.z, dirX: dir.x, dirZ: dir.z, speed: r.speed,
+    };
+    r.lastFeature = event;
+    clock.usedFeatures.add(f.id);
+  };
+
+  if (f.kind === 'turbo_gate') {
+    if (lateral > f.radius || air > f.height) return;
+    r.velocity = add(r.velocity, unit(r.velocity, r.heading), TURBO_BOOST);
+    report(250, 'ТУРБО-ВОРОТА! +250');
+  } else if (f.kind === 'slalom_gate') {
+    // Brushing a flag counts too, the poles are flexible.
+    if (lateral > f.radius + 1 || air > f.height) {
+      clock.slalomStreak = 0;
+      return;
+    }
+    const streak = ++clock.slalomStreak;
+    const points = 150 + 50 * Math.min(streak - 1, 3);
+    report(points, `СЛАЛОМ!${streak > 1 ? ` ×${streak}` : ''} +${points}`);
+  } else if (f.kind === 'mogul') {
+    if (lateral > f.radius || r.mode !== 'ground' || r.speed < 4) return;
+    changeMode(r, 'air');
+    r.velocity = add(r.velocity, s.normal, Math.min(2.4, 0.8 + r.speed * 0.1));
+    clock.coyote = COYOTE_TIME;
+  } else {
+    const snowman = f.kind === 'snowman';
+    if (air >= f.height) {
+      if (lateral > f.radius + RADIUS + 0.5) return;
+      if (snowman) report(300, 'ПРЫЖОК НАД СНЕГОВИКОМ! +300', true);
+      else report(200, 'ПРЫЖОК ЧЕРЕЗ ЛЁД! +200', true);
+    } else if (lateral <= f.radius + RADIUS) {
+      report(0, snowman ? 'СНЕГОВИК ВДРЕБЕЗГИ!' : null);
+      if (snowman || r.protectTimer > 0) {
+        r.velocity = scale(r.velocity, 0.72);
+        r.compression = 0.9;
+      } else {
+        r.lastImpact = {
+          seq: ++clock.impactSeq, kind: 'rock', obstacleId: f.id, x: f.x, y: f.y, z: f.z,
+          dirX: dir.x, dirZ: dir.z, speed: r.speed,
+        };
+        r.velocity = scale(dir, -Math.min(2.4, r.speed * 0.12));
+        changeMode(r, 'wipeout');
+      }
+    }
+  }
+}
+
+function touchFeatures(r: RiderState, from: Vec3, surface: SurfaceSampler, clock: RiderClock) {
+  for (const f of surface.getFeatures?.() ?? []) {
+    if (Math.abs(f.z - r.position.z) > 8 || clock.usedFeatures.has(f.id)) continue;
+    const sin = Math.sin(f.yaw), cos = Math.cos(f.yaw);
+    // Obstacles are touched at their front face, gates in their plane.
+    const front = f.kind === 'turbo_gate' || f.kind === 'slalom_gate' ? 0 : f.radius + RADIUS;
+    const before = (from.x - f.x) * sin + (from.z - f.z) * cos + front;
+    const after = (r.position.x - f.x) * sin + (r.position.z - f.z) * cos + front;
+    if (before >= 0 || after < 0) continue;
+    const at = add(from, add(r.position, from, -1), before / (before - after));
+    const lateral = Math.abs((at.x - f.x) * cos - (at.z - f.z) * sin);
+    touchFeature(r, f, lateral, surface.sampleSurface(r.position.x, r.position.z), clock);
+    r.speed = length(r.velocity);
+    if (r.mode === 'wipeout') return;
+  }
+}
+
+function rideRail(r: RiderState, surface: SurfaceSampler, clock: RiderClock, steer: number) {
+  const rails = surface.getRails?.();
+  if (!rails?.length) return false;
+  const { x, y, z } = r.position;
+  const rail = rails.find(q => z >= q.zStart - APPROACH && z < q.zEnd && q.id !== clock.exitedRail);
+  if (!rail || (!r.grinding && r.velocity.z < 2)) return false;
+  const deck = railProfile(rail, z);
+  const approach = z < rail.zStart;
+  if (!r.grinding) {
+    const gap = Math.abs(x - railX(rail, z));
+    if (gap > (rail.style === 'box' ? 1.15 : 0.88)) return false;
+    if (Math.abs(r.velocity.x - rail.dxDz * r.velocity.z) > r.velocity.z * 0.85) return false;
+    if (r.mode === 'air') {
+      const rate = r.velocity.y - deck.slope * r.velocity.z;
+      if (approach || rate > 0 || y > deck.y + 0.06 || y < deck.y - 0.22) return false;
+      if (!land(r, surface.sampleSurface(x, z))) return true;
+    } else if (!approach && z > rail.zStart + 0.45) return false;
+    if (approach && clock.jump) return false;
+    if (!approach) {
+      r.grinding = true;
+      r.railId = rail.id;
+      r.grindDistance = r.grindTime = 0;
+      clock.coyote = 0;
+    }
+  }
+
+  const dir = unit({x: rail.dxDz, y: deck.slope, z: 1});
+  const speed = Math.max(2, length(r.velocity) - (G * dir.y + 0.12) * STEP);
+  const nextZ = Math.min(rail.zEnd, z + speed * dir.z * STEP);
+  const nextX = railX(rail, nextZ) + (x - railX(rail, z)) * Math.exp(-19 * STEP);
+  const next = railProfile(rail, nextZ);
+  r.position = {x: nextX, y: next.y, z: nextZ};
+  updateSurface(r, surface.sampleSurface(nextX, nextZ));
+  r.surfaceNormal = unit({x: -rail.dxDz * next.slope, y: 1 + rail.dxDz ** 2, z: -next.slope});
+  r.velocity = scale(dir, speed);
+  r.heading = dir;
+  r.speed = speed;
+  r.maxSpeedReached = Math.max(r.maxSpeedReached, speed);
+  r.yawRate = r.lateralSkid = 0;
+  r.edgeAngle = smooth(r.edgeAngle, steer * 0.19, 0.09);
+  if (approach) return true;
+
+  if (r.gear === 'saucer') r.saucerSpinAngle = (r.saucerSpinAngle ?? 0) + STEP * (7 + steer * 3);
+  r.grindTime = (r.grindTime ?? 0) + STEP;
+  r.grindDistance = (r.grindDistance ?? 0) + (nextZ - z) / dir.z;
+  r.railStyle = steer > 0.28 ? 'boardslide' : steer < -0.28 ? 'nosepress' : '50-50';
+  r.grindTrickName = r.gear === 'sled' ? 'САНКИ-СЛАЙД' : r.gear === 'saucer' ? 'ЛЕДЯНКА-СПИН'
+    : r.railStyle === 'boardslide' ? 'БОРДСЛАЙД' : r.railStyle === 'nosepress' ? 'НОУЗПРЕСС' : '50-50 ГРАЙНД';
+  if (clock.jump || nextZ >= rail.zEnd) {
+    clock.exitedRail = rail.id;
+    r.lastTrickBonus = Math.round(r.grindDistance * 1.5) * 10 + (clock.jump ? 40 : 100);
+    r.lastTrickText = r.grindTrickName + ' +' + r.lastTrickBonus + '!';
+    r.trickSeq++;
+    r.stompBoost = 0;
+    changeMode(r, 'air');
+    r.velocity = add(scale(dir, speed + 1.6), r.surfaceNormal, clock.jump ? 6.6 : 3.4);
+    r.speed = length(r.velocity);
+  }
+  return true;
+}
+
+function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather: WeatherState,
+  clock: RiderClock) {
+  if (r.mode === 'wipeout') {
+    clock.getUp ||= clock.jump || clock.recover;
+    if (clock.getUp && r.modeTimer >= QUICK_UP_DELAY) {
+      changeMode(r, 'recover');
+      r.protectTimer = PROTECT_TIME;
+      r.quickUpSeq++;
+    }
+  } else {
+    clock.getUp = false;
+    if (clock.recover && r.mode !== 'recover') changeMode(r, 'recover');
+  }
+  r.modeTimer += STEP;
+  if (r.mode === 'recover' || r.mode === 'wipeout') {
+    advanceReset(r, surface);
+    return;
+  }
+  r.protectTimer = Math.max(0, r.protectTimer - STEP);
+  const from = r.position;
+  const s = surface.sampleSurface(from.x, from.z);
+  updateSurface(r, s);
+  if (r.distanceToCenter > s.trackHalfWidth + 16) {
+    changeMode(r, 'recover');
+    return;
+  }
+
+  const gear = GEAR_CONFIG[r.gear];
+  const steer = clamp(input.steer, -1, 1);
+  r.brake = smooth(r.brake, clamp(input.brake, 0, 1), 0.1);
+  r.tuck = smooth(r.tuck, clamp(input.tuck, 0, 1) * (1 - r.brake), 0.18);
+  r.edgeAngle = smooth(r.edgeAngle, steer * gear.maxEdge, gear.edgeTime);
+  r.compression = smooth(r.compression, 0, 0.26);
+
+  if (rideRail(r, surface, clock, steer)) return;
+  let tookOffThisTick = false;
+  if (r.mode === 'ground') {
+    const { x, z } = r.velocity;
+    // For y = H(x,z), the normal reaction per kg is n.y * (g + v' Hess(H) v).
+    const load = s.normal.y * (G + s.hxx * x * x + 2 * s.hxz * x * z + s.hzz * z * z);
+    if (clock.jump || load <= 0) {
+      changeMode(r, 'air');
+      const lift = (clock.jump ? gear.jumpVelocity : 0) + megaPop(r, s, surface);
+      r.velocity = add(tangent(r.velocity, s.normal), s.normal, lift);
+      clock.coyote = clock.jump ? 0 : COYOTE_TIME;
+      tookOffThisTick = true;
+    } else {
+      groundMotion(r, s, weather.wind, load, steer);
+    }
+  }
+  if (r.mode === 'air') {
+    const latePop = !tookOffThisTick && clock.jump && !clock.flip && clock.coyote > 0;
+    if (latePop) {
+      r.velocity = add(r.velocity, s.normal, gear.jumpVelocity);
+      clock.coyote = 0;
+    }
+    clock.coyote = Math.max(0, clock.coyote - STEP);
+    const flipTriggered = !tookOffThisTick && !latePop
+      && (clock.flip || (clock.jump && r.airborneTime > 0.08));
+    airMotion(r, steer, input, input.grabHeld ?? false, flipTriggered, input.flipPressed ?? false, weather.wind);
+  }
+
+  let next = surface.sampleSurface(r.position.x, r.position.z);
+  const net = fenceAt(r.position, next, surface);
+  if (net && net.amount === MAX_STRETCH) {
+    r.position.x = net.x + net.side * (MAX_STRETCH - NET_CLEARANCE);
+    next = surface.sampleSurface(r.position.x, r.position.z);
+    net.y = next.height;
+  }
+  updateSurface(r, next);
+  r.inTunnel = isInTunnel(surface, r.position.z);
+  const landing = r.mode === 'air' && r.position.y <= next.height && dot(r.velocity, next.normal) <= 0;
+  if (r.mode === 'ground' || landing) r.position.y = next.height;
+  if (r.mode === 'ground') {
+    if (r.gear === 'saucer') spinSaucer(r, s, next, steer);
+    r.velocity = scale(unit(tangent(r.velocity, next.normal)), length(r.velocity));
+    r.heading = unit(tangent(r.heading, next.normal), downhill(next.normal));
+  }
+
+  const hit = sweep(from, r.position, surface, r.velocity);
+  if (!net || hit) r.fenceStretch = null;
+  if (landing && !hit && !net) land(r, next);
+  r.speed = length(r.velocity);
+  r.maxSpeedReached = Math.max(r.maxSpeedReached, r.speed);
+  if (hit) {
+    const { obs, position, normal, dirX, dirZ, impactSpeed } = hit;
+    r.position = position;
+    const snow = surface.sampleSurface(position.x, position.z);
+    r.position.y = Math.max(position.y, snow.height);
+    updateSurface(r, snow);
+    const shielded = r.protectTimer > 0;
+    // A shielded rider may lean on a trunk for many ticks; report only real knocks.
+    if (!shielded || dot(r.velocity, normal) < -2) r.lastImpact = {
+      seq: ++clock.impactSeq, kind: obs.kind, obstacleId: obs.id, x: obs.x, y: obs.y, z: obs.z,
+      dirX, dirZ, speed: impactSpeed,
+    };
+    if (shielded) {
+      glanceOff(r, normal, snow.centerX);
+    } else {
+      r.velocity = scale(normal, Math.min(2.4, impactSpeed * 0.12));
+      changeMode(r, 'wipeout');
+    }
+  } else if (net && r.protectTimer > 0) {
+    if (landing) changeMode(r, 'ground');
+    r.fenceStretch = null;
+    r.position.x = net.x - net.side * NET_CLEARANCE;
+    glanceOff(r, { x: -net.side, y: 0, z: 0 }, next.centerX);
+  } else if (net) {
+    if (landing) changeMode(r, 'ground');
+    catchFence(r, net, clock, surface);
+  } else if (r.position.z >= surface.getTrackLength()) {
+    r.finished = true;
+    r.progress = 1;
+  } else if (r.distanceToCenter > next.trackHalfWidth + 16) {
+    changeMode(r, 'recover');
+  } else if (r.mode === 'ground' && r.distanceToCenter < next.trackHalfWidth * 0.58
+    && r.position.z >= r.lastSafePos.z + 4) {
+    const clear = surface.getObstaclesNear(r.position.z + 4, 7)
+      .every(o => Math.abs(o.x - r.position.x) > o.radius + 1.5);
+    if (clear) {
+      r.lastSafePos = { ...r.position };
+      r.lastSafeHeading = downhill(next.normal);
+    }
+  }
+  if (hit || net) r.speed = length(r.velocity);
+  if (r.mode === 'ground' || r.mode === 'air') touchFeatures(r, from, surface, clock);
+}
+
+// Preserve sub-tick time and button edges for render loops running above 120 Hz.
+const clocks = new WeakMap<RiderState, RiderClock>();
+
+export function stepRiderPhysics(state: RiderState, input: RiderInput, surface: SurfaceSampler,
+  weather: WeatherState, dt: number): RiderState {
+  if (state.finished || !Number.isFinite(dt) || dt <= 0) return state;
+  let clock = clocks.get(state);
+  if (!clock) {
+    clock = {
+      time: 0, jump: false, flip: false, recover: false, impactSeq: state.lastImpact?.seq ?? 0,
+      catchTime: 0, peakStretch: 0, coyote: 0, getUp: false,
+      featureSeq: state.lastFeature?.seq ?? 0, usedFeatures: new Set(), slalomStreak: 0,
+    };
+    clocks.set(state, clock);
+  }
+  clock.time += dt;
+  clock.jump ||= input.jumpPressed;
+  clock.flip ||= input.flipPressed ?? false;
+  clock.recover ||= input.recoverPressed;
+  if (clock.time + 1e-12 < STEP) return state;
+  while (clock.time + 1e-12 >= STEP && !state.finished) {
+    tick(state, input, surface, weather, clock);
+    clock.time -= STEP;
+    clock.jump = clock.flip = clock.recover = false;
+  }
+  state.upcomingHazard = lookAhead(surface, state.position.z);
+  return state;
+}

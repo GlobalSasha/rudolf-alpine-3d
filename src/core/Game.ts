@@ -1,0 +1,1198 @@
+import * as THREE from 'three';
+import type {
+  GameMode,
+  GearType,
+  GiftItem,
+  RiderState,
+  SurfaceSampler,
+  TrackDefinition,
+  TrackId,
+  WeatherKind,
+} from './Contracts';
+import { InputManager } from './Input';
+import { AssetProgress, CHALET_ASSET_BYTES } from './AssetProgress';
+import { TRACK_LIST, TRACKS } from '../data/tracks';
+import { TrackSurface } from '../world/Surface';
+import { createInitialRiderState, stepRiderPhysics } from '../physics/RiderPhysics';
+import { createSnowUniforms, type SnowUniforms } from '../render/SnowMaterial';
+import { SnowTrails } from '../render/SnowTrails';
+import { AlpineSky } from '../render/Sky';
+import { PostFXPipeline } from '../render/PostFX';
+import { getRenderTuning, QUALITY_PROFILES, resolveQuality, type QualityProfile, type RenderTuning } from '../render/Quality';
+import { WeatherSystem } from '../render/WeatherSystem';
+import { ChaletWorld } from '../world/ChaletWorld';
+import { SlopeWorld } from '../world/SlopeWorld';
+import {
+  COCOA_SIP_DURATION,
+  RudolfController,
+  TANGERINE_EAT_DURATION,
+  type RudolfChaletActivity,
+} from '../player/RudolfController';
+import { CameraController } from '../player/CameraController';
+import { ScoreSystem } from '../gameplay/ScoreSystem';
+import {
+  clearSavedSession,
+  isHintDismissed,
+  loadSavedSession,
+  loadSettings,
+  loadSoundEnabled,
+  saveSession,
+  saveSettings,
+  saveSoundEnabled,
+  type GameSettings,
+  type SavedSession,
+} from '../gameplay/GameSave';
+import { AudioEngine } from '../audio/AudioEngine';
+import { UIManager } from '../ui/UIManager';
+
+const FIXED_DT = 1 / 120;
+const WALK_SPEED = 3.4;
+const GIFT_PICKUP_RADIUS = 2.05;
+
+declare global {
+  interface Window {
+    __rudolfHandleBack?: () => 'handled' | 'exit';
+  }
+}
+
+export class Game {
+  private exitDeadline = 0;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly uiRoot: HTMLElement;
+
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly postFX: PostFXPipeline;
+  private readonly sky: AlpineSky;
+  private readonly weather: WeatherSystem;
+  private readonly snowUniforms: SnowUniforms;
+
+  private readonly chaletWorld: ChaletWorld;
+  private readonly rudolf: RudolfController;
+  private readonly cameraCtrl: CameraController;
+  private readonly snowTrails: SnowTrails;
+  private readonly input: InputManager;
+  private readonly score: ScoreSystem;
+  private readonly audio: AudioEngine;
+  private readonly ui: UIManager;
+
+  // Active slope state
+  private activeTrack: TrackDefinition = TRACKS.sunnegga;
+  private activeGear: GearType = 'ski';
+  private activeSurface: TrackSurface | null = null;
+  /** Same piste with turbo gates, bonus slalom, snowmen and mega-kicker pops, as RiderPhysics sees it */
+  private physicsSurface: SurfaceSampler | null = null;
+  private activeSlopeWorld: SlopeWorld | null = null;
+  private activeGifts: GiftItem[] = [];
+  private riderState: RiderState | null = null;
+
+  // Mode & chalet state
+  private mode: GameMode = 'CHALET';
+  private paused = false;
+  private hasEntered = false;
+  private isSitting = false;
+  private firewoodAnimTimer = 0;
+  private cocoaAnimTimer = 0;
+  private tangerineAnimTimer = 0;
+  private countdownTimer = 0;
+  private lastSeenTrickSeq = 0;
+  private lastSeenImpactSeq = 0;
+  private lastSeenFeatureSeq = 0;
+  private lastSeenQuickUpSeq = 0;
+  private wipeoutHintShown = false;
+  private savedSession: SavedSession | null = null;
+  private soundEnabled = true;
+  private settings: GameSettings = loadSettings();
+  private walkPos = new THREE.Vector3(-0.35, 0, -1.85);
+  private walkYaw = 0; // Facing +Z toward panoramic window
+
+  private prevRiderMode: RiderState['mode'] = 'ground';
+  private physicsAccumulator = 0;
+  private pendingJump = false;
+  private pendingFlip = false;
+  private pendingRecover = false;
+  private elapsedTime = 0;
+  private lastFrameTime = 0;
+  private targetFrameMs = 0;
+  private renderedMenuWarmup = false;
+  private rafId = 0;
+  private disposed = false;
+
+  constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
+    this.canvas = canvas;
+    this.uiRoot = uiRoot;
+
+    // Renderer (WebGL2, ACES Filmic, soft shadows)
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(
+      54,
+      window.innerWidth / Math.max(1, window.innerHeight),
+      0.1,
+      2600,
+    );
+
+    this.snowUniforms = createSnowUniforms();
+    this.sky = new AlpineSky(this.scene, this.renderer);
+    this.weather = new WeatherSystem(this.scene, 'snow');
+    this.postFX = new PostFXPipeline(this.renderer, this.scene, this.camera, {
+      bloomThreshold: 1.48,
+      bloomStrength: 0.22,
+      bloomRadius: 0.34,
+      exposure: 1.0,
+      maxPixelRatio: this.qualityProfile().maxPixelRatio,
+    });
+
+    this.chaletWorld = new ChaletWorld();
+    this.scene.add(this.chaletWorld.group);
+
+    this.rudolf = new RudolfController();
+    this.scene.add(this.rudolf.root);
+
+    this.snowTrails = new SnowTrails();
+    this.snowTrails.group.visible = false;
+    this.scene.add(this.snowTrails.group);
+
+    this.cameraCtrl = new CameraController(this.camera);
+    this.input = new InputManager(this.canvas);
+    this.score = new ScoreSystem();
+    this.audio = new AudioEngine();
+
+    this.savedSession = loadSavedSession();
+    this.soundEnabled = loadSoundEnabled();
+    this.audio.setMuted(!this.soundEnabled);
+
+    this.ui = new UIManager(this.uiRoot, {
+      onEnterChalet: () => {
+        this.startFreshChaletSession();
+      },
+      onNewGame: () => {
+        this.startFreshChaletSession();
+      },
+      onContinueGame: () => {
+        this.continueSavedSession();
+      },
+      onOpenMainMenu: () => {
+        this.openMainMenuFromGame();
+      },
+      onSetSoundEnabled: (enabled: boolean) => {
+        this.soundEnabled = enabled;
+        saveSoundEnabled(enabled);
+        if (enabled) {
+          this.audio.unlock();
+        }
+        this.audio.setMuted(!enabled);
+        this.ui.setMuted(!enabled);
+        if (enabled) {
+          this.audio.playUIClick();
+        }
+      },
+      onClearLeaderboard: () => {
+        this.score.clearLeaderboard();
+      },
+      onSelectWeather: (kind: WeatherKind) => {
+        if (this.soundEnabled) this.audio.unlock();
+        this.audio.playUIClick();
+        this.weather.setWeather(kind);
+        this.ui.setWeather(kind);
+        this.persistSession();
+      },
+      onToggleMute: () => {
+        this.audio.unlock();
+        const muted = this.audio.toggleMute();
+        this.soundEnabled = !muted;
+        saveSoundEnabled(this.soundEnabled);
+        this.ui.setMuted(muted);
+      },
+      onStartRun: (trackId: TrackId, gear: GearType) => {
+        if (this.soundEnabled) this.audio.unlock();
+        this.audio.playUIClick();
+        void this.startSlopeRun(trackId, gear);
+      },
+      onCloseGearSelect: () => {
+        this.audio.playUIClick();
+        this.closeGearSelect();
+      },
+      onOpenGearSelect: () => {
+        this.audio.playUIClick();
+        this.setMode('GEAR_SELECT');
+      },
+      onRetryRun: () => {
+        this.audio.playUIClick();
+        void this.startSlopeRun(this.activeTrack.id, this.activeGear);
+      },
+      onReturnToChalet: () => {
+        this.audio.playUIClick();
+        this.returnToChalet();
+      },
+      onResumeRun: () => {
+        this.audio.playUIClick();
+        this.setPaused(false);
+      },
+      onSettingsChange: (patch, persist) => {
+        this.settings = { ...this.settings, ...patch };
+        this.applySettings();
+        if (persist) saveSettings(this.settings);
+        this.ui.setSettings(this.settings);
+      },
+    });
+    this.applySettings();
+    this.ui.setSettings(this.settings);
+    this.ui.attachTouchInput(this.input);
+
+    this.ui.setTracks(TRACK_LIST);
+    this.ui.setRecordProvider(this.score);
+    this.ui.setSavedSession(this.savedSession);
+    this.ui.setMuted(!this.soundEnabled);
+    this.ui.setWeather('snow');
+    this.input.setEnabled(false);
+
+    window.addEventListener('resize', this.handleResize);
+    window.__rudolfHandleBack = this.handleBack;
+    document.addEventListener('visibilitychange', this.handleVisibility);
+    this.handleVisibility();
+  }
+
+  private resolvedQualityAndTuning(): { profile: QualityProfile; tuning: RenderTuning } {
+    const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
+    const preset = resolveQuality(this.settings.quality, {
+      coarsePointer,
+      cores: navigator.hardwareConcurrency,
+      memoryGb: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+    });
+    return {
+      profile: QUALITY_PROFILES[preset],
+      tuning: getRenderTuning(preset, coarsePointer),
+    };
+  }
+
+  private qualityProfile(): QualityProfile {
+    return this.resolvedQualityAndTuning().profile;
+  }
+
+  private applySettings(): void {
+    const { profile, tuning } = this.resolvedQualityAndTuning();
+    this.postFX.setDirectRender(tuning.directRender);
+    this.postFX.applyQuality(profile, tuning.maxPixelRatio);
+    this.weather.setShadowQuality(profile.shadowMapSize);
+    this.weather.setSnowParticleBudget(tuning.snowParticles);
+    this.snowUniforms.uMobileFast.value = tuning.mobileSnowShader ? 1.0 : 0.0;
+    this.targetFrameMs = tuning.targetFps > 0 ? 1000 / tuning.targetFps : 0;
+    this.audio.setMusicVolume(this.settings.musicVolume);
+    this.audio.setSfxVolume(this.settings.sfxVolume);
+    this.audio.setChaletTrack(this.settings.chaletTrack);
+  }
+
+  public async init(onProgress?: (ratio: number) => void): Promise<void> {
+    const progress = onProgress && new AssetProgress(CHALET_ASSET_BYTES, onProgress);
+    await Promise.all([
+      this.chaletWorld.load(this.snowUniforms, progress),
+      this.rudolf.loadModel('./assets/rudolf.glb?v=6'),
+    ]);
+
+    this.rudolf.setGear(null);
+    const entrySpawn = this.chaletWorld.getChaletEntrySpawn();
+    const safeSpawn = this.chaletWorld.clampWalkPosition(entrySpawn, true);
+    this.walkPos.set(safeSpawn.x, safeSpawn.y, safeSpawn.z);
+    this.rudolf.setTransform(this.walkPos, this.walkYaw);
+    this.cameraCtrl.setOrbit(Math.PI, 0.22);
+    this.cameraCtrl.snapTo(
+      { x: safeSpawn.x + 0.5, y: 2.35, z: safeSpawn.z - 2.6 },
+      { x: 0.0, y: 2.1, z: 5.5 },
+      58,
+    );
+
+    // Optional URL query params for direct scene preview / automated QA
+    const params = new URLSearchParams(window.location.search);
+    const weatherParam = params.get('weather') as WeatherKind | null;
+    if (weatherParam === 'sun' || weatherParam === 'snow' || weatherParam === 'blizzard') {
+      this.weather.setWeather(weatherParam, true);
+      this.ui.setWeather(weatherParam);
+    }
+
+    const sceneParam = params.get('scene');
+    if (sceneParam === 'yard') {
+      this.hasEntered = true;
+      this.ui.hideMainMenu(true);
+      this.input.setEnabled(true);
+      this.enterYard();
+    } else if (sceneParam === 'slope') {
+      this.hasEntered = true;
+      this.ui.hideMainMenu(true);
+      this.input.setEnabled(true);
+      const trackParam = (params.get('track') as TrackId) || 'sunnegga';
+      const gearParam = (params.get('gear') as GearType) || 'ski';
+      await this.startSlopeRun(TRACKS[trackParam] ? trackParam : 'sunnegga', gearParam === 'snowboard' ? 'snowboard' : 'ski');
+      this.countdownTimer = 0;
+      this.setMode('RIDING');
+    } else if (sceneParam === 'chalet') {
+      this.hasEntered = true;
+      this.ui.hideMainMenu(true);
+      this.input.setEnabled(true);
+      this.ui.setMode('CHALET');
+      if (params.get('sofa') === '1') {
+        this.sitOnSofa();
+      }
+    }
+
+    this.lastFrameTime = performance.now();
+    this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  private setMode(next: GameMode): void {
+    this.mode = next;
+    this.paused = false;
+    this.ui.setPaused(false);
+    this.ui.setMode(next);
+
+    if (next === 'CHALET') {
+      this.ui.setChaletLocation('Альпийское шале');
+    } else if (next === 'YARD') {
+      this.ui.setChaletLocation('Заснеженный двор');
+    }
+  }
+
+  private setPaused(value: boolean): void {
+    if (this.mode !== 'RIDING' && this.mode !== 'WIPEOUT' && this.mode !== 'RECOVERY') {
+      return;
+    }
+    this.paused = value;
+    this.ui.setPaused(value);
+  }
+
+  private persistSession(): void {
+    const location: 'chalet' | 'yard' = this.mode === 'YARD' || this.mode === 'GEAR_SELECT' ? 'yard' : 'chalet';
+    this.savedSession = {
+      location,
+      weather: this.weather.getState().kind,
+      lastTrackId: this.activeTrack.id,
+      lastGear: this.activeGear,
+      savedAt: Date.now(),
+    };
+    saveSession(this.savedSession);
+    this.ui.setSavedSession(this.savedSession);
+  }
+
+  private startFreshChaletSession(): void {
+    clearSavedSession();
+    this.hasEntered = true;
+    if (this.soundEnabled) {
+      this.audio.unlock();
+      this.audio.playUIClick();
+    }
+    this.audio.setMuted(!this.soundEnabled);
+    this.weather.setWeather('snow', true);
+    this.ui.setWeather('snow');
+    this.returnToChalet();
+    this.input.setEnabled(true);
+    this.persistSession();
+  }
+
+  private continueSavedSession(): void {
+    const saved = this.savedSession ?? loadSavedSession();
+    this.hasEntered = true;
+    if (this.soundEnabled) {
+      this.audio.unlock();
+      this.audio.playUIClick();
+    }
+    this.audio.setMuted(!this.soundEnabled);
+
+    if (saved) {
+      this.activeTrack = TRACKS[saved.lastTrackId] ?? TRACKS.sunnegga;
+      this.activeGear = saved.lastGear;
+      this.weather.setWeather(saved.weather, true);
+      this.ui.setWeather(saved.weather);
+      if (saved.location === 'yard') {
+        this.returnToChalet();
+        this.enterYard();
+      } else {
+        this.returnToChalet();
+      }
+    } else {
+      this.returnToChalet();
+    }
+    this.input.setEnabled(true);
+    this.persistSession();
+  }
+
+  private openMainMenuFromGame(): void {
+    this.persistSession();
+    this.returnToChalet();
+    this.exitDeadline = 0;
+    this.hasEntered = false;
+    this.paused = false;
+    this.input.setEnabled(false);
+    this.ui.setSavedSession(this.savedSession);
+  }
+
+  private enterYard(): void {
+    this.isSitting = false;
+    const yardSpawn = this.chaletWorld.getYardEntrySpawn();
+    this.walkPos.set(yardSpawn.x, yardSpawn.y, yardSpawn.z);
+    this.walkYaw = Math.PI; // Facing -Z toward ski rack
+    this.rudolf.setGear(null);
+    this.rudolf.setTransform(this.walkPos, this.walkYaw);
+    this.cameraCtrl.setOrbit(0, 0.31);
+    // Start camera cleanly on the snowy porch looking straight down the lantern-lit path to the Ski Rack
+    this.cameraCtrl.snapTo(
+      { x: yardSpawn.x + 0.45, y: 2.65, z: yardSpawn.z + 1.85 },
+      { x: 0.0, y: 1.4, z: yardSpawn.z - 6.8 },
+      63,
+    );
+    this.setMode('YARD');
+    if (this.hasEntered) this.persistSession();
+    // The yard hint says the same thing while it is still on screen.
+    if (isHintDismissed('yard')) {
+      this.ui.showToast('Идите по тропинке с фонарями к стойке с лыжами');
+    }
+  }
+
+  private enterChaletFromYard(): void {
+    this.isSitting = false;
+    this.rudolf.clearSnowball();
+    const entrySpawn = this.chaletWorld.getChaletEntrySpawn();
+    const safeEntry = this.chaletWorld.clampWalkPosition(entrySpawn, true);
+    this.walkPos.set(safeEntry.x, safeEntry.y, safeEntry.z);
+    this.walkYaw = 0; // Facing +Z toward grand hall & 2-story panoramic window
+    this.rudolf.setGear(null);
+    this.rudolf.setTransform(this.walkPos, this.walkYaw);
+    this.cameraCtrl.setOrbit(Math.PI, 0.24);
+    this.cameraCtrl.snapTo(
+      { x: safeEntry.x + 0.4, y: 2.35, z: Math.max(-5.9, safeEntry.z - 2.2) },
+      { x: 0.0, y: 2.1, z: 5.5 },
+      60,
+    );
+    this.setMode('CHALET');
+    if (this.hasEntered) this.persistSession();
+  }
+
+  private sitOnSofa(): void {
+    const pose = this.chaletWorld.getSofaSitPose();
+    this.isSitting = true;
+    this.walkPos.set(pose.sitPos.x, pose.sitPos.y, pose.sitPos.z);
+    this.walkYaw = pose.sitYaw;
+    this.ui.showToast('Режим отдыха — нажмите Space или E, чтобы встать');
+  }
+
+  private async startSlopeRun(trackId: TrackId, gear: GearType): Promise<void> {
+    this.activeTrack = TRACKS[trackId] ?? TRACKS.sunnegga;
+    this.activeGear = gear;
+
+    // Clean up previous slope world if any
+    if (this.activeSlopeWorld) {
+      this.scene.remove(this.activeSlopeWorld.group);
+      this.activeSlopeWorld.dispose();
+      this.activeSlopeWorld = null;
+    }
+
+    // Hide chalet while skiing the mountain
+    this.chaletWorld.group.visible = false;
+    this.weather.setChaletExclusion(false);
+    this.weather.setWeather(this.activeTrack.defaultWeather, true);
+    this.ui.setWeather(this.activeTrack.defaultWeather);
+
+    // Build mathematical surface + deterministic gifts & obstacles
+    this.activeSurface = new TrackSurface(this.activeTrack);
+    this.activeGifts = this.activeSurface.getGifts();
+    const obstacles = this.activeSurface.getAllObstacles();
+
+    this.activeSlopeWorld = new SlopeWorld(
+      this.activeSurface,
+      this.activeTrack,
+      this.activeGifts,
+      obstacles,
+      this.snowUniforms,
+    );
+    await this.activeSlopeWorld.build();
+    this.scene.add(this.activeSlopeWorld.group);
+
+    // Initialize physics rider state
+    this.physicsSurface = this.activeSlopeWorld.createPhysicsSurface();
+    this.riderState = createInitialRiderState(this.activeGear, this.physicsSurface);
+    this.prevRiderMode = this.riderState.mode;
+    this.lastSeenTrickSeq = 0;
+    this.lastSeenImpactSeq = 0;
+    this.lastSeenFeatureSeq = 0;
+    this.lastSeenQuickUpSeq = 0;
+    this.physicsAccumulator = 0;
+    this.pendingJump = false;
+    this.pendingRecover = false;
+
+    // Show snow trails & equip gear on Rudolf
+    this.rudolf.clearSnowball();
+    this.snowTrails.reset();
+    this.snowTrails.group.visible = true;
+    this.rudolf.setGear(this.activeGear);
+    this.rudolf.updateRiding(0.016, this.riderState, this.weather.getState());
+
+    // Snap chase camera at elevated angled perspective behind start gate
+    const startPos = this.riderState.position;
+    const camGroundY = this.activeSurface.sampleSurface(startPos.x, startPos.z - 4.4).height;
+    const lookGroundY = this.activeSurface.sampleSurface(startPos.x, startPos.z + 6.5).height;
+    this.cameraCtrl.snapTo(
+      {
+        x: startPos.x,
+        y: Math.max(startPos.y + 3.1, camGroundY + 2.7),
+        z: startPos.z - 4.4,
+      },
+      {
+        x: startPos.x,
+        y: THREE.MathUtils.lerp(startPos.y + 0.95, lookGroundY + 1.12, 0.62),
+        z: startPos.z + 6.5,
+      },
+      56,
+    );
+
+    // Start score tracking & countdown
+    this.score.startRun(this.activeTrack.id, this.activeGear, this.activeGifts.length);
+    this.persistSession();
+    this.countdownTimer = 2.6;
+    this.setMode('COUNTDOWN');
+    this.ui.setCountdown('3');
+  }
+
+  private returnToChalet(): void {
+    if (this.activeSlopeWorld) {
+      this.scene.remove(this.activeSlopeWorld.group);
+      this.activeSlopeWorld.dispose();
+      this.activeSlopeWorld = null;
+    }
+    this.activeSurface = null;
+    this.physicsSurface = null;
+    this.activeGifts = [];
+    this.riderState = null;
+
+    this.snowTrails.reset();
+    this.snowTrails.group.visible = false;
+
+    this.chaletWorld.group.visible = true;
+    this.weather.setChaletExclusion(true);
+
+    this.isSitting = false;
+    const entrySpawn = this.chaletWorld.getChaletEntrySpawn();
+    const safeReturn = this.chaletWorld.clampWalkPosition(entrySpawn, true);
+    this.walkPos.set(safeReturn.x, safeReturn.y, safeReturn.z);
+    this.walkYaw = 0;
+    this.rudolf.setGear(null);
+    this.rudolf.setTransform(this.walkPos, this.walkYaw);
+    this.cameraCtrl.setOrbit(Math.PI, 0.22);
+    this.cameraCtrl.snapTo(
+      { x: safeReturn.x + 0.5, y: 2.35, z: Math.max(-5.9, safeReturn.z - 2.4) },
+      { x: 0.0, y: 2.1, z: 5.5 },
+      58,
+    );
+
+    this.setMode('CHALET');
+  }
+
+  private readonly loop = (now: number): void => {
+    if (this.disposed) return;
+    this.rafId = requestAnimationFrame(this.loop);
+
+    // Pause heavy 3D rendering while opaque Main Menu covers the canvas (stops phone overheating in menu!)
+    if (!this.hasEntered && this.renderedMenuWarmup) {
+      this.lastFrameTime = now;
+      return;
+    }
+
+    // Mobile frame pacing: prevents 90/120 Hz Android screens from burning GPU/CPU unnecessarily
+    const elapsedMs = now - this.lastFrameTime;
+    if (this.targetFrameMs > 0 && elapsedMs < this.targetFrameMs - 1.2) {
+      return;
+    }
+
+    const rawDt = elapsedMs / 1000;
+    this.lastFrameTime = now;
+    const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+
+    this.update(dt);
+    // Avoid redundant/dual WebGL rendering while paused or while the Gear & Track 3D studio modal is open
+    if (this.mode !== 'GEAR_SELECT' && !this.paused) {
+      this.postFX.render();
+      if (!this.hasEntered) {
+        this.renderedMenuWarmup = true;
+      }
+    }
+  };
+
+  private update(dt: number): void {
+    // Global hotkeys (mute, weather 1/2/3, escape)
+    if (this.input.consumeMuteToggle()) {
+      const muted = this.audio.toggleMute();
+      this.soundEnabled = !muted;
+      saveSoundEnabled(this.soundEnabled);
+      this.ui.setMuted(muted);
+    }
+
+    const weatherKey = this.input.consumeWeatherSwitch();
+    if (weatherKey) {
+      this.weather.setWeather(weatherKey);
+      this.ui.setWeather(weatherKey);
+    }
+
+    if (this.input.consumeEscape()) {
+      if (this.mode === 'GEAR_SELECT') {
+        this.closeGearSelect();
+      } else if (this.mode === 'RIDING' || this.mode === 'WIPEOUT' || this.mode === 'RECOVERY') {
+        this.setPaused(!this.paused);
+      }
+    }
+
+    if (this.paused) {
+      this.audio.update(dt, {
+        mode: this.mode,
+        isInsideChalet: false,
+        weather: this.weather.getState(),
+      });
+      return;
+    }
+
+    this.elapsedTime += dt;
+
+    // Update mode-specific simulation
+    if (this.mode === 'CHALET' || this.mode === 'YARD' || (this.mode === 'GEAR_SELECT' && !this.activeSlopeWorld)) {
+      this.updateChaletAndYard(dt);
+    } else if (this.mode === 'COUNTDOWN') {
+      this.updateCountdown(dt);
+    } else if (this.mode === 'RIDING' || this.mode === 'WIPEOUT' || this.mode === 'RECOVERY') {
+      this.updateRiding(dt);
+    } else if (this.mode === 'FINISH' || (this.mode === 'GEAR_SELECT' && this.activeSlopeWorld)) {
+      this.updateFinish(dt);
+    }
+
+    // Update sky, weather, snow shader uniforms, and audio
+    const focusPos =
+      this.riderState && !this.chaletWorld.group.visible
+        ? new THREE.Vector3(this.riderState.position.x, this.riderState.position.y, this.riderState.position.z)
+        : this.walkPos;
+
+    this.weather.update(dt, focusPos, this.sky, this.snowUniforms);
+    this.sky.update(dt, this.weather.getState(), this.camera.position);
+
+    const isInsideChalet = this.mode === 'CHALET';
+    // Keep bright sunny outdoor snow razor-crisp (no washed-out glare), cozy chalet & snow slightly warmer
+    const weatherKind = this.weather.getState().kind;
+    const directBoost = this.postFX.isDirectRender() ? 0.04 : 0.0;
+    const targetExposure = (!isInsideChalet && weatherKind === 'sun' ? 0.94 : isInsideChalet ? 1.04 : 1.01) + directBoost;
+    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(
+      this.renderer.toneMappingExposure,
+      targetExposure,
+      1 - Math.exp(-dt * 3.5),
+    );
+
+    this.audio.update(dt, {
+      mode: this.mode,
+      isInsideChalet,
+      weather: this.weather.getState(),
+      rider: this.riderState ?? undefined,
+      fireplaceIntensity: 1 + this.chaletWorld.getFireBoost(),
+    });
+  }
+
+  private updateChaletAndYard(dt: number): void {
+    this.chaletWorld.update(dt, this.elapsedTime, this.weather.getState(), this.sky.getSunDirection(), this.walkPos);
+
+    const orbit = this.input.getOrbitDelta();
+    const zoom = this.input.consumeZoomDelta();
+    if (this.hasEntered && this.mode !== 'GEAR_SELECT') {
+      this.cameraCtrl.applyOrbitDelta(orbit.yaw, orbit.pitch);
+      this.cameraCtrl.applyZoomDelta(zoom);
+    }
+
+    const inChalet = this.mode === 'CHALET';
+    let speed = 0;
+    let walkX = 0;
+    let walkZ = 0;
+
+    if (this.hasEntered && this.mode !== 'GEAR_SELECT') {
+      const walk = this.input.getWalkVector();
+      walkX = walk.x;
+      walkZ = walk.z;
+      const hasMove = Math.abs(walk.z) > 0.01 || Math.abs(walk.x) > 0.01;
+
+      if (this.isSitting) {
+        if (this.input.consumeJump() || this.input.consumeInteract() || hasMove) {
+          this.standUp();
+        }
+      } else {
+        // Move relative to camera horizontal direction
+        if (hasMove) {
+          const camForward = new THREE.Vector3();
+          this.camera.getWorldDirection(camForward);
+          camForward.y = 0;
+          if (camForward.lengthSq() < 1e-4) camForward.set(0, 0, 1);
+          camForward.normalize();
+
+          const camRight = new THREE.Vector3(-camForward.z, 0, camForward.x);
+          const moveDir = new THREE.Vector3()
+            .addScaledVector(camForward, walk.z)
+            .addScaledVector(camRight, walk.x);
+
+          if (moveDir.lengthSq() > 1e-4) {
+            moveDir.normalize();
+            const { x: prevX, z: prevZ } = this.walkPos;
+            this.walkPos.addScaledVector(moveDir, WALK_SPEED * dt);
+            const clamped = this.chaletWorld.clampWalkPosition(this.walkPos, inChalet);
+            this.walkPos.set(clamped.x, clamped.y, clamped.z);
+
+            const actualDx = clamped.x - prevX;
+            const actualDz = clamped.z - prevZ;
+            speed = Math.min(WALK_SPEED, Math.hypot(actualDx, actualDz) / Math.max(dt, 1e-4));
+            const targetYaw = speed > 0.25
+              ? Math.atan2(actualDx, actualDz)
+              : Math.atan2(moveDir.x, moveDir.z);
+            let diff = targetYaw - this.walkYaw;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            this.walkYaw += diff * Math.min(1, 10 * dt);
+          }
+        }
+
+        // Check nearest interactable
+        const nearest = this.chaletWorld.findNearestInteractable(this.walkPos, inChalet);
+        this.ui.setInteractionPrompt(nearest);
+
+        // Consume even with nothing in reach, so a stray press can't fire at the next object.
+        const interactPressed = this.input.consumeInteract();
+        if (nearest && interactPressed) {
+          this.handleInteraction(nearest.id);
+        }
+
+        // Yard Snowball Fight: press Space outside the chalet to toss a snowball at Friendly Grinch!
+        if (!inChalet && this.input.consumeJump()) {
+          if (this.chaletWorld.throwYardSnowball(this.walkPos, this.walkYaw)) {
+            this.rudolf.triggerSnowballThrow();
+            this.audio.playJump();
+          }
+        }
+      }
+    } else {
+      this.ui.setInteractionPrompt(null);
+    }
+
+    const yardSnowballEv = this.chaletWorld.updateYardSnowballFight(
+      dt,
+      this.elapsedTime,
+      this.walkPos,
+      inChalet || this.mode === 'GEAR_SELECT',
+    );
+    if (yardSnowballEv) {
+      if (yardSnowballEv.kind === 'player_hit_grinch') {
+        this.audio.playGiftPickup(1.5, true);
+        this.ui.showToast(yardSnowballEv.message, 2200);
+      } else if (yardSnowballEv.kind === 'grinch_hit_player') {
+        this.audio.playTreeImpact();
+        this.ui.showToast(yardSnowballEv.message, 2200);
+      }
+    }
+
+    if (this.firewoodAnimTimer > 0) {
+      this.firewoodAnimTimer = Math.max(0, this.firewoodAnimTimer - dt);
+    }
+    if (this.cocoaAnimTimer > 0) {
+      this.cocoaAnimTimer = Math.max(0, this.cocoaAnimTimer - dt);
+    }
+    if (this.tangerineAnimTimer > 0) {
+      this.tangerineAnimTimer = Math.max(0, this.tangerineAnimTimer - dt);
+    }
+    if (speed > 0.28) {
+      this.cocoaAnimTimer = 0;
+      this.tangerineAnimTimer = 0;
+    }
+
+    let activity: RudolfChaletActivity = 'idle';
+    if (this.isSitting) {
+      activity = 'sit_sofa';
+    } else if (this.tangerineAnimTimer > 0) {
+      activity = 'eat_tangerine';
+    } else if (this.cocoaAnimTimer > 0) {
+      activity = 'drink_cocoa';
+    } else if (this.firewoodAnimTimer > 0) {
+      activity = 'add_firewood';
+    } else if (speed > 0.1) {
+      activity = 'walk';
+    }
+
+    this.rudolf.updateChalet(dt, {
+      position: this.walkPos,
+      yaw: this.walkYaw,
+      speed,
+      activity,
+      weather: this.weather.getState(),
+    });
+    this.chaletWorld.updateWalkFootprints(this.walkPos, this.walkYaw, speed, inChalet);
+    this.chaletWorld.setTableMugVisible(!this.rudolf.isHoldingCocoaMug());
+
+    const sofaPose = this.chaletWorld.getSofaSitPose();
+    this.cameraCtrl.updateChalet(dt, {
+      playerPos: this.walkPos,
+      playerYaw: this.walkYaw,
+      isInside: inChalet,
+      isSitting: this.isSitting,
+      walkSpeed: speed,
+      walkInputX: walkX,
+      walkInputZ: walkZ,
+      isUserOrbiting: this.input.isPointerDragging(),
+      chaletBounds: this.chaletWorld.getChaletBounds(),
+      sofaCamera: {
+        position: sofaPose.cameraPos,
+        lookAt: sofaPose.cameraLookAt,
+      },
+    });
+  }
+
+  private handleInteraction(
+    id: 'fireplace' | 'sofa' | 'cocoa' | 'tangerines' | 'door_exit' | 'door_enter' | 'ski_rack' | 'snowballs',
+  ): void {
+    if (this.soundEnabled) this.audio.unlock();
+    if (id === 'fireplace') {
+      this.chaletWorld.stokeFire();
+      this.audio.boostFirewood();
+      this.rudolf.triggerFirewoodGesture();
+      this.firewoodAnimTimer = 0.85;
+      this.ui.showToast('Дрова подброшены — в камине стало ещё теплее!');
+    } else if (id === 'sofa') {
+      this.sitOnSofa();
+    } else if (id === 'cocoa') {
+      this.tangerineAnimTimer = 0;
+      this.rudolf.triggerCocoaSip();
+      this.audio.playCocoaSip();
+      this.cocoaAnimTimer = COCOA_SIP_DURATION;
+      this.ui.showToast('Рудольф взял кружку какао и пьёт через трубочку!');
+    } else if (id === 'tangerines') {
+      const res = this.chaletWorld.eatTangerine();
+      if (res.refilled) {
+        this.audio.playUIClick();
+        this.ui.showToast('Ваза снова полна свежих новогодних мандаринок!');
+      } else {
+        this.cocoaAnimTimer = 0;
+        this.rudolf.triggerEatTangerine();
+        this.audio.playEatTangerine();
+        this.tangerineAnimTimer = TANGERINE_EAT_DURATION;
+        const msg =
+          res.remaining > 0
+            ? `Рудольф чистит мандаринку и ест по долькам! Осталось: ${res.remaining}`
+            : 'Последняя мандаринка съедена — скоро появятся свежие!';
+        this.ui.showToast(msg);
+      }
+    } else if (id === 'door_exit') {
+      this.chaletWorld.triggerDoorOpen();
+      this.audio.playUIClick();
+      this.enterYard();
+    } else if (id === 'door_enter') {
+      this.chaletWorld.triggerDoorOpen();
+      this.audio.playUIClick();
+      this.enterChaletFromYard();
+    } else if (id === 'ski_rack') {
+      this.audio.playUIClick();
+      this.ui.setInteractionPrompt(null);
+      this.setMode('GEAR_SELECT');
+    } else if (id === 'snowballs') {
+      this.rudolf.triggerSnowballPickup();
+      this.chaletWorld.startYardSnowballFight();
+      this.audio.playUIClick();
+      this.ui.showToast('Рудольф взял снежок! Нажмите Пробел, чтобы бросить в Ёлкина');
+    }
+  }
+
+  private updateCountdown(dt: number): void {
+    this.countdownTimer -= dt;
+    if (this.countdownTimer > 1.7) {
+      this.ui.setCountdown('3');
+    } else if (this.countdownTimer > 0.9) {
+      this.ui.setCountdown('2');
+    } else if (this.countdownTimer > 0.15) {
+      this.ui.setCountdown('1');
+    } else if (this.countdownTimer > -0.35) {
+      this.ui.setCountdown('ПОЕХАЛИ!');
+      if (this.mode === 'COUNTDOWN') {
+        this.setMode('RIDING');
+      }
+    }
+
+    if (this.activeSlopeWorld) {
+      this.activeSlopeWorld.update(dt, this.elapsedTime, this.weather.getState(), this.sky.getSunDirection());
+    }
+    if (this.riderState) {
+      const sampleGroundY = this.activeSurface
+        ? (x: number, z: number) => this.activeSurface!.sampleSurface(x, z).height
+        : undefined;
+      this.rudolf.updateRiding(dt, this.riderState, this.weather.getState());
+      this.cameraCtrl.updateRiding(dt, this.riderState, 'COUNTDOWN', sampleGroundY);
+    }
+  }
+
+  private updateRiding(dt: number): void {
+    if (!this.riderState || !this.activeSurface || !this.physicsSurface || !this.activeSlopeWorld) return;
+
+    const rawInput = this.input.getRiderInput();
+    // Latch edge-triggered presses so high-refresh frames (>120 Hz) never drop them
+    if (rawInput.jumpPressed) this.pendingJump = true;
+    if (rawInput.flipPressed) this.pendingFlip = true;
+    if (rawInput.recoverPressed) this.pendingRecover = true;
+
+    // Facing +Z with chase camera behind at -Z: screen-right is -X, so invert steer sign
+    const riderInput = {
+      ...rawInput,
+      steer: -rawInput.steer,
+      jumpPressed: this.pendingJump,
+      flipPressed: this.pendingFlip,
+      recoverPressed: this.pendingRecover,
+    };
+    const weatherState = this.weather.getState();
+
+    // Fixed 120 Hz physics stepping
+    this.physicsAccumulator += Math.min(dt, 0.05);
+    const wasGrinding = this.riderState.grinding;
+    let stepInput = riderInput;
+
+    while (this.physicsAccumulator >= FIXED_DT) {
+      stepRiderPhysics(this.riderState, stepInput, this.physicsSurface, weatherState, FIXED_DT);
+      this.pendingJump = false;
+      this.pendingFlip = false;
+      this.pendingRecover = false;
+      stepInput = {
+        ...stepInput,
+        jumpPressed: false,
+        flipPressed: false,
+        recoverPressed: false,
+      };
+      this.physicsAccumulator -= FIXED_DT;
+    }
+
+    this.activeSlopeWorld.highlightRail(this.riderState.railId ?? null);
+    if (!wasGrinding && this.riderState.grinding) this.audio.playRailLand();
+    if (wasGrinding && !this.riderState.grinding) this.audio.playRailLand(true);
+
+    // Detect mode transitions for audio & score
+    if (this.riderState.mode !== this.prevRiderMode) {
+      if (this.riderState.mode === 'air' && this.prevRiderMode === 'ground') {
+        this.audio.playJump();
+      } else if (this.riderState.mode === 'wipeout') {
+        this.audio.playWipeout();
+        this.score.onWipeout();
+        this.setMode('WIPEOUT');
+        if (!this.wipeoutHintShown) {
+          this.wipeoutHintShown = true;
+          this.ui.showToast('Кувырок! Жми Пробел или R — быстрый подъём', 2200);
+        }
+      } else if (this.riderState.mode === 'recover') {
+        this.setMode('RECOVERY');
+      } else if (this.riderState.mode === 'ground' && this.mode !== 'RIDING') {
+        this.setMode('RIDING');
+      }
+      this.prevRiderMode = this.riderState.mode;
+    }
+
+    // Detect physical tree & B-Net fence impacts for 3D shudder, canopy snowfall & audio
+    const impact = this.riderState.lastImpact;
+    if (impact && impact.seq !== this.lastSeenImpactSeq) {
+      this.lastSeenImpactSeq = impact.seq;
+      if (impact.kind === 'tree') {
+        this.activeSlopeWorld.triggerTreeImpact(impact.x, impact.z, impact.dirX, impact.dirZ, impact.speed);
+        this.snowTrails.spray.emitTreeSnowfall({ x: impact.x, y: impact.y, z: impact.z }, impact.speed);
+        this.audio.playTreeImpact();
+      } else if (impact.kind === 'fence') {
+        this.audio.playFenceCatch();
+      }
+    }
+
+    // Detect stomped airborne tricks (spins & grabs)
+    if (this.riderState.trickSeq !== this.lastSeenTrickSeq) {
+      this.lastSeenTrickSeq = this.riderState.trickSeq;
+      if (this.riderState.lastTrickBonus > 0) {
+        this.score.addBonusPoints(this.riderState.lastTrickBonus);
+        if (this.riderState.mode !== 'air') this.audio.playTrickStomp(this.riderState.lastTrickBonus);
+      }
+      if (this.riderState.lastTrickText) {
+        const stomp = this.riderState.stompBoost > 0 ? '  ЧИСТЫЙ СТОМП!' : '';
+        this.ui.showTrickPopup(this.riderState.lastTrickText + stomp);
+      }
+    }
+
+    // Quick get-up after a tumble: back on the piste with a small boost and 1.5 s shield
+    if (this.riderState.quickUpSeq !== this.lastSeenQuickUpSeq) {
+      this.lastSeenQuickUpSeq = this.riderState.quickUpSeq;
+      this.audio.playQuickUp();
+      this.ui.showTrickPopup('БЫСТРЫЙ ПОДЪЁМ!');
+    }
+
+    // Turbo arches, bonus slalom gates and snowmen
+    const feature = this.riderState.lastFeature;
+    if (feature && feature.seq !== this.lastSeenFeatureSeq) {
+      this.lastSeenFeatureSeq = feature.seq;
+      this.activeSlopeWorld.triggerFeature(feature);
+      if (feature.points > 0) this.score.addBonusPoints(feature.points);
+      if (feature.text) this.ui.showTrickPopup(feature.text);
+      if (feature.kind === 'turbo_gate') {
+        this.audio.playTurboBoost();
+      } else if (feature.kind === 'slalom_gate') {
+        this.audio.playSlalomGate(Math.max(1, Math.round((feature.points - 100) / 50)));
+      } else if (feature.kind === 'snowman') {
+        this.audio.playSnowmanPoof(feature.cleared);
+        if (!feature.cleared) {
+          this.snowTrails.spray.emitTreeSnowfall({ x: feature.x, y: feature.y, z: feature.z }, feature.speed);
+        }
+      } else if (feature.cleared) {
+        this.audio.playSnowmanPoof(true);
+      }
+    }
+
+    // Check gift collection
+    const rx = this.riderState.position.x;
+    const ry = this.riderState.position.y + 0.8;
+    const rz = this.riderState.position.z;
+
+    for (const gift of this.activeGifts) {
+      if (gift.collected) continue;
+      const dx = gift.x - rx;
+      const dy = (gift.y + 0.5) - ry;
+      const dz = gift.z - rz;
+      if (dx * dx + dy * dy + dz * dz <= GIFT_PICKUP_RADIUS * GIFT_PICKUP_RADIUS) {
+        const res = this.score.collectGift(gift);
+        if (res) {
+          gift.collected = true;
+          this.activeSlopeWorld.collectGift(gift.id);
+          this.audio.playGiftPickup(res.newCombo, gift.golden);
+        }
+      }
+    }
+
+    // Update score, visuals, trails, and camera
+    const sampleGroundY = (x: number, z: number) => this.activeSurface!.sampleSurface(x, z).height;
+    this.score.update(dt, this.riderState.speed, this.riderState.mode !== 'wipeout');
+    this.activeSlopeWorld.update(dt, this.elapsedTime, weatherState, this.sky.getSunDirection(), this.riderState.position);
+    const ambushEv = this.activeSlopeWorld.updateGrinchAmbush(dt, this.elapsedTime, this.riderState);
+    if (ambushEv) {
+      if (ambushEv.dodged && ambushEv.bonusPoints > 0) {
+        this.score.addBonusPoints(ambushEv.bonusPoints);
+        this.ui.showTrickPopup(ambushEv.message);
+        this.audio.playGiftPickup(1.5, true);
+      } else if (ambushEv.hit) {
+        this.ui.showTrickPopup(ambushEv.message);
+        this.audio.playTreeImpact();
+      }
+    }
+    this.activeSlopeWorld.updateFenceStretch(this.riderState.fenceStretch, dt);
+    this.snowTrails.update(
+      dt,
+      this.riderState,
+      weatherState.wind,
+      weatherState,
+      this.sky.getSunDirection(),
+      sampleGroundY,
+    );
+    this.rudolf.updateRiding(dt, this.riderState, weatherState);
+    this.cameraCtrl.updateRiding(dt, this.riderState, this.mode, sampleGroundY);
+    this.ui.updateRidingHUD(this.riderState, this.score.getSnapshot(), this.activeTrack.name, this.activeTrack.difficulty, this.activeTrack);
+
+    // Check finish line
+    if (this.riderState.finished) {
+      const outcome = this.score.finalizeRun();
+      this.audio.playFinish();
+      this.activeSlopeWorld.triggerFinishFireworks(() => this.audio.playFireworkPop());
+      this.setMode('FINISH');
+      this.ui.showFinishModal(outcome.result, outcome.isNewRecord);
+    }
+  }
+
+  private updateFinish(dt: number): void {
+    if (this.activeSlopeWorld) {
+      this.activeSlopeWorld.update(dt, this.elapsedTime, this.weather.getState(), this.sky.getSunDirection());
+    }
+    this.rudolf.updateFinish(dt, this.weather.getState());
+    if (this.riderState) {
+      this.cameraCtrl.updateRiding(dt, this.riderState, 'FINISH');
+    }
+  }
+
+  private readonly handleResize = (): void => {
+    const w = window.innerWidth;
+    const h = Math.max(1, window.innerHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+    this.postFX.resize(w, h);
+  };
+
+  private standUp(): void {
+    this.isSitting = false;
+    const pose = this.chaletWorld.getSofaSitPose();
+    const safeStand = this.chaletWorld.clampWalkPosition(pose.standPos, this.mode === 'CHALET');
+    this.walkPos.set(safeStand.x, safeStand.y, safeStand.z);
+    this.ui.showToast('Рудольф встал с дивана');
+  }
+
+  private closeGearSelect(): void {
+    this.setMode(this.activeSlopeWorld && this.riderState?.finished ? 'FINISH' : 'YARD');
+  }
+
+  private readonly handleBack = (): 'handled' | 'exit' => {
+    const deadline = this.exitDeadline;
+    this.exitDeadline = 0;
+    if (this.ui.handleBackAction()) return 'handled';
+
+    if (this.mode === 'GEAR_SELECT') {
+      this.closeGearSelect();
+    } else if (this.mode === 'RIDING' || this.mode === 'WIPEOUT' || this.mode === 'RECOVERY') {
+      this.setPaused(!this.paused);
+    } else if (this.mode === 'FINISH') {
+      this.returnToChalet();
+    } else if (this.hasEntered) {
+      if (this.mode === 'CHALET' || this.mode === 'YARD') {
+        if (this.isSitting) this.standUp();
+        else {
+          this.ui.openMainMenu();
+          this.openMainMenuFromGame();
+        }
+      }
+    } else {
+      const now = performance.now();
+      if (now < deadline) return 'exit';
+      this.exitDeadline = now + 2500;
+      this.ui.showToast('Нажмите «Назад» ещё раз, чтобы выйти', 2500);
+    }
+    return 'handled';
+  };
+
+  private readonly handleVisibility = (): void => {
+    this.audio.setBackgrounded(document.hidden);
+    if (document.hidden) {
+      this.exitDeadline = 0;
+      this.setPaused(true);
+    }
+  };
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.handleResize);
+    if (window.__rudolfHandleBack === this.handleBack) delete window.__rudolfHandleBack;
+    document.removeEventListener('visibilitychange', this.handleVisibility);
+
+    this.input.dispose();
+    this.audio.dispose();
+    this.ui.dispose();
+    this.rudolf.dispose();
+    this.snowTrails.dispose();
+    this.chaletWorld.dispose();
+    this.activeSlopeWorld?.dispose();
+    this.weather.dispose();
+    this.sky.dispose();
+    this.postFX.dispose();
+    this.renderer.dispose();
+  }
+}

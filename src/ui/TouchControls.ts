@@ -1,0 +1,152 @@
+import type { GameMode, InteractablePrompt } from '../core/Contracts';
+import { stickToAxes, type InputManager, type TouchButton } from '../core/Input';
+
+type TouchInput = Pick<InputManager, 'setTouchAxes' | 'setTouchButton' | 'resetTouch'>;
+
+const BUTTON_LABELS: Record<TouchButton, string> = {
+  interact: 'Действие',
+  recover: 'На трассу',
+  pause: 'Пауза',
+  brake: 'Тормоз',
+  jump: 'Прыжок',
+};
+
+/** On-screen stick and buttons, shown only for coarse (touch) pointers. */
+export class TouchControls {
+  private readonly input: TouchInput;
+  private readonly rootEl: HTMLElement;
+  private readonly stickEl: HTMLElement;
+  private readonly knobEl: HTMLElement;
+  private readonly buttons = new Map<TouchButton, HTMLButtonElement>();
+  private readonly coarse = window.matchMedia('(pointer: coarse)');
+
+  private stickPointer: number | null = null;
+  private mode: GameMode = 'CHALET';
+  private started = false;
+  private prompt: InteractablePrompt | null = null;
+  private lastKey = '';
+
+  constructor(host: HTMLElement, input: TouchInput) {
+    this.input = input;
+    this.rootEl = document.createElement('div');
+    this.rootEl.className = 'alpine-touch alpine-hidden';
+    this.rootEl.innerHTML = `
+      <div class="alpine-stick" aria-label="Стик движения"><span class="alpine-stick-knob"></span></div>
+      <div class="alpine-touch-buttons">
+        ${(Object.keys(BUTTON_LABELS) as TouchButton[])
+          .map(
+            (b) =>
+              `<button type="button" class="alpine-touch-btn alpine-hidden" data-touch="${b}">${BUTTON_LABELS[b]}</button>`,
+          )
+          .join('')}
+      </div>`;
+    host.appendChild(this.rootEl);
+    this.stickEl = this.rootEl.querySelector<HTMLElement>('.alpine-stick')!;
+    this.knobEl = this.rootEl.querySelector<HTMLElement>('.alpine-stick-knob')!;
+
+    this.rootEl.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.bindStick();
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((el) => {
+      const button = el.dataset.touch as TouchButton;
+      this.buttons.set(button, el);
+      const suppressGhostClick = (e: Event) => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      // Prevent Android WebView from synthesizing a delayed click onto newly-opened modal buttons
+      el.addEventListener('touchstart', suppressGhostClick, { passive: false });
+      el.addEventListener('touchend', suppressGhostClick, { passive: false });
+      el.addEventListener('click', suppressGhostClick);
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        el.setPointerCapture(e.pointerId);
+        this.input.setTouchButton(button, true);
+      });
+      const release = () => this.input.setTouchButton(button, false);
+      el.addEventListener('pointerup', release);
+      el.addEventListener('pointercancel', release);
+      el.addEventListener('lostpointercapture', release);
+    });
+    this.coarse.addEventListener('change', this.render);
+  }
+
+  /** Called every frame while walking, so it only touches the DOM on change. */
+  public setContext(mode: GameMode, started: boolean, prompt: InteractablePrompt | null): void {
+    this.mode = mode;
+    this.started = started;
+    this.prompt = prompt;
+    this.render();
+  }
+
+  public dispose(): void {
+    this.coarse.removeEventListener('change', this.render);
+    this.input.resetTouch();
+    this.rootEl.remove();
+  }
+
+  private readonly render = (): void => {
+    const walking = this.mode === 'CHALET' || this.mode === 'YARD';
+    const riding =
+      this.mode === 'COUNTDOWN' ||
+      this.mode === 'RIDING' ||
+      this.mode === 'WIPEOUT' ||
+      this.mode === 'RECOVERY';
+    const visible = this.coarse.matches && this.started && (walking || riding);
+    const shown: TouchButton[] = !visible
+      ? []
+      : riding
+        ? ['jump', 'brake', 'pause', 'recover']
+        : [
+            ...(this.prompt ? (['interact'] as const) : []),
+            ...(this.mode === 'YARD' ? (['jump'] as const) : []),
+          ];
+    const jumpLabel = this.mode === 'YARD' ? 'Снежок' : BUTTON_LABELS.jump;
+    const key = `${visible}|${shown.join()}|${jumpLabel}`;
+    if (key === this.lastKey) return;
+    this.lastKey = key;
+
+    this.rootEl.classList.toggle('alpine-hidden', !visible);
+    for (const [button, el] of this.buttons) {
+      const show = shown.includes(button);
+      el.classList.toggle('alpine-hidden', !show);
+      if (!show) this.input.setTouchButton(button, false);
+    }
+    this.buttons.get('jump')!.textContent = jumpLabel;
+    if (!visible) {
+      this.stickPointer = null;
+      this.knobEl.style.transform = '';
+      this.input.resetTouch();
+    }
+  };
+
+  private bindStick(): void {
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== this.stickPointer) return;
+      const rect = this.stickEl.getBoundingClientRect();
+      const radius = rect.width / 2;
+      const dx = e.clientX - (rect.left + radius);
+      const dy = e.clientY - (rect.top + rect.height / 2);
+      const { x, z } = stickToAxes(dx, dy, radius);
+      this.input.setTouchAxes(x, z);
+      const k = Math.min(1, radius / Math.max(1, Math.hypot(dx, dy)));
+      this.knobEl.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+    };
+    const release = (e: PointerEvent) => {
+      if (e.pointerId !== this.stickPointer) return;
+      this.stickPointer = null;
+      this.knobEl.style.transform = '';
+      this.input.setTouchAxes(0, 0);
+    };
+    this.stickEl.addEventListener('pointerdown', (e) => {
+      if (this.stickPointer !== null) return;
+      e.preventDefault();
+      this.stickPointer = e.pointerId;
+      this.stickEl.setPointerCapture(e.pointerId);
+      move(e);
+    });
+    this.stickEl.addEventListener('pointermove', move);
+    this.stickEl.addEventListener('pointerup', release);
+    this.stickEl.addEventListener('pointercancel', release);
+    this.stickEl.addEventListener('lostpointercapture', release);
+  }
+}

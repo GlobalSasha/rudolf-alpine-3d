@@ -1,0 +1,289 @@
+import type {
+  FenceSegment, GiftItem, ObstacleCollider, SurfaceSample, SurfaceSampler, TrackDefinition, TrackJump, TrackTunnel,
+} from '../core/Contracts';
+
+const clamp = (x: number, min: number, max: number) => Math.max(min, Math.min(max, x));
+
+function mulberry32(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let n = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    n ^= n + Math.imul(n ^ (n >>> 7), 61 | n);
+    return ((n ^ (n >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Natural cubic spline on unevenly spaced stations. Solve for knot second
+// derivatives once, then evaluate each interval in local metres.
+function spline(z: number[], values: number[]) {
+  const last = z.length - 1;
+  const upper = new Float64Array(z.length);
+  const second = new Float64Array(z.length);
+  for (let i = 1; i < last; i++) {
+    const a = z[i] - z[i - 1], b = z[i + 1] - z[i];
+    const rhs = 6 * ((values[i + 1] - values[i]) / b - (values[i] - values[i - 1]) / a);
+    const pivot = 2 * (a + b) - a * upper[i - 1];
+    upper[i] = b / pivot;
+    second[i] = (rhs - a * second[i - 1]) / pivot;
+  }
+  for (let i = last - 1; i > 0; i--) second[i] -= upper[i] * second[i + 1];
+
+  const segments = z.slice(0, last).map((start, i) => {
+    const span = z[i + 1] - start;
+    const b = (values[i + 1] - values[i]) / span - span * (2 * second[i] + second[i + 1]) / 6;
+    return { b, c: second[i] / 2, d: (second[i + 1] - second[i]) / (6 * span) };
+  });
+  return {
+    second,
+    at(i: number, position: number) {
+      const t = position - z[i];
+      const { b, c, d } = segments[i];
+      return values[i] + t * (b + t * (c + t * d));
+    },
+  };
+}
+
+function smoother(t: number) {
+  t = clamp(t, 0, 1);
+  return t * t * t * (10 + t * (6 * t - 15));
+}
+
+interface Section {
+  center: number;
+  width: number;
+  base: number;
+  bank: number;
+  jump?: TrackJump;
+  lift: number;
+}
+
+function heightAt(row: Section, x: number) {
+  const dx = x - row.center;
+  const outside = Math.max(0, Math.abs(dx) - row.width);
+  // A rounded shoulder followed by a gently raised powder shelf.
+  const berm = 2.4 * smoother(outside / 8);
+  const jump = row.jump;
+  const lip = jump
+    ? row.lift * smoother((0.5 - Math.abs(dx - jump.xOffset) / jump.width) / 0.4)
+    : 0;
+  return row.base + dx * row.bank + berm + lip;
+}
+
+export class TrackSurface implements SurfaceSampler {
+  private readonly track: TrackDefinition;
+  private readonly stations: number[];
+  private readonly center: ReturnType<typeof spline>;
+  private readonly width: ReturnType<typeof spline>;
+  private readonly elevation: ReturnType<typeof spline>;
+  private readonly bank: ReturnType<typeof spline>;
+  private readonly gifts: GiftItem[] = [];
+  private readonly obstacles: ObstacleCollider[] = [];
+  private readonly fenceSegments: FenceSegment[] = [];
+
+  constructor(track: TrackDefinition) {
+    this.track = track;
+    const { turns, length, verticalDrop } = track;
+    const z = this.stations = turns.map(p => p.t * length);
+    this.center = spline(z, turns.map(p => p.x));
+    this.width = spline(z, turns.map(p => p.halfWidth));
+    const drop = [0];
+    for (let i = 1; i < z.length; i++) {
+      const grade = (turns[i - 1].steepness + turns[i].steepness) / 2;
+      drop.push(drop[i - 1] + grade * (z[i] - z[i - 1]));
+    }
+    const total = drop[drop.length - 1];
+    this.elevation = spline(z, drop.map((d, i) => -verticalDrop * (total ? d / total : turns[i].t)));
+    // A turn towards +X has a high left wall. Limit banking on tight bends.
+    this.bank = spline(z, Array.from(this.center.second, k => -0.115 * Math.tanh(165 * k)));
+    this.populate(mulberry32(track.seed));
+    this.populateFenceSegments();
+  }
+
+  getTrackLength() { return this.track.length; }
+  getGifts(): GiftItem[] { return this.gifts; }
+  getAllObstacles(): ObstacleCollider[] { return this.obstacles; }
+  getFenceSegments(): FenceSegment[] { return this.fenceSegments; }
+  getTunnels(): TrackTunnel[] { return this.track.tunnels ?? []; }
+
+  getObstaclesNear(z: number, radiusZ: number): ObstacleCollider[] {
+    let lo = 0, hi = this.obstacles.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.obstacles[mid].z < z - radiusZ) lo = mid + 1;
+      else hi = mid;
+    }
+    let end = lo;
+    while (end < this.obstacles.length && this.obstacles[end].z <= z + radiusZ) end++;
+    return this.obstacles.slice(lo, end);
+  }
+
+  private section(z: number): Section {
+    const { length, jumps } = this.track;
+    // Continue the end tangents through the start/finish for derivative samples.
+    z = clamp(z, -1, length + 1);
+    let i = 0;
+    while (i < this.stations.length - 2 && this.stations[i + 1] < z) i++;
+    const phase = 2 * Math.PI * z / length;
+    const rollers = 0.32 * Math.sin(17 * phase) + 0.12 * Math.sin(31 * phase);
+    const jump = jumps.find(j => j.zStart < z && z < j.zEnd);
+    let lift = 0;
+    if (jump) {
+      const end = z < jump.zPeak ? jump.zStart : jump.zEnd;
+      const span = jump.zPeak - end;
+      const t = (z - end) / span;
+      // Match negative curvature across the peak so a rider gets one
+      // continuous takeoff, even when the landing side is shorter.
+      const longest = Math.max(jump.zPeak - jump.zStart, jump.zEnd - jump.zPeak);
+      const bend = 5.5 * (span / longest) ** 2;
+      lift = jump.height * (smoother(t) - bend * t ** 3 * (1 - t) ** 2);
+    }
+    return {
+      center: this.center.at(i, z), width: this.width.at(i, z),
+      base: this.elevation.at(i, z) + rollers, bank: this.bank.at(i, z), jump, lift,
+    };
+  }
+
+  sampleSurface(x: number, z: number): SurfaceSample {
+    // One symmetric stencil includes moving centerline, banking, berms and lips
+    // in the same Hessian. Reuse each row for all three lateral evaluations.
+    const d = 0.025;
+    const row = this.section(z), prev = this.section(z - d), next = this.section(z + d);
+    const height = heightAt(row, x);
+    const left = heightAt(row, x - d), right = heightAt(row, x + d);
+    const back = heightAt(prev, x), ahead = heightAt(next, x);
+    const hx = (right - left) / (2 * d), hz = (ahead - back) / (2 * d);
+    const hxx = (right - 2 * height + left) / (d * d);
+    const hzz = (ahead - 2 * height + back) / (d * d);
+    const hxz = (heightAt(next, x + d) - heightAt(next, x - d)
+      - heightAt(prev, x + d) + heightAt(prev, x - d)) / (4 * d * d);
+    const scale = 1 / Math.hypot(hx, 1, hz);
+    const distanceToCenter = Math.abs(x - row.center);
+    const ice = this.track.iceZones.some(zone => z >= zone.zStart && z <= zone.zEnd);
+    return {
+      height, normal: { x: -hx * scale, y: scale, z: -hz * scale },
+      curvature: hzz / Math.pow(1 + hz * hz, 1.5), hxx, hxz, hzz,
+      snowType: distanceToCenter > row.width * 0.9 ? 'powder' : ice ? 'ice' : 'packed',
+      distanceToCenter, trackHalfWidth: row.width, centerX: row.center,
+      progress: clamp(z / this.track.length, 0, 1),
+    };
+  }
+
+  private populate(random: () => number) {
+    const { id, giftCount, length, jumps } = this.track;
+    const spacing = length / (giftCount + 1);
+    const lips = new Map<number, TrackJump>();
+    for (const jump of jumps) lips.set(Math.round(jump.zPeak / spacing), jump);
+    const gold = new Set(lips.keys());
+    const candidates = Array.from({ length: giftCount }, (_, i) => i + 1)
+      .filter(i => !gold.has(i));
+    while (gold.size < Math.round(giftCount * 0.2)) {
+      gold.add(candidates.splice(Math.floor(random() * candidates.length), 1)[0]);
+    }
+    const phase = random() * Math.PI * 2;
+    for (let i = 1; i <= giftCount; i++) {
+      const lip = lips.get(i);
+      const z = lip?.zPeak ?? spacing * (i + 0.15 * (random() - 0.5));
+      const row = this.section(z);
+      const line = Math.sin(i * 0.88 + phase);
+      const golden = gold.has(i);
+      const offset = lip?.xOffset ?? row.width * (golden ? Math.sign(line) * 0.76 : line * 0.46);
+      const x = row.center + offset;
+      this.gifts.push({
+        id: id + '-gift-' + i, x, y: heightAt(row, x) + (lip ? 1.5 : 0.85), z,
+        golden, collected: false, points: golden ? 300 : 100,
+      });
+    }
+
+    const tunnels = this.track.tunnels ?? [];
+    const inTunnelBuffer = (z: number) => tunnels.some(t => z >= t.zStart - 12 && z <= t.zEnd + 12);
+
+    const place = (kind: ObstacleCollider['kind'], z: number, side: number, offset: number,
+      radius: number, height: number) => {
+      if ((kind === 'tree' || kind === 'rock') && inTunnelBuffer(z)) return;
+      const row = this.section(z);
+      const x = row.center + side * offset;
+      if (offset - radius < row.width * 0.65) return;
+      if (this.gifts.some(g => Math.hypot(g.x - x, g.z - z) < radius + 3)) return;
+      this.obstacles.push({
+        id: id + '-' + kind + '-' + this.obstacles.length, kind,
+        x, y: heightAt(row, x), z, radius, height,
+      });
+    };
+    for (const side of [-1, 1]) {
+      for (let z = 10; z < length - 5; z += 4 + random() * 6) {
+        const offset = this.section(z).width + 2 + random() * 13;
+        place('tree', z, side, offset, 0.38 + random() * 0.5, 5 + random() * 8);
+      }
+    }
+    let side = 1;
+    for (let z = 58; z < length - 25; z += 32 + random() * 30) {
+      const offset = this.section(z).width * (0.78 + 0.18 * random());
+      if (random() < 0.65) place('gate_post', z, side, offset, 0.13, 1.7);
+      else place('rock', z, side, offset, 0.7 + random() * 0.55, 0.9 + random());
+      side *= -1;
+    }
+    this.obstacles.sort((a, b) => a.z - b.z);
+  }
+
+  /**
+   * Computes authentic Alpine B-Net safety catch-fence runs along the outer banked wall
+   * of every major curve (shared 1:1 between visual B-Nets in AlpineProps and RiderPhysics).
+   */
+  private populateFenceSegments() {
+    const length = this.track.length;
+    const zMin = 28;
+    const zMax = length - 44;
+    const step = 4;
+    const h = 12;
+
+    const samples: Array<{ z: number; k: number; absK: number }> = [];
+    let maxAbsK = 0;
+
+    for (let z = zMin; z <= zMax; z += step) {
+      const xPrev = this.section(Math.max(0, z - h)).center;
+      const xMid = this.section(z).center;
+      const xNext = this.section(Math.min(length, z + h)).center;
+      const k = (xNext - 2 * xMid + xPrev) / (h * h);
+      const absK = Math.abs(k);
+      if (absK > maxAbsK) maxAbsK = absK;
+      samples.push({ z, k, absK });
+    }
+
+    if (maxAbsK < 1e-5) return;
+
+    const threshold = Math.max(0.00085, Math.min(0.0018, maxAbsK * 0.4));
+    const raw: Array<{ zStart: number; zEnd: number; outerSide: -1 | 1 }> = [];
+    let cur: { zStart: number; zEnd: number; outerSide: -1 | 1 } | null = null;
+
+    for (const smp of samples) {
+      if (smp.absK >= threshold) {
+        const outerSide: -1 | 1 = smp.k > 0 ? -1 : 1;
+        if (cur && cur.outerSide === outerSide && smp.z - cur.zEnd <= 16) {
+          cur.zEnd = smp.z;
+        } else {
+          if (cur) raw.push(cur);
+          cur = { zStart: smp.z, zEnd: smp.z, outerSide };
+        }
+      }
+    }
+    if (cur) raw.push(cur);
+
+    for (const seg of raw) {
+      const paddedStart = Math.max(zMin, seg.zStart - 12);
+      const paddedEnd = Math.min(zMax, seg.zEnd + 14);
+      if (paddedEnd - paddedStart < 20) continue;
+
+      const prev = this.fenceSegments[this.fenceSegments.length - 1];
+      if (prev && prev.outerSide === seg.outerSide && paddedStart <= prev.zEnd + 12) {
+        prev.zEnd = Math.max(prev.zEnd, paddedEnd);
+      } else {
+        this.fenceSegments.push({
+          zStart: paddedStart,
+          zEnd: paddedEnd,
+          outerSide: seg.outerSide,
+          margin: 1.35,
+        });
+      }
+    }
+  }
+}

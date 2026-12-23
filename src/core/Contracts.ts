@@ -1,0 +1,336 @@
+// Shared strict contracts for Rudolf's Alpine 3D MVP
+// Single source of truth used by Physics (Astra 6.3 High), World/Render, Player, Gameplay, Audio, and UI.
+
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export type GameMode =
+  | 'CHALET'
+  | 'YARD'
+  | 'GEAR_SELECT'
+  | 'COUNTDOWN'
+  | 'RIDING'
+  | 'WIPEOUT'
+  | 'RECOVERY'
+  | 'FINISH';
+
+export type GearType = 'ski' | 'snowboard' | 'sled' | 'saucer';
+
+export type WeatherKind = 'sun' | 'snow' | 'blizzard';
+
+export type SnowType = 'packed' | 'powder' | 'ice';
+
+export type TrackId =
+  | 'sunnegga'
+  | 'arlberg'
+  | 'streif'
+  | 'matterhorn'
+  | 'eiger'
+  | 'vallee_blanche'
+  | 'bellunese'
+  | 'saslong'
+  | 'lauberhorn'
+  | 'le_tunnel'
+  | 'mausefalle'
+  | 'bellevarde'
+  | 'aiguille_midi';
+
+export type FlipKind =
+  | 'none' | 'backflip' | 'frontflip' | 'misty'
+  | 'barrel'      // roll around the travel axis (snowboard, sled, saucer)
+  | 'loop'        // sled loop-the-loop
+  | 'corkscrew';  // saucer flip that also twists around its own axis
+
+export type GrabKind = 'none' | 'mute' | 'indy' | 'method' | 'tail' | 'superman' | 'hands_up';
+
+export interface WeatherState {
+  kind: WeatherKind;
+  sunIntensity: number;     // 0.18 .. 1.0
+  snowfall: number;         // 0.0 .. 1.0
+  fogDensity: number;       // 0.0005 .. 0.012
+  wind: Vec3;               // m/s world-space wind vector
+  sparkleStrength: number;  // 0.0 .. 1.0
+  skyTopHex: number;
+  skyHorizonHex: number;
+  sunColorHex: number;
+  ambientColorHex: number;
+}
+
+export interface SurfaceSample {
+  height: number;
+  normal: Vec3;
+  /** Signed vertical curvature along forward slope (negative = convex crest / jump lip) */
+  curvature: number;
+  /** Second derivatives Hxx, Hxz, Hzz for normal-load launch calculation */
+  hxx: number;
+  hxz: number;
+  hzz: number;
+  snowType: SnowType;
+  distanceToCenter: number;
+  trackHalfWidth: number;
+  /** 0 at start, 1 at finish */
+  progress: number;
+  /** Centerline X at this Z */
+  centerX: number;
+}
+
+export interface ObstacleCollider {
+  id: string;
+  kind: 'tree' | 'rock' | 'gate_post';
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  height: number;
+}
+
+export interface GiftItem {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  golden: boolean;
+  collected: boolean;
+  points: number;
+}
+
+export interface TrackJump {
+  zStart: number;
+  zPeak: number;
+  zEnd: number;
+  xOffset: number;
+  width: number;
+  height: number;
+}
+
+/** Big kicker that adds `pop` m/s along the snow normal at takeoff. */
+export interface MegaJump extends TrackJump {
+  pop: number;
+}
+
+export type TrackFeatureKind = 'turbo_gate' | 'slalom_gate' | 'mogul' | 'snowman' | 'ice_block';
+
+/** Arcade object standing on the piste. */
+export interface TrackFeature {
+  id: string;
+  kind: TrackFeatureKind;
+  x: number;
+  y: number;
+  z: number;
+  /** Direction of the piste at this point, radians around +Y */
+  yaw: number;
+  /** Half-width of a gate, or the radius of an obstacle */
+  radius: number;
+  /** Highest pass that still counts for a gate, or the air needed to clear an obstacle (m) */
+  height: number;
+}
+
+export interface TrackFeatureEvent {
+  seq: number;
+  featureId: string;
+  kind: TrackFeatureKind;
+  /** True when the rider jumped over an obstacle instead of hitting it */
+  cleared: boolean;
+  points: number;
+  text: string | null;
+  x: number;
+  y: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  speed: number;
+}
+
+export interface TrackTunnel {
+  zStart: number;
+  zEnd: number;
+  kind: 'rock' | 'ice';
+  height: number;
+}
+
+export type TrackDifficulty = 'Green' | 'Blue' | 'Red' | 'Black';
+
+export interface TrackDefinition {
+  id: TrackId;
+  name: string;
+  subtitle: string;
+  inspiration: string;
+  difficulty: TrackDifficulty;
+  length: number;        // meters (1200..1750)
+  verticalDrop: number;  // meters
+  baseHalfWidth: number; // meters
+  defaultWeather: WeatherKind;
+  seed: number;
+  giftCount: number;
+  /** Parametric spline control points for centerline X(t) and elevation drop */
+  turns: Array<{ t: number; x: number; halfWidth: number; steepness: number }>;
+  jumps: TrackJump[];
+  iceZones: Array<{ zStart: number; zEnd: number }>;
+  tunnels?: TrackTunnel[];
+}
+
+export interface RiderInput {
+  /** -1 (left) .. +1 (right) */
+  steer: number;
+  /** 0..1 tuck / speed crouch (W / Up) */
+  tuck: number;
+  /** 0..1 brake / hockey stop (S / Down) */
+  brake: number;
+  /** True on jump press (Space) */
+  jumpPressed: boolean;
+  /** True on airborne flip press (double-tap Space in air) */
+  flipPressed?: boolean;
+  /** True while holding Space or Shift in air for ski/snowboard grab */
+  grabHeld?: boolean;
+  /** True on manual recovery press (R) */
+  recoverPressed: boolean;
+}
+
+export interface UpcomingHazard {
+  kind: 'jump' | 'turn_left' | 'turn_right' | 'ice';
+  distance: number;
+}
+
+export interface FenceSegment {
+  zStart: number;
+  zEnd: number;
+  outerSide: -1 | 1;
+  /** Lateral offset beyond trackHalfWidth where B-Net stands (1.35m) */
+  margin: number;
+}
+
+export interface ImpactEvent {
+  seq: number;
+  kind: 'tree' | 'rock' | 'gate_post' | 'fence';
+  obstacleId?: string;
+  x: number;
+  y: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  speed: number;
+}
+
+export interface FenceStretchState {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  side: -1 | 1;
+  /** Outward elastic stretch in meters (0 .. 1.65) */
+  amount: number;
+}
+
+export interface SlopeRail {
+  id: string;
+  style: 'down_rail' | 'rainbow' | 'box';
+  zStart: number;
+  zEnd: number;
+  x: number;
+  dxDz: number;
+  height: number;
+  /** Deck elevations at equal intervals, including the snow approach at index zero. */
+  elevations: number[];
+}
+
+export interface RiderState {
+  grinding?: boolean;
+  railId?: string | null;
+  railStyle?: '50-50' | 'boardslide' | 'nosepress';
+  grindTime?: number;
+  grindDistance?: number;
+  grindTrickName?: string;
+
+  position: Vec3;
+  velocity: Vec3;
+  /** Unit steering direction on the slope, independent of trick and disc rotations */
+  heading: Vec3;
+  surfaceNormal: Vec3;
+
+  edgeAngle: number;      // radians, signed (-maxEdge..+maxEdge)
+  yawRate: number;        // rad/s
+  lateralSkid: number;    // m/s lateral velocity (drives snow spray & audio)
+  speed: number;          // m/s total speed
+  tuck: number;           // 0..1 smoothed
+  brake: number;          // 0..1 smoothed
+  compression: number;    // 0..1 knee compression on landing
+
+  mode: 'ground' | 'air' | 'wipeout' | 'recover';
+  gear: GearType;
+  snowType: SnowType;
+
+  airborneTime: number;
+  modeTimer: number;
+  lastSafePos: Vec3;
+  lastSafeHeading: Vec3;
+  progress: number;       // 0..1
+  distanceToCenter: number;
+  offPiste: boolean;
+
+  saucerSpinAngle?: number; // accumulated ground spin in radians, zero for other gear
+  saucerSpinRate?: number;  // signed ground spin in rad/s
+
+  /** Trick state during jumps */
+  airSpinAngle: number;       // current accumulated air spin radians
+  airGrabTime: number;        // seconds grab held during current jump
+  isGrabbing: boolean;        // true while actively grabbing in air
+  grabKind: GrabKind;         // grab style of the current jump, 'none' until the first grab
+  flipAngle: number;          // accumulated flip radians while airborne (- backflip / loop, + all others)
+  flipKind: FlipKind;         // active airborne flip style
+  flipCount: number;          // completed full 360° flips during current jump
+  inTunnel?: boolean;         // true while riding inside a mountain tunnel
+  lastTrickText: string | null;
+  lastTrickBonus: number;
+  trickSeq: number;           // increments each time a trick is stomped
+  stompBoost: number;         // m/s gained from the last trick landing, 0 if it was not clean
+
+  /** Seconds of fall protection left after a quick get-up */
+  protectTimer: number;
+  quickUpSeq: number;         // increments on each quick get-up
+  /** Latest gate passed or obstacle hit / cleared */
+  lastFeature: TrackFeatureEvent | null;
+
+  /** Look-ahead hazard hint (jump / sharp turn / ice 18..75m ahead) */
+  upcomingHazard: UpcomingHazard | null;
+
+  /** Latest physical obstacle/fence impact for 3D tree wobble, snowfall burst & audio */
+  lastImpact: ImpactEvent | null;
+  /** Live elastic B-Net safety fence stretch state while catching the rider */
+  fenceStretch: FenceStretchState | null;
+
+  wipeoutCount: number;
+  maxSpeedReached: number;
+  finished: boolean;
+}
+
+export interface SurfaceSampler {
+  sampleSurface(x: number, z: number): SurfaceSample;
+  getTrackLength(): number;
+  getObstaclesNear(z: number, radiusZ: number): ObstacleCollider[];
+  getFenceSegments?(): FenceSegment[];
+  getTunnels?(): TrackTunnel[];
+  getRails?(): SlopeRail[];
+  getMegaJumps?(): MegaJump[];
+  getFeatures?(): TrackFeature[];
+}
+
+export interface RunResult {
+  trackId: TrackId;
+  gear: GearType;
+  score: number;
+  giftsCollected: number;
+  totalGifts: number;
+  timeSeconds: number;
+  maxSpeedKmh: number;
+  bestCombo: number;
+  wipeouts: number;
+}
+
+export interface InteractablePrompt {
+  id: 'fireplace' | 'sofa' | 'cocoa' | 'tangerines' | 'door_exit' | 'door_enter' | 'ski_rack' | 'snowballs';
+  label: string;
+  keyHint: string;
+}

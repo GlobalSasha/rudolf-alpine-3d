@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Rudolf's Alpine — 3D Ski & Snowboard</title>
+    <meta name="description" content="Новогодняя 3D-игра: уютное шале, пухляк, прыжки и спуски по альпийским трассам на лыжах, сноуборде, санках и ледянке." />
+    <meta name="theme-color" content="#0b111b" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Rudolf's Alpine — 3D Ski & Snowboard" />
+    <meta property="og:description" content="Новогодняя 3D-игра о спусках по альпийским трассам прямо в браузере." />
+    <meta property="og:url" content="%VITE_SITE_URL%/" />
+    <meta property="og:image" content="%VITE_SITE_URL%/assets/menu-bg.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Rudolf's Alpine — 3D Ski & Snowboard" />
+    <meta name="twitter:description" content="Новогодняя 3D-игра о спусках по альпийским трассам прямо в браузере." />
+    <meta name="twitter:image" content="%VITE_SITE_URL%/assets/menu-bg.jpg" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <style>
+      #loading-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        padding: 24px;
+        background: #0b111b;
+        color: #f7f4ee;
+        font: 700 16px/1.4 Manrope, -apple-system, sans-serif;
+        text-align: center;
+        transition: opacity 280ms ease;
+      }
+      #loading-overlay.loading-done { opacity: 0; pointer-events: none; }
+      .loading-track {
+        width: min(320px, 80vw);
+        height: 8px;
+        border-radius: 8px;
+        overflow: hidden;
+        background: rgba(255, 255, 255, 0.14);
+      }
+      .loading-fill {
+        width: var(--progress, 0%);
+        height: 100%;
+        background: #f2b35a;
+        transition: width 200ms ease;
+      }
+      .loading-error { display: none; flex-direction: column; align-items: center; gap: 14px; }
+      .loading-error button {
+        padding: 12px 22px;
+        border: 0;
+        border-radius: 12px;
+        background: #f2b35a;
+        color: #19120a;
+        font: inherit;
+        cursor: pointer;
+      }
+      .loading-failed .loading-track, .loading-failed .loading-label { display: none; }
+      .loading-failed .loading-error { display: flex; }
+      @media (prefers-reduced-motion: reduce) {
+        #loading-overlay, .loading-fill { transition: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+      <div id="ui-root" inert></div>
+      <div id="loading-overlay" role="progressbar" aria-label="Загрузка игры" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <span class="loading-label">Растапливаем камин…</span>
+        <div class="loading-track"><div class="loading-fill"></div></div>
+        <div class="loading-error">
+          <span>Не удалось запустить игру</span>
+          <button type="button">Перезагрузить</button>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
