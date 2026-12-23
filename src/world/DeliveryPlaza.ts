@@ -5,7 +5,11 @@ const gold = 0xffcf54;
 
 export class DeliveryPlaza extends THREE.Group {
   private readonly ribbons: THREE.Group[] = [];
-  private readonly parcels: { box: THREE.Group; target: THREE.Vector3; landed: boolean }[] = [];
+  private readonly parcels: { box: THREE.Object3D; target: THREE.Vector3; landed: boolean }[] = [];
+  private readonly wraps: THREE.InstancedMesh;
+  private readonly bows: THREE.InstancedMesh;
+  private readonly parcelParts: THREE.Matrix4[] = [];
+  private readonly partMatrix = new THREE.Matrix4();
   private readonly confetti = new THREE.InstancedMesh(
     new THREE.PlaneGeometry(0.13, 0.23), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), 96);
   private readonly flake = new THREE.Object3D();
@@ -71,13 +75,19 @@ export class DeliveryPlaza extends THREE.Group {
     this.add(tree);
     part(tree, 0x78462e, 0, 0.6, 0, 0.5, 1.2, 0.5);
     const cone = new THREE.ConeGeometry(1, 1, 14);
+    const ornaments = [colors[0], 0xffed90].map(color => {
+      const batch = new THREE.InstancedMesh(sphere, mats.get(color)!, 24);
+      tree.add(batch);
+      return batch;
+    });
     for (let k = 0; k < 4; k++) {
       const r = 1.86 - k * 0.32;
       part(tree, k % 2 ? 0x087d62 : 0x095947, 0, 1.9 + k, 0, r, 2.45, r, cone);
       part(tree, 0xe7fbff, 0, 2.12 + k, 0, r * 0.85, 2.12, r * 0.85, cone);
       for (let i = 0; i < 12; i++) {
         const a = i * Math.PI / 6 + k;
-        part(tree, i % 2 ? 0xffed90 : colors[0], Math.sin(a)*r*0.94, 0.88+k, Math.cos(a)*r*0.94, 0.104,0.104,0.104,sphere);
+        ornaments[i % 2].setMatrixAt(k * 6 + Math.floor(i / 2),
+          this.partMatrix.makeScale(0.104, 0.104, 0.104).setPosition(Math.sin(a)*r*0.94, 0.88+k, Math.cos(a)*r*0.94));
       }
     }
     // Two faceted faces keep the star bright from either side of the tree.
@@ -95,14 +105,27 @@ export class DeliveryPlaza extends THREE.Group {
     star.computeVertexNormals();
     part(tree, 0xffed90, 0, 6.24, 0, 1, 1, 1, star);
     sled.updateMatrix();
+    // Three cubes and two bow loops per parcel, batched by geometry.
+    this.wraps = new THREE.InstancedMesh(cube, new THREE.MeshStandardMaterial({ roughness: 0.44 }), 60);
+    this.bows = new THREE.InstancedMesh(sphere, mats.get(gold)!, 40);
+    for (const batch of [this.wraps, this.bows]) {
+      batch.frustumCulled = false;
+      batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      batch.count = 0;
+      this.add(batch);
+    }
+    this.parcelParts.push(new THREE.Matrix4().makeScale(0.72, 0.67, 0.72),
+      new THREE.Matrix4().makeScale(0.13, 0.69, 0.74), new THREE.Matrix4().makeScale(0.74, 0.69, 0.13));
+    for (const side of [-1, 1]) {
+      this.parcelParts.push(new THREE.Matrix4().makeRotationZ(side * 0.5)
+        .scale(new THREE.Vector3(0.13, 0.075, 0.09)).setPosition(side * 0.1, 0.4, 0));
+    }
+    const ribbon = new THREE.Color(0xffefb5);
     for (let i = 0; i < 20; i++) {
-      const box = new THREE.Group();
-      part(box, colors[i % 5], 0,0,0, 0.72,0.67,0.72);
-      part(box, 0xffefb5, 0,0,0, 0.13,0.69,0.74);
-      part(box, 0xffefb5, 0,0,0, 0.74,0.69,0.13);
-      for (const side of [-1,1]) part(box, gold, side*0.1,0.4,0,0.13,0.075,0.09,sphere).rotation.z = side*0.5;
-      box.visible = false;
-      this.add(box);
+      const box = new THREE.Object3D();
+      this.wraps.setColorAt(i * 3, new THREE.Color(colors[i % colors.length]));
+      this.wraps.setColorAt(i * 3 + 1, ribbon);
+      this.wraps.setColorAt(i * 3 + 2, ribbon);
       const target = new THREE.Vector3([-.4,.4,-1.2,1.2][i%4], 1.18+Math.floor(i/8)*0.82,
         Math.floor(i/4)%2 ? 0.4 : -0.4).applyMatrix4(sled.matrix);
       this.parcels.push({ box, target, landed:false });
@@ -111,7 +134,7 @@ export class DeliveryPlaza extends THREE.Group {
 
   dispose(): void {
     // SlopeWorld traverses all child meshes to release geometries and materials.
-    this.confetti.dispose();
+    this.traverse(child => { if (child instanceof THREE.InstancedMesh) child.dispose(); });
     this.onLanding = undefined;
   }
 
@@ -120,7 +143,8 @@ export class DeliveryPlaza extends THREE.Group {
     this.ribbonTearAge = 0;
     this.onLanding = onLanding;
     this.parcelCount = Math.min(gifts, this.parcels.length);
-    for (const p of this.parcels) p.landed = p.box.visible = false;
+    this.wraps.count = this.bows.count = 0;
+    for (const p of this.parcels) p.landed = false;
     this.update(0);
   }
 
@@ -142,18 +166,31 @@ export class DeliveryPlaza extends THREE.Group {
       }
       this.confetti.instanceMatrix.needsUpdate = true;
     }
+    let changed = false;
     for (let i = 0; i < this.parcelCount; i++) {
       const p = this.parcels[i];
       const u = Math.min(1,(t-0.45-1.1*i/Math.max(1,this.parcelCount-1))/0.55);
       if (u < 0 || p.landed) continue;
-      p.box.visible = true;
       p.box.position.lerpVectors(this.launch,p.target,u);
       p.box.position.y += (9+i%3)*u*(1-u);
       p.box.rotation.set(0,-0.32+Math.PI*2*u,Math.sin(Math.PI*u)*0.6);
+      changed = true;
+      p.box.updateMatrix();
+      for (let j = 0; j < this.parcelParts.length; j++) {
+        this.partMatrix.multiplyMatrices(p.box.matrix, this.parcelParts[j]);
+        if (j < 3) this.wraps.setMatrixAt(i * 3 + j, this.partMatrix);
+        else this.bows.setMatrixAt(i * 2 + j - 3, this.partMatrix);
+      }
+      this.wraps.count = (i + 1) * 3;
+      this.bows.count = (i + 1) * 2;
       if (u === 1) {
         p.landed = true;
         this.onLanding?.();
       }
+    }
+    if (changed) {
+      this.wraps.instanceMatrix.needsUpdate = true;
+      this.bows.instanceMatrix.needsUpdate = true;
     }
   }
 }

@@ -237,6 +237,14 @@ export class AudioEngine {
     }
   }
 
+  private lastDeliveryChime = -Infinity;
+
+  public playDeliveryChime(): void {
+    if (!this.ctx || this.ctx.currentTime - this.lastDeliveryChime < 0.09) return;
+    this.lastDeliveryChime = this.ctx.currentTime;
+    this.playGiftPickup(1.4, false);
+  }
+
   /**
    * Sparkling winter bell chime on gift pickup; pitch rises with combo!
    */
@@ -1178,6 +1186,8 @@ export class AudioEngine {
     // Retry a failed load on re-entry, never once per frame.
     if (id === this.desiredBgm) return;
     this.desiredBgm = id;
+    // Direct slope starts can bypass the menu. Decode once while riding.
+    if (slope && !this.bgmBuffers.has('menu') && !this.bgmLoads.has('menu')) void this.loadBgm('menu');
     if (this.activeBgm?.id !== id && !this.bgmLoads.has(id)) void this.loadBgm(id);
   }
 

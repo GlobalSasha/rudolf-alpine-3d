@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { ScoreSystem } from '../../src/gameplay/ScoreSystem';
 import { TRACK_LIST } from '../../src/data/tracks';
 import { renderRunReplaySvg } from '../../src/ui/TrackMiniMap';
+import { InstancedMesh, PointLight } from 'three';
+import { SlopeWorld } from '../../src/world/SlopeWorld';
+import { TrackSurface } from '../../src/world/Surface';
 import { DeliveryPlaza } from '../../src/world/DeliveryPlaza';
 
 describe('New Year delivery', () => {
@@ -42,6 +45,35 @@ describe('New Year delivery', () => {
     score.update(6,5,true);
     score.onWipeout();
     expect(score.finalizeRun().result.score).toBe(0);
+  });
+
+  it('reuses one particle batch and keeps the scene stable through all ten fireworks', () => {
+    const track = TRACK_LIST[0];
+    const world = new SlopeWorld(new TrackSurface(track), track, [], []);
+    const batch = world.group.getObjectByProperty('isInstancedMesh', true) as InstancedMesh;
+    const ids = () => {
+      const result: number[] = [];
+      world.group.traverse(obj => result.push(obj.id));
+      return result;
+    };
+    const initial = ids();
+    world.warmFinishEffects(() => expect(batch.visible).toBe(true));
+    expect(batch.visible).toBe(false);
+    const pop = vi.fn();
+    world.triggerFinishFireworks(pop);
+    let peak = 0;
+    for (let frame = 0; frame < 240; frame++) {
+      world.update(1 / 30, frame / 30);
+      peak = Math.max(peak, batch.count);
+      expect(ids()).toEqual(initial);
+      world.group.traverseVisible(obj => {
+        if (obj instanceof PointLight) throw new Error('Fireworks changed the scene lighting');
+      });
+    }
+    expect(pop).toHaveBeenCalledTimes(10);
+    expect(peak).toBeGreaterThanOrEqual(38);
+    expect(batch.count).toBe(0);
+    world.dispose();
   });
 
   it('lands each pooled parcel once, including across large frame steps', () => {

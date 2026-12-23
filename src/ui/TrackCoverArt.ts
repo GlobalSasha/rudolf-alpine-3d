@@ -72,9 +72,9 @@ export function trackCover(track: TrackDefinition): string {
   c.fillRect(0, 0, 560, 240);
   c.save();
   c.translate(280, 120);
-  c.rotate(bank);
+  c.rotate(bank * 0.45);
   c.translate(-280, -120);
-  const sunY = warm ? 75 : 48;
+  const sunY = cave ? 88 : warm ? 75 : 62;
   glow(sun, sunY, 138, light);
   for (let i = 0; i < 65; i++) {
     const x = rnd()*600, y = 8+rnd()*96;
@@ -107,14 +107,14 @@ export function trackCover(track: TrackDefinition): string {
   }
   for (let x=-40;x<680;x+=84) mountain(x,58+rnd()*44,112,148,true);
   mountain(peak<280 ? 455 : 89,47+rnd()*28,192,162,false);
-  mountain(peak,track.id === 'sunnegga' ? 12 : 20+rnd()*24,track.id === 'sunnegga' ? 117 : 175,159,false);
+  mountain(peak,cave ? 77 + rnd()*8 : track.id === 'sunnegga' ? 32 : 34+rnd()*18,track.id === 'sunnegga' ? 117 : 175,159,false);
   c.fillStyle=fade(70,160,'#c7eaff00','#d4edffcf');
   c.fillRect(-60,70,680,100);
   glow(sun,sunY,78,light+'dc');
   dot(sun,sunY,9,'#fffff8');
   for(let i=0;i<12;i++){
     c.save(); c.translate(sun,sunY); c.rotate(i*Math.PI/6);
-    poly('#fffde980',0,-2, i%3 ? 36 : 104,0,0,2); c.restore();
+    poly('#fffde980',0,-2, i%3 ? 21 : 34,0,0,2); c.restore();
   }
 
   const horizon = jump ? 158 : 134;
@@ -147,7 +147,7 @@ export function trackCover(track: TrackDefinition): string {
   }
   if(cave){
     const neon=scene==='rock' ? '#ffbe50' : '#4bffff';
-    const arch = 'M-60 238L-60 -55H620V242L493 184L462 106L401 49L287 23L174 43L98 99L65 188Z';
+    const arch = 'M-60 238L-60 -55H620V242L479 146L462 106L401 49L287 35L174 62L98 99L65 188Z';
     c.fillStyle=fade(0,196,'#0b1936',shadow,'#0d2949');
     c.fill(new Path2D(arch));
     c.save(); c.clip(new Path2D(arch));
@@ -157,25 +157,24 @@ export function trackCover(track: TrackDefinition): string {
     }
     c.restore();
     c.shadowColor=neon; c.shadowBlur=12;
-    line(neon,4,'M56 178L90 95 170 36 286 15 405 42 469 101 502 184');
+    line(neon,4,'M56 178L90 95 170 54 286 27 405 42 469 101 487 142');
     c.shadowBlur=0;
     for (const x of [65,495]) glow(x,160,91,neon+'cc');
     poly(neon+'66',48,176,77,174,205,269,109,270);
   }
-  if(jump){
-    c.save();
-    if(hero>280){c.translate(560,0);c.scale(-1,1)}
-    poly('#2769b5',-40,236,133,156,194,163,216,235);
-    poly('#f5fdff',-40,228,127,148,195,156,48,258);
-    for(let i=0;i<3;i++){
-      const x=25+i*39,y=218-i*19;
-      poly(i===1?'#1371ff':'#ffb214',x-24,y-6,x+18,y-16,x+6,y+12,x-4,y+15,x+2,y-5,x-36,y+3);
-    }
-    line('#143860',6,'M336 199v-22M487 238v-38M316 173L509 203');
-    line('#ffbe26',4,'M316 170L509 200');
-    c.restore();
-  }
   c.restore();
+
+  // Keep the ramp and rail level and clear of the route inset at lower right.
+  if(jump){
+    poly('#2769b5',42,210,136,157,191,164,211,219,42,219);
+    poly('#f5fdff',42,204,131,150,191,157,79,216,42,216);
+    for(let i=0;i<3;i++){
+      const x=74+i*30,y=201-i*15;
+      poly(i===1?'#1371ff':'#ffb214',x-17,y-4,x+13,y-12,x+6,y+9,x-3,y+11,x+1,y-4,x-26,y+3);
+    }
+    line('#143860',6,'M239 207v-22M350 216v-21M223 181L365 195');
+    line('#ffbe26',4,'M223 178L365 192');
+  }
 
   // Rudolf, seen in profile against the bright valley.
   c.save();

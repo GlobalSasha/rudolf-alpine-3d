@@ -1518,6 +1518,7 @@ body,
   scroll-snap-align: center;
   scroll-snap-stop: always;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(210px, 46%) minmax(0, 1fr);
   gap: 0;
   border-radius: 26px;
@@ -1555,6 +1556,11 @@ body,
   overflow: hidden;
 }
 
+.gs-gear-slide:not(.selected) .gs-stage-hint,
+.gs-gear-visual:has(canvas) .gs-gear-emblem {
+  display: none;
+}
+
 .gs-gear-emblem {
   position: absolute;
   inset: 0;
@@ -1581,7 +1587,7 @@ body,
 
 .gs-gear-stage-slot {
   position: absolute;
-  inset: 0;
+  inset: 0 0 32px;
   z-index: 2;
 }
 
@@ -1842,6 +1848,7 @@ body,
 }
 
 .gs-track-card {
+  align-self: center;
   flex: 0 0 86%;
   max-width: 520px;
   scroll-snap-align: center;
@@ -1887,8 +1894,9 @@ body,
 
 .gs-track-hero {
   position: relative;
-  flex: 1 1 54%;
-  min-height: 112px;
+  aspect-ratio: 7 / 3;
+  flex: 0 0 auto;
+  width: 100%;
   overflow: hidden;
   background: #174c94;
 }
@@ -1898,7 +1906,7 @@ body,
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   pointer-events: none;
 }
 
@@ -2262,10 +2270,6 @@ body,
     border-radius: 18px;
   }
 
-  .gs-track-hero {
-    min-height: 0;
-  }
-
   .gs-track-metrics {
     flex-wrap: nowrap;
     gap: 4px;
@@ -2273,10 +2277,6 @@ body,
 
   .gs-track-metrics .gs-chip-detail {
     display: none;
-  }
-
-  .gs-track-cover {
-    object-position: 50% 57%;
   }
 
   .gs-route-badge {
@@ -2333,12 +2333,22 @@ body,
 }
 
 @media (max-height: 400px) and (orientation: landscape) {
+  .gs-gear-stage-slot { bottom: 25px; }
+  .gs-gear-details { padding: 6px 9px; gap: 3px; }
+  .gs-gear-card-desc { font-size: 10px; line-height: 1.15; display: block; overflow: visible; }
+  .gs-trait { gap: 2px; }
+  .gs-gear-trick-pill { padding: 2px 6px; font-size: 10px; }
+  .gs-gear-card-title { font-size: 15px; }
+  .gs-gear-head { gap: 3px; }
+  .gs-gear-head .alpine-badge { font-size: 9px; padding: 2px 5px; }
+  .gs-traits-grid { gap: 3px 7px; }
   .gs-tracks-pane { gap: 4px; }
+  .gs-tracks-pane .gs-slider-shell { container-type: size; }
   .gs-track-info { padding: 5px 9px 6px; gap: 1px; }
   .gs-track-loc { display: none; }
   .gs-track-metrics { margin-top: 1px; }
   .gs-track-metrics .gs-chip { padding: 2px 6px; font-size: 10px; }
-  .gs-track-grid.gs-track-slider { --cover-width: min(74%, 100dvh - 16px); }
+  .gs-track-grid.gs-track-slider { --cover-width: min(74%, max(240px, (100cqh - 69px) * 7 / 3)); }
   .gs-hero-badges { top: 4px; left: 5px; right: 5px; }
   .gs-diff-pill { font-size: 9px; padding: 2px 6px; }
   .gs-route-badge { bottom: 5px; right: 5px; }
@@ -2973,6 +2983,12 @@ body,
 }
 
 /* Delivery report */
+[data-role="finish-modal"] {
+  background: #06101ed9;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 .delivery-card, .delivery-skip {
   pointer-events: auto;
   font: 700 clamp(12px, 2.45vh, 17px)/1.2 var(--alpine-font);

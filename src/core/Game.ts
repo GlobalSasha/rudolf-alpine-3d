@@ -634,7 +634,9 @@ export class Game {
 
     // Mobile frame pacing: prevents 90/120 Hz Android screens from burning GPU/CPU unnecessarily
     const elapsedMs = now - this.lastFrameTime;
-    if (this.targetFrameMs > 0 && elapsedMs < this.targetFrameMs - 1.2) {
+    const frameMs = this.mode === 'FINISH' && !this.pendingFinishOutcome
+      ? Math.max(this.targetFrameMs, 1000 / 30) : this.targetFrameMs;
+    if (elapsedMs < frameMs - 1.2) {
       return;
     }
 
@@ -645,7 +647,11 @@ export class Game {
     this.update(dt, rawDt);
     // Avoid redundant/dual WebGL rendering while paused or while the Gear & Track 3D studio modal is open
     if (this.mode !== 'GEAR_SELECT' && !this.paused) {
-      this.postFX.render();
+      if (this.activeSlopeWorld?.needsFinishWarmup) {
+        this.activeSlopeWorld.warmFinishEffects(() => this.postFX.render());
+      } else {
+        this.postFX.render();
+      }
       if (!this.hasEntered) {
         this.renderedMenuWarmup = true;
       }
@@ -1153,7 +1159,7 @@ export class Game {
       const outcome = this.score.finalizeRun();
       this.audio.playFinish();
       this.activeSlopeWorld.triggerFinishDelivery(outcome.result.giftsCollected, () => {
-        if (this.pendingFinishOutcome) this.audio.playGiftPickup(1.4, false);
+        if (this.pendingFinishOutcome) this.audio.playDeliveryChime();
       });
       this.activeSlopeWorld.triggerFinishFireworks(() => this.audio.playFireworkPop());
       this.finishStartX = position.x;

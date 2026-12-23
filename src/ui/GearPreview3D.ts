@@ -15,6 +15,8 @@ export class GearPreview3D {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(34, 1.4, 0.1, 30);
   private readonly turntable = new THREE.Group();
+  private readonly radii = new Map<GearType, number>();
+  private readonly pedestal = new THREE.Group();
   private readonly gearNodes = new Map<GearType, THREE.Group>();
   private readonly sparklePoints: THREE.Points;
 
@@ -54,9 +56,6 @@ export class GearPreview3D {
     this.renderer.domElement.className = 'gear-3d-canvas';
     this.host.appendChild(this.renderer.domElement);
 
-    this.camera.position.set(0, 0.82, 2.95);
-    this.camera.lookAt(0, 0.12, 0);
-
     // Crisp 3-point Alpine studio lighting (warm golden key + cool glacier rim + soft skylight)
     const hemi = new THREE.HemisphereLight(0xd9ecff, 0x263952, 1.25);
     const keyLight = new THREE.DirectionalLight(0xfff1d8, 2.2);
@@ -68,8 +67,7 @@ export class GearPreview3D {
     this.scene.add(hemi, keyLight, rimLight, frontFill);
 
     // Frosted crystalline Alpine turntable pedestal
-    const pedestal = new THREE.Group();
-    pedestal.position.y = -0.68;
+    const pedestal = this.pedestal;
     const disc = new THREE.Mesh(
       new THREE.CylinderGeometry(0.96, 1.08, 0.12, 36),
       new THREE.MeshStandardMaterial({
@@ -157,7 +155,7 @@ export class GearPreview3D {
     orient.add(inner);
     orient.updateMatrixWorld(true);
 
-    const box = new THREE.Box3().setFromObject(orient);
+    const box = new THREE.Box3().setFromObject(orient, true);
     if (!box.isEmpty()) {
       const size = new THREE.Vector3();
       const center = new THREE.Vector3();
@@ -166,10 +164,22 @@ export class GearPreview3D {
       const maxDim = Math.max(size.x, size.y, size.z, 0.1);
       const s = targetSpan / maxDim;
       orient.scale.setScalar(s);
-      orient.position.set(-center.x * s, -center.y * s + 0.08, -center.z * s);
+      orient.position.set(-center.x * s, -center.y * s, -center.z * s);
     }
 
     holder.add(orient);
+    // Measure vertices around the rotation pivot, before inheriting the turntable pose.
+    holder.updateMatrixWorld(true);
+    const point = new THREE.Vector3();
+    let radiusSq = 0;
+    holder.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      for (let i = 0; i < node.geometry.attributes.position.count; i++) {
+        node.getVertexPosition(i, point).applyMatrix4(node.matrixWorld);
+        radiusSq = Math.max(radiusSq, point.lengthSq());
+      }
+    });
+    this.radii.set(gear, Math.sqrt(radiusSq) || targetSpan / 2);
 
     const prev = this.gearNodes.get(gear);
     if (prev) this.turntable.remove(prev);
@@ -230,6 +240,8 @@ export class GearPreview3D {
       if (saucer) this.normalizeIntoSlot('saucer', saucer, 0.62, 0.0, 1.46);
     } catch {
       // Keep crisp fallback gear silently
+    } finally {
+      this.fitCamera();
     }
   }
 
@@ -239,6 +251,7 @@ export class GearPreview3D {
       node.visible = k === gear;
     }
     // Give a cheerful celebratory little spin impulse when switching gear!
+    this.fitCamera();
     this.dragVelocity = 2.1;
   }
 
@@ -262,8 +275,23 @@ export class GearPreview3D {
     const h = this.host.clientHeight;
     if (w < 16 || h < 16) return;
     this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this.fitCamera();
     this.renderer.setSize(w, h, false);
+  }
+
+  private fitCamera(): void {
+    const radius = this.radii.get(this.activeGear);
+    if (!radius) return;
+    const vFov = THREE.MathUtils.degToRad(this.camera.fov);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * this.camera.aspect);
+    const distance = 1.36 * (radius + 0.045) / Math.sin(Math.min(vFov, hFov) / 2);
+    // Aim just below the pivot to lift the model in frame. CSS reserves the hint row.
+    const targetY = -0.15 * radius;
+    this.camera.position.set(0, targetY + distance * Math.sin(0.13), distance * Math.cos(0.13));
+    this.camera.lookAt(0, targetY, 0);
+    this.camera.updateProjectionMatrix();
+    this.pedestal.scale.setScalar(radius * 0.88);
+    this.pedestal.position.y = -radius - 0.12;
   }
 
   private readonly onPointerDown = (ev: PointerEvent): void => {

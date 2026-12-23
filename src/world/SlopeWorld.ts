@@ -65,27 +65,12 @@ interface PendingFirework {
 }
 
 interface FireworkRocket {
-  mesh: THREE.Mesh;
+  position: THREE.Vector3;
   vel: THREE.Vector3;
   age: number;
   fuseTime: number;
   trailAccum: number;
   colorIdx: number;
-}
-
-interface FireworkSpark {
-  mesh: THREE.Mesh;
-  vel: THREE.Vector3;
-  age: number;
-  life: number;
-  baseScale: number;
-}
-
-interface FireworkFlash {
-  light: THREE.PointLight;
-  age: number;
-  life: number;
-  maxIntensity: number;
 }
 
 interface JumpFlagAnim {
@@ -323,12 +308,16 @@ export class SlopeWorld {
   private readonly finishArchOrigin = new THREE.Vector3();
   private readonly pendingFireworks: PendingFirework[] = [];
   private readonly fireworkRockets: FireworkRocket[] = [];
-  private readonly fireworkSparks: FireworkSpark[] = [];
-  private readonly fireworkFlashes: FireworkFlash[] = [];
-  private readonly fireworkRocketGeo: THREE.BufferGeometry;
-  private readonly fireworkSparkGeo: THREE.BufferGeometry;
-  private readonly fireworkPaletteHex = [0xffd43b, 0xff3b5c, 0x38bdf8, 0x34d399];
-  private readonly fireworkMats: THREE.MeshBasicMaterial[];
+  public needsFinishWarmup = true;
+  private readonly finishEffects = new THREE.Group();
+  private readonly fireworkColors = [0xffd43b, 0xff3b5c, 0x38bdf8, 0x34d399].map(hex => new THREE.Color(hex));
+  private readonly sparks = Array.from({ length: 260 }, () => ({
+    position: new THREE.Vector3(), vel: new THREE.Vector3(), age: 0, life: 0, scale: 0, color: 0,
+  }));
+  private sparkCursor = 0;
+  private readonly particles: THREE.InstancedMesh;
+  private readonly particleMatrix = new THREE.Matrix4();
+  private readonly flashes: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] = [];
   private fireworkOnPop?: () => void;
 
   private delivery?: DeliveryPlaza;
@@ -385,19 +374,68 @@ export class SlopeWorld {
       }),
     );
 
-    this.fireworkRocketGeo = this.trackGeo(new THREE.SphereGeometry(0.18, 6, 6));
-    this.fireworkSparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.16, 0));
-    this.fireworkMats = this.fireworkPaletteHex.map((hex) =>
-      this.trackMat(
-        new THREE.MeshBasicMaterial({
-          color: hex,
-          transparent: true,
-          opacity: 0.96,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      ),
-    );
+    const additive = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false };
+    this.particles = new THREE.InstancedMesh(
+      this.trackGeo(new THREE.OctahedronGeometry(0.16)),
+      this.trackMat(new THREE.MeshBasicMaterial(additive)), this.sparks.length + 10);
+    this.particles.setColorAt(0, this.fireworkColors[0]); // Compile with instance colors from the start.
+    this.particles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.particles.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+    this.particles.count = 0;
+    this.particles.frustumCulled = false;
+    this.particles.visible = false;
+    this.finishEffects.add(this.particles);
+
+    const pixels = new Uint8Array(64 * 64 * 4).fill(255);
+    for (let i = 0; i < 64 * 64; i++) {
+      const distance = Math.hypot(i % 64 - 31.5, Math.floor(i / 64) - 31.5) / 32;
+      pixels[i * 4 + 3] = 255 * Math.max(0, 1 - distance) ** 2;
+    }
+    const map = new THREE.DataTexture(pixels, 64, 64);
+    map.magFilter = map.minFilter = THREE.LinearFilter;
+    map.needsUpdate = true;
+    this.disposableTextures.push(map);
+    const plane = this.trackGeo(new THREE.PlaneGeometry(12, 12));
+    for (let i = 0; i < 10; i++) {
+      const halo = new THREE.Mesh(plane, this.trackMat(new THREE.MeshBasicMaterial({ ...additive, map })));
+      halo.rotation.y = Math.PI; // Face uphill, towards the chase camera.
+      halo.visible = false;
+      this.flashes.push(halo);
+      this.finishEffects.add(halo);
+    }
+    this.group.add(this.finishEffects);
+  }
+
+  // Exercise the real render pass once, including GPU buffers and driver pipelines
+  // that renderer.compile alone does not initialize. Collapse the set for this frame.
+  public warmFinishEffects(render: () => void): void {
+    const hidden: THREE.Object3D[] = [];
+    const culled: THREE.Mesh[] = [];
+    const empty: THREE.InstancedMesh[] = [];
+    this.finishEffects.scale.setScalar(0);
+    this.finishEffects.traverse(obj => {
+      if (!obj.visible) {
+        hidden.push(obj);
+        obj.visible = true;
+      }
+      if (obj instanceof THREE.Mesh && obj.frustumCulled) {
+        culled.push(obj);
+        obj.frustumCulled = false;
+      }
+      if (obj instanceof THREE.InstancedMesh && !obj.count) {
+        empty.push(obj);
+        obj.count = 1;
+      }
+    });
+    try {
+      render();
+      this.needsFinishWarmup = false;
+    } finally {
+      this.finishEffects.scale.setScalar(1);
+      for (const obj of hidden) obj.visible = false;
+      for (const mesh of culled) mesh.frustumCulled = true;
+      for (const batch of empty) batch.count = 0;
+    }
   }
 
   public async build(): Promise<void> {
@@ -1987,7 +2025,7 @@ export class SlopeWorld {
       this.surface.sampleSurface(plaza.centerX, fz + 14.5).height - fy,
       this.surface.sampleSurface(fx, fz + 10.5).height - fy);
     this.delivery.position.copy(this.finishArchOrigin);
-    this.group.add(this.delivery);
+    this.finishEffects.add(this.delivery);
 
     const glbArch = propsRoot?.getObjectByName('FinishArch');
     if (glbArch) {
@@ -2697,7 +2735,7 @@ export class SlopeWorld {
 
   /**
    * Launches a festive salvo of colorful bursting Alpine firework rockets
-   * (gold, crimson, sky-blue, emerald) high above the FinishArch.
+   * (gold, crimson, sky-blue, emerald) behind the sleigh, within the finish camera’s field of view.
    */
   public triggerFinishFireworks(onPop?: () => void): void {
     this.fireworkOnPop = onPop;
@@ -2706,16 +2744,16 @@ export class SlopeWorld {
     const fz = this.finishArchOrigin.z;
 
     const salvo = [
-      { delay: 0.0, dx: -5.5, dz: 6.0, peak: 18.5, colorIdx: 0 },
-      { delay: 0.18, dx: 5.5, dz: 7.5, peak: 20.5, colorIdx: 1 },
-      { delay: 0.55, dx: 0.0, dz: 10.0, peak: 24.0, colorIdx: 2 },
-      { delay: 1.05, dx: -8.0, dz: 9.0, peak: 21.5, colorIdx: 3 },
-      { delay: 1.45, dx: 7.8, dz: 8.5, peak: 22.5, colorIdx: 0 },
-      { delay: 2.0, dx: -3.2, dz: 11.5, peak: 25.0, colorIdx: 1 },
-      { delay: 2.55, dx: 3.8, dz: 10.5, peak: 23.0, colorIdx: 2 },
-      { delay: 3.15, dx: -6.5, dz: 8.0, peak: 19.5, colorIdx: 3 },
-      { delay: 3.7, dx: 6.2, dz: 9.5, peak: 22.0, colorIdx: 0 },
-      { delay: 4.3, dx: 0.2, dz: 11.0, peak: 26.0, colorIdx: 1 },
+      { delay: 0.0, dx: -5.5, dz: 25.0, peak: 6.7, colorIdx: 0 },
+      { delay: 0.18, dx: 5.5, dz: 26.5, peak: 7.4, colorIdx: 1 },
+      { delay: 0.55, dx: 0.0, dz: 29.0, peak: 8.6, colorIdx: 2 },
+      { delay: 1.05, dx: -8.0, dz: 28.0, peak: 7.7, colorIdx: 3 },
+      { delay: 1.45, dx: 7.8, dz: 27.5, peak: 8.1, colorIdx: 0 },
+      { delay: 2.0, dx: -3.2, dz: 30.5, peak: 9.0, colorIdx: 1 },
+      { delay: 2.55, dx: 3.8, dz: 29.5, peak: 8.3, colorIdx: 2 },
+      { delay: 3.15, dx: -6.5, dz: 27.0, peak: 7.0, colorIdx: 3 },
+      { delay: 3.7, dx: 6.2, dz: 28.5, peak: 7.9, colorIdx: 0 },
+      { delay: 4.3, dx: 0.2, dz: 30.0, peak: 9.4, colorIdx: 1 },
     ];
 
     for (const r of salvo) {
@@ -2723,19 +2761,14 @@ export class SlopeWorld {
         delay: r.delay,
         origin: new THREE.Vector3(fx + r.dx, fy + 2.4, fz + r.dz),
         peakY: fy + r.peak,
-        colorIdx: r.colorIdx % this.fireworkMats.length,
+        colorIdx: r.colorIdx % this.fireworkColors.length,
       });
     }
   }
 
   private launchFireworkRocket(spec: PendingFirework): void {
-    const mat = this.fireworkMats[spec.colorIdx];
-    const rocketMesh = new THREE.Mesh(this.fireworkRocketGeo, mat);
-    rocketMesh.position.copy(spec.origin);
-    this.group.add(rocketMesh);
-
     const fuseTime = 0.62 + Math.random() * 0.26;
-    const riseH = Math.max(12, spec.peakY - spec.origin.y);
+    const riseH = Math.max(1, spec.peakY - spec.origin.y);
     const vy = riseH / fuseTime + 0.5 * 9.8 * fuseTime;
     const vel = new THREE.Vector3(
       (Math.random() - 0.5) * 3.2,
@@ -2744,7 +2777,7 @@ export class SlopeWorld {
     );
 
     this.fireworkRockets.push({
-      mesh: rocketMesh,
+      position: spec.origin,
       vel,
       age: 0,
       fuseTime,
@@ -2753,53 +2786,90 @@ export class SlopeWorld {
     });
   }
 
+  private drawParticle(position: THREE.Vector3, scale: number, color: number): void {
+    const index = this.particles.count++;
+    this.particles.setMatrixAt(index, this.particleMatrix.makeScale(scale, scale, scale).setPosition(position));
+    this.particles.setColorAt(index, this.fireworkColors[color]);
+  }
+
+  private updateFireworks(dt: number, elapsedTime: number): void {
+    this.particles.count = 0;
+    for (let i = this.pendingFireworks.length - 1; i >= 0; i--) {
+      const spec = this.pendingFireworks[i];
+      spec.delay -= dt;
+      if (spec.delay <= 0) {
+        this.launchFireworkRocket(spec);
+        this.pendingFireworks.splice(i, 1);
+      }
+    }
+    for (let i = this.fireworkRockets.length - 1; i >= 0; i--) {
+      const r = this.fireworkRockets[i];
+      r.age += dt;
+      r.vel.y -= 9.8 * dt;
+      r.position.addScaledVector(r.vel, dt);
+      r.trailAccum += dt;
+      if (r.trailAccum >= 0.025) {
+        r.trailAccum = 0;
+        this.emitSpark(r.position, 0, 0.34, 0.55).set(
+          (Math.random() - 0.5) * 1.1, -1.4 - Math.random() * 1.2, (Math.random() - 0.5) * 1.1);
+      }
+      if (r.age >= r.fuseTime) {
+        this.burstFireworkRocket(r);
+        this.fireworkRockets.splice(i, 1);
+      } else {
+        this.drawParticle(r.position, 1.2, r.colorIdx);
+      }
+    }
+    const drag = Math.exp(-1.55 * dt);
+    for (let i = 0; i < this.sparks.length; i++) {
+      const sp = this.sparks[i];
+      if (sp.age >= sp.life) continue;
+      sp.age += dt;
+      if (sp.age >= sp.life) continue;
+      sp.vel.multiplyScalar(drag);
+      sp.vel.y -= 4.8 * dt;
+      sp.position.addScaledVector(sp.vel, dt);
+      const twinkle = 0.78 + 0.22 * Math.sin(elapsedTime * 28 + i * 2.1);
+      this.drawParticle(sp.position, sp.scale * (1 - sp.age / sp.life) * twinkle, sp.color);
+    }
+    this.particles.visible = this.particles.count > 0;
+    this.particles.instanceMatrix.needsUpdate = true;
+    this.particles.instanceColor!.needsUpdate = true;
+    for (const halo of this.flashes) {
+      if (!halo.visible) continue;
+      halo.material.opacity = Math.max(0, halo.material.opacity - dt / 0.45);
+      halo.visible = halo.material.opacity > 0;
+    }
+  }
+
+  private emitSpark(position: THREE.Vector3, color: number, life: number, scale: number): THREE.Vector3 {
+    const spark = this.sparks[this.sparkCursor];
+    this.sparkCursor = (this.sparkCursor + 1) % this.sparks.length;
+    spark.position.copy(position);
+    spark.color = color;
+    spark.age = 0;
+    spark.life = life;
+    spark.scale = scale;
+    return spark.vel;
+  }
+
   private burstFireworkRocket(rocket: FireworkRocket): void {
-    const pos = rocket.mesh.position;
-    const primaryMat = this.fireworkMats[rocket.colorIdx];
-    const accentMat = this.fireworkMats[(rocket.colorIdx + 2) % this.fireworkMats.length];
-
-    // Spherical radial sparkle burst (38 glowing particles)
-    const sparkCount = 38;
-    for (let i = 0; i < sparkCount; i++) {
-      const mat = i % 5 === 0 ? accentMat : primaryMat;
-      const mesh = new THREE.Mesh(this.fireworkSparkGeo, mat);
-      mesh.position.copy(pos);
-
-      // Uniform spherical shell distribution with slight organic jitter
+    for (let i = 0; i < 38; i++) {
+      const color = (rocket.colorIdx + (i % 5 === 0 ? 2 : 0)) % this.fireworkColors.length;
       const u = Math.random() * 2 - 1;
       const theta = Math.random() * Math.PI * 2;
-      const rad = Math.sqrt(Math.max(0, 1 - u * u));
       const speed = 7.5 + Math.random() * 7.5;
-      const vel = new THREE.Vector3(
-        rad * Math.cos(theta) * speed,
-        u * speed + 2.0,
-        rad * Math.sin(theta) * speed,
-      );
-
-      const baseScale = 0.85 + Math.random() * 0.75;
-      mesh.scale.setScalar(baseScale);
-      this.group.add(mesh);
-
-      this.fireworkSparks.push({
-        mesh,
-        vel,
-        age: 0,
-        life: 1.05 + Math.random() * 0.65,
-        baseScale,
-      });
+      const radial = Math.sqrt(1 - u * u) * speed;
+      this.emitSpark(rocket.position, color, 1.05 + Math.random() * 0.65, 0.85 + Math.random() * 0.75)
+        .set(radial * Math.cos(theta), u * speed + 2, radial * Math.sin(theta));
     }
-
-    // Brief colorful sky flash light above the FinishArch
-    const flashLight = new THREE.PointLight(this.fireworkPaletteHex[rocket.colorIdx], 18, 48, 1.4);
-    flashLight.position.copy(pos);
-    this.group.add(flashLight);
-    this.fireworkFlashes.push({
-      light: flashLight,
-      age: 0,
-      life: 0.45,
-      maxIntensity: 18,
-    });
-
+    const halo = this.flashes.find(mesh => !mesh.visible);
+    if (halo) {
+      halo.position.copy(rocket.position);
+      halo.material.color.copy(this.fireworkColors[rocket.colorIdx]);
+      halo.material.opacity = 1;
+      halo.visible = true;
+    }
     this.fireworkOnPop?.();
   }
 
@@ -3005,81 +3075,8 @@ export class SlopeWorld {
       }
     }
 
-    // Launch scheduled finish-line firework rockets
-    for (let i = this.pendingFireworks.length - 1; i >= 0; i--) {
-      const pf = this.pendingFireworks[i];
-      pf.delay -= safeDt;
-      if (pf.delay <= 0) {
-        this.launchFireworkRocket(pf);
-        this.pendingFireworks.splice(i, 1);
-      }
-    }
-
-    // Update rising firework rockets + glowing trail particles
-    for (let i = this.fireworkRockets.length - 1; i >= 0; i--) {
-      const r = this.fireworkRockets[i];
-      r.age += safeDt;
-      r.vel.y -= 9.8 * safeDt;
-      r.mesh.position.addScaledVector(r.vel, safeDt);
-
-      r.trailAccum += safeDt;
-      if (r.trailAccum >= 0.025) {
-        r.trailAccum = 0;
-        const trailMesh = new THREE.Mesh(this.fireworkSparkGeo, this.fireworkMats[0]);
-        trailMesh.position.copy(r.mesh.position);
-        trailMesh.scale.setScalar(0.55);
-        this.group.add(trailMesh);
-        this.fireworkSparks.push({
-          mesh: trailMesh,
-          vel: new THREE.Vector3(
-            (Math.random() - 0.5) * 1.1,
-            -1.4 - Math.random() * 1.2,
-            (Math.random() - 0.5) * 1.1,
-          ),
-          age: 0,
-          life: 0.34,
-          baseScale: 0.55,
-        });
-      }
-
-      if (r.age >= r.fuseTime) {
-        this.burstFireworkRocket(r);
-        this.group.remove(r.mesh);
-        this.fireworkRockets.splice(i, 1);
-      }
-    }
-
-    // Update radial firework sparks & trails
-    for (let i = this.fireworkSparks.length - 1; i >= 0; i--) {
-      const sp = this.fireworkSparks[i];
-      sp.age += safeDt;
-      if (sp.age >= sp.life) {
-        this.group.remove(sp.mesh);
-        this.fireworkSparks.splice(i, 1);
-        continue;
-      }
-      const drag = Math.exp(-1.55 * safeDt);
-      sp.vel.multiplyScalar(drag);
-      sp.vel.y -= 4.8 * safeDt;
-      sp.mesh.position.addScaledVector(sp.vel, safeDt);
-      sp.mesh.rotation.x += safeDt * 6.5;
-      sp.mesh.rotation.y += safeDt * 8.0;
-      const frac = 1.0 - sp.age / sp.life;
-      const twinkle = 0.78 + 0.22 * Math.sin(elapsedTime * 28.0 + i * 2.1);
-      sp.mesh.scale.setScalar(Math.max(0.01, sp.baseScale * frac * twinkle));
-    }
-
-    // Decay firework burst flash lights
-    for (let i = this.fireworkFlashes.length - 1; i >= 0; i--) {
-      const fl = this.fireworkFlashes[i];
-      fl.age += safeDt;
-      if (fl.age >= fl.life) {
-        this.group.remove(fl.light);
-        this.fireworkFlashes.splice(i, 1);
-        continue;
-      }
-      const frac = 1.0 - fl.age / fl.life;
-      fl.light.intensity = fl.maxIntensity * frac * frac;
+    if (this.pendingFireworks.length || this.fireworkRockets.length || this.particles.visible) {
+      this.updateFireworks(safeDt, elapsedTime);
     }
 
     // Animate rotating / bobbing gifts and pop animations
@@ -3172,18 +3169,8 @@ export class SlopeWorld {
     }
     this.burstParticles.length = 0;
 
-    for (const r of this.fireworkRockets) {
-      this.group.remove(r.mesh);
-    }
+    this.particles.dispose();
     this.fireworkRockets.length = 0;
-    for (const sp of this.fireworkSparks) {
-      this.group.remove(sp.mesh);
-    }
-    this.fireworkSparks.length = 0;
-    for (const fl of this.fireworkFlashes) {
-      this.group.remove(fl.light);
-    }
-    this.fireworkFlashes.length = 0;
     this.pendingFireworks.length = 0;
     this.jumpFlagAnims.length = 0;
     this.wildlifeSpectators.length = 0;
