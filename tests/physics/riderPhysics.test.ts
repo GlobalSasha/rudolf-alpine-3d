@@ -1046,14 +1046,21 @@ describe('arcade tricks, clean stomp and quick get-up', () => {
     expect(quick.speed).toBeCloseTo(8, 0);
     expect(quick.protectTimer).toBeGreaterThan(1.4);
 
-    // The safe spot is uphill of the same tree: the shield glances off it instead of a crash.
+    // Recovery moves the rider back to the clear track centre so they don't re-hit the edge tree.
     expect(quick.lastImpact).toBeNull();
-    ride(quick, forest, 120);
+    expect(Math.abs(quick.position.x)).toBeLessThan(1);
+    // And while the 1.5 s quick-up shield is active, hitting an obstacle ahead glances off safely.
+    const centerTree: ObstacleCollider = {
+      id: 'mid', kind: 'tree', x: quick.position.x, y: -0.22 * (quick.position.z + 3),
+      z: quick.position.z + 3, radius: 0.4, height: 8,
+    };
+    const shieldedForest = plane(0.22, [centerTree]);
+    ride(quick, shieldedForest, 120);
     expect(quick.lastImpact?.kind).toBe('tree');
-    expect(quick.position.z).toBeGreaterThan(tree.z);
+    expect(quick.position.z).toBeGreaterThan(centerTree.z);
     expect(quick.wipeoutCount).toBe(1);
     expect(quick.mode).toBe('ground');
-    ride(quick, forest, 90);
+    ride(quick, shieldedForest, 90);
     expect(quick.protectTimer).toBe(0);
 
     const slow = alongTree();
@@ -1064,5 +1071,9 @@ describe('arcade tricks, clean stomp and quick get-up', () => {
     expect(slow.mode).toBe('ground');
     expect(slow.quickUpSeq).toBe(0);
     expect(slow.protectTimer).toBe(0);
+    // Auto-recovery also puts the rider in the clear centre so they ride straight off without crashing again.
+    ride(slow, forest, 180);
+    expect(slow.wipeoutCount).toBe(1);
+    expect(slow.position.z).toBeGreaterThan(tree.z);
   });
 });

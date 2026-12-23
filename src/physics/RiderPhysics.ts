@@ -131,6 +131,80 @@ const smooth = (value: number, target: number, time: number) =>
   target + (value - target) * Math.exp(-STEP / time);
 const downhill = (normal: Vec3) => unit(tangent(FORWARD, normal));
 
+function trackDownhill(surface: SurfaceSampler, z: number, normal: Vec3): Vec3 {
+  const len = surface.getTrackLength();
+  const z2 = Math.min(len, z + 18);
+  const dz = Math.max(1, z2 - z);
+  const dx = surface.sampleSurface(0, z2).centerX - surface.sampleSurface(0, z).centerX;
+  return unit(tangent({ x: dx, y: 0, z: dz }, normal), downhill(normal));
+}
+
+/**
+ * Pick a guaranteed clear center-of-piste recovery spot so the rider never stands up
+ * trapped next to a tree, rock, fence, or ice block and always faces down the track curve.
+ */
+function resolveSafeRecovery(r: RiderState, surface: SurfaceSampler): void {
+  const len = surface.getTrackLength();
+  let safeZ = clamp(r.lastSafePos.z, 0, Math.max(0, len - 14));
+  // If the rider crashed far downhill of the last safe checkpoint (e.g. long off-piste run),
+  // recover slightly uphill of the crash rather than teleporting way back up the mountain.
+  if (r.position.z - safeZ > 18) {
+    safeZ = clamp(r.position.z - 6, 0, Math.max(0, len - 14));
+  }
+  const mid = surface.sampleSurface(0, safeZ);
+  const obstacles = surface.getObstaclesNear(safeZ + 14, 22);
+  const features = (surface.getFeatures?.() ?? []).filter(
+    f => (f.kind === 'ice_block' || f.kind === 'snowman') && f.z >= safeZ - 3 && f.z <= safeZ + 32,
+  );
+  const hasPlazaTree = Boolean(surface.getLoops?.().length) && safeZ > 495 && safeZ < 556;
+  const maxOff = Math.max(0, mid.trackHalfWidth * 0.55);
+  const offsets = hasPlazaTree
+    ? [9.5, -9.5, 11.5, -11.5]
+    : [0, 3.2, -3.2, 6.4, -6.4, 9.6, -9.6];
+
+  let bestOffset = offsets[0];
+  let bestClearance = -Infinity;
+
+  for (const rawOff of offsets) {
+    const off = Math.abs(rawOff) <= maxOff || rawOff === 0 ? rawOff : Math.sign(rawOff) * maxOff;
+    let minClear = Infinity;
+    for (const o of obstacles) {
+      if (o.z < safeZ - 2 || o.z > safeZ + 34) continue;
+      const laneX = surface.sampleSurface(0, o.z).centerX + off;
+      const clear = Math.abs(laneX - o.x) - (o.radius + RADIUS);
+      if (clear < minClear) minClear = clear;
+    }
+    for (const f of features) {
+      const laneX = surface.sampleSurface(0, f.z).centerX + off;
+      const clear = Math.abs(laneX - f.x) - (f.radius + RADIUS);
+      if (clear < minClear) minClear = clear;
+    }
+    if (minClear >= 2.2) {
+      bestOffset = off;
+      bestClearance = minClear;
+      break;
+    }
+    if (minClear > bestClearance) {
+      bestClearance = minClear;
+      bestOffset = off;
+    }
+  }
+
+  const safeX = mid.centerX + bestOffset;
+  const safeSample = surface.sampleSurface(safeX, safeZ);
+  r.lastSafePos = { x: safeX, y: safeSample.height, z: safeZ };
+  r.lastSafeHeading = trackDownhill(surface, safeZ, safeSample.normal);
+}
+
+function beginRecovery(r: RiderState, surface: SurfaceSampler, quick = false): void {
+  resolveSafeRecovery(r, surface);
+  changeMode(r, 'recover');
+  if (quick) {
+    r.protectTimer = PROTECT_TIME;
+    r.quickUpSeq++;
+  }
+}
+
 function isInTunnel(surface: SurfaceSampler, z: number): boolean {
   const tunnels = surface.getTunnels?.();
   if (!tunnels || tunnels.length === 0) return false;
@@ -243,7 +317,7 @@ function advanceReset(r: RiderState, surface: SurfaceSampler) {
     r.compression = 1;
     updateSurface(r, s);
     r.inTunnel = isInTunnel(surface, r.position.z);
-    if (r.modeTimer >= TUMBLE - 1e-9) changeMode(r, 'recover');
+    if (r.modeTimer >= TUMBLE - 1e-9) beginRecovery(r, surface, false);
     return;
   }
 
@@ -256,13 +330,14 @@ function advanceReset(r: RiderState, surface: SurfaceSampler) {
   r.position = add(r.position, add(r.lastSafePos, r.position, -1), mix);
   const s = surface.sampleSurface(r.position.x, r.position.z);
   r.position.y = Math.max(s.height, r.position.y);
-  r.heading = unit(add(scale(r.heading, 1 - mix), downhill(s.normal), mix));
+  const targetHeading = trackDownhill(surface, r.position.z, s.normal);
+  r.heading = unit(add(scale(r.heading, 1 - mix), targetHeading, mix));
   r.compression *= 1 - mix;
   updateSurface(r, s);
   r.inTunnel = isInTunnel(surface, r.position.z);
   if (r.modeTimer >= reset - 1e-9) {
     r.position = { ...r.lastSafePos, y: s.height };
-    r.heading = downhill(s.normal);
+    r.heading = trackDownhill(surface, r.position.z, s.normal);
     r.speed = quick ? QUICK_UP_SPEED : 4;
     r.velocity = scale(r.heading, r.speed);
     changeMode(r, 'ground');
@@ -610,8 +685,11 @@ function megaPop(r: RiderState, s: SurfaceSample, surface: SurfaceSampler) {
 function glanceOff(r: RiderState, normal: Vec3, centerX: number) {
   const into = Math.min(0, dot(r.velocity, normal));
   r.velocity = add(r.velocity, normal, 1.5 - into);
-  // A dead-centre head-on knock still needs a side to slide around the trunk.
-  r.velocity.x += 2 * (Math.sign(centerX - r.position.x) || Math.sign(normal.x) || 1);
+  // Push toward piste centre on edges; for a dead-centre trunk keep sliding consistently past one side.
+  const side = Math.abs(centerX - r.position.x) > 0.6
+    ? Math.sign(centerX - r.position.x)
+    : (Math.sign(r.velocity.x) || Math.sign(normal.x) || 1);
+  r.velocity.x += 2 * side;
 }
 
 function touchFeature(r: RiderState, f: TrackFeature, lateral: number, s: SurfaceSample, clock: RiderClock) {
@@ -857,13 +935,11 @@ function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather
   if (r.mode === 'wipeout') {
     clock.getUp ||= clock.jump || clock.recover;
     if (clock.getUp && r.modeTimer >= QUICK_UP_DELAY) {
-      changeMode(r, 'recover');
-      r.protectTimer = PROTECT_TIME;
-      r.quickUpSeq++;
+      beginRecovery(r, surface, true);
     }
   } else {
     clock.getUp = false;
-    if (clock.recover && r.mode !== 'recover') changeMode(r, 'recover');
+    if (clock.recover && r.mode !== 'recover') beginRecovery(r, surface, false);
   }
   r.modeTimer += STEP;
   if (r.mode === 'recover' || r.mode === 'wipeout') {
@@ -875,7 +951,7 @@ function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather
   const s = surface.sampleSurface(from.x, from.z);
   updateSurface(r, s);
   if (r.distanceToCenter > s.trackHalfWidth + 16) {
-    changeMode(r, 'recover');
+    beginRecovery(r, surface, false);
     return;
   }
 
@@ -966,14 +1042,14 @@ function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather
     r.finished = true;
     r.progress = 1;
   } else if (r.distanceToCenter > next.trackHalfWidth + 16) {
-    changeMode(r, 'recover');
-  } else if (r.mode === 'ground' && r.distanceToCenter < next.trackHalfWidth * 0.58
+    beginRecovery(r, surface, false);
+  } else if (r.mode === 'ground' && r.distanceToCenter < next.trackHalfWidth * 0.45
     && r.position.z >= r.lastSafePos.z + 4) {
-    const clear = surface.getObstaclesNear(r.position.z + 4, 7)
-      .every(o => Math.abs(o.x - r.position.x) > o.radius + 1.5);
+    const clear = surface.getObstaclesNear(r.position.z + 10, 14)
+      .every(o => Math.abs(o.x - r.position.x) > o.radius + 2.0);
     if (clear) {
       r.lastSafePos = { ...r.position };
-      r.lastSafeHeading = downhill(next.normal);
+      r.lastSafeHeading = trackDownhill(surface, r.position.z, next.normal);
     }
   }
   if (hit || net) r.speed = length(r.velocity);

@@ -1923,10 +1923,10 @@ export class ChaletWorld {
     this.yardSnowballFight?.startFight();
   }
 
-  public throwYardSnowball(origin: Vec3, yaw: number): boolean {
+  public throwYardSnowball(origin: Vec3, yaw: number, useExactOrigin = false): boolean {
     if (!this.yardSnowballFight) return false;
     return this.yardSnowballFight.throwPlayerSnowball(
-      { x: origin.x, y: origin.y + 1.12, z: origin.z },
+      useExactOrigin ? origin : { x: origin.x, y: origin.y + 1.12, z: origin.z },
       yaw,
     );
   }

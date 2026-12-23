@@ -52,8 +52,10 @@ const seg = (p: number, a: number, b: number) => {
 };
 
 export class FriendlyGrinchRig {
-  /** Throw phase at which the snowball leaves the hand — launch the projectile here. */
+  /** Throw phase at which the snowball leaves the hand on slope ambushes. */
   static readonly RELEASE_PHASE = 0.6;
+  /** Throw phase at which the snowball leaves the hand after full yard scoop + pack. */
+  static readonly YARD_RELEASE_PHASE = 0.82;
 
   readonly root = new THREE.Group();
   readonly torso = new THREE.Group();
@@ -608,27 +610,128 @@ export class FriendlyGrinchRig {
       headZ += Math.sin(t * 4.75) * 0.05 * wave;
     }
 
-    // ---- Wind-up -> throw -> follow-through ----
+    // ---- Scoop -> Pack -> Wind-up -> Throw -> Follow-through ----
+    let ballScaleX = 1;
+    let ballScaleY = 1;
+    let ballScaleZ = 1;
+    let ballOffsetX = 0;
+    let ballRotX = 0;
+    let ballRotY = 0;
+    let ballRotZ = 0;
+    let showBall = false;
+
     if (throwPhase > 0) {
-      const wind = seg(throwPhase, 0, 0.5);
-      const whip = seg(throwPhase, 0.54, 0.68);
-      const relax = seg(throwPhase, 0.76, 1);
-      const active = 1 - relax;
-      const armX = -3.45 * wind + 2.45 * whip;
-      rArmX += (armX - rArmX) * active;
-      rArmZ += (-0.32 + 0.35 * whip - rArmZ) * active;
-      rElbow += (-1.30 * wind + 1.20 * whip - rElbow) * active;
-      rForeZ *= relax;
-      torsoY += (-0.5 * wind + 0.92 * whip) * active;
-      torsoX += (-0.15 * wind + 0.42 * whip) * active;
-      lArmX += (-1.2 * wind + 1.4 * whip) * active;
-      lArmZ += 0.32 * wind * active;
-      lLegX += -0.32 * whip * active;
-      rLegX += 0.20 * whip * active;
-      hipsY += (-0.025 * wind + 0.02 * whip) * active;
+      if (mode === 'yard_snowball') {
+        // 1) Bend down & scoop snow with both hands (0.00 .. 0.30)
+        const bend = seg(throwPhase, 0.0, 0.15) * (1 - seg(throwPhase, 0.28, 0.42));
+        const gather = seg(throwPhase, 0.10, 0.27) * (1 - seg(throwPhase, 0.32, 0.42));
+        // 2) Stand up & pat/roll a round snowball between both palms (0.28 .. 0.62)
+        const pack = seg(throwPhase, 0.26, 0.36) * (1 - seg(throwPhase, 0.58, 0.66));
+        const packU = clamp((throwPhase - 0.30) / 0.30, 0, 1);
+        const patWave = Math.sin(packU * Math.PI * 8);
+        const squeeze = Math.abs(Math.sin(packU * Math.PI * 4));
+        // 3) Wind-up -> overhand whip -> follow-through (0.60 .. 1.00, release at 0.82)
+        const throwEnv = seg(throwPhase, 0.58, 0.66) * (1 - seg(throwPhase, 0.88, 1.0));
+        const wind = seg(throwPhase, 0.60, 0.74);
+        const whip = seg(throwPhase, 0.75, 0.85);
+        const active = Math.max(bend, pack, throwEnv);
+
+        // Deep grounded squat while scooping snow from the ground
+        lKnee += (0.96 - lKnee) * bend;
+        rKnee += (0.96 - rKnee) * bend;
+        lLegX += (-0.58 - lLegX) * bend;
+        rLegX += (-0.58 - rLegX) * bend;
+        torsoX += (0.94 - torsoX) * bend;
+        headX += (0.34 - headX) * bend;
+
+        // Both arms reach down into the snow and scoop inward together
+        const scoopArmX = -1.06 - 0.12 * gather;
+        const scoopArmZ = 0.36 - 0.60 * gather;
+        lArmX += (scoopArmX - lArmX) * bend;
+        rArmX += (scoopArmX - rArmX) * bend;
+        lElbow += (-0.36 - lElbow) * bend;
+        rElbow += (-0.36 - rElbow) * bend;
+        lArmZ += (scoopArmZ - lArmZ) * bend;
+        rArmZ += (-scoopArmZ - rArmZ) * bend;
+
+        // Stand up & pack/compress the snow between both palms in front of chest
+        if (pack > 0.001) {
+          torsoX += (0.16 + 0.05 * squeeze - torsoX) * pack;
+          headX += (0.28 + 0.04 * squeeze - headX) * pack;
+          headY *= 1 - 0.65 * pack;
+          const lPackX = -0.82 + 0.14 * patWave;
+          const rPackX = -0.82 - 0.14 * patWave;
+          const packInward = -0.25 - 0.08 * squeeze;
+          lArmX += (lPackX - lArmX) * pack;
+          rArmX += (rPackX - rArmX) * pack;
+          lElbow += (-1.18 - 0.14 * patWave - lElbow) * pack;
+          rElbow += (-1.18 + 0.14 * patWave - rElbow) * pack;
+          lArmZ += (packInward - lArmZ) * pack;
+          rArmZ += (-packInward - rArmZ) * pack;
+          rForeZ += 0.24 * patWave * pack;
+        }
+
+        // Overhand wind-up and throw with right hand
+        if (throwEnv > 0.001) {
+          const armX = -3.35 * wind + 2.38 * whip;
+          rArmX += (armX - rArmX) * throwEnv;
+          rArmZ += (-0.30 + 0.34 * whip - rArmZ) * throwEnv;
+          rElbow += (-1.28 * wind + 1.18 * whip - rElbow) * throwEnv;
+          rForeZ *= 1 - throwEnv;
+          torsoY += (-0.52 * wind + 0.90 * whip) * throwEnv;
+          torsoX += (-0.14 * wind + 0.40 * whip) * throwEnv;
+          lArmX += (-1.18 * wind + 1.35 * whip - lArmX) * throwEnv;
+          lArmZ += (0.34 * wind - lArmZ) * throwEnv;
+          lLegX += -0.30 * whip * throwEnv;
+          rLegX += 0.18 * whip * throwEnv;
+        }
+
+        // Held snowball appears during scoop as a loose lump, compacts round during packing
+        showBall = throwPhase > 0.14 && throwPhase < FriendlyGrinchRig.YARD_RELEASE_PHASE && hit < 0.1;
+        if (showBall) {
+          const grow = seg(throwPhase, 0.14, 0.29);
+          const round = seg(throwPhase, 0.30, 0.60);
+          const squish = pack * 0.11 * patWave;
+          ballScaleX = grow * (1.36 - 0.36 * round - squish * 0.6);
+          ballScaleY = grow * (0.56 + 0.44 * round + squish);
+          ballScaleZ = grow * (1.24 - 0.24 * round - squish * 0.6);
+          // Center snowball between both palms during scoop/pack, then seat in right hand for throw
+          ballOffsetX = 0.058 * (1 - seg(throwPhase, 0.56, 0.65));
+          ballRotX = packU * 7.2;
+          ballRotY = packU * 4.6;
+          ballRotZ = packU * 2.8;
+        }
+        if (active > 0.001) {
+          hipsY += (-0.025 * wind + 0.02 * whip) * throwEnv;
+        }
+      } else {
+        const wind = seg(throwPhase, 0, 0.5);
+        const whip = seg(throwPhase, 0.54, 0.68);
+        const relax = seg(throwPhase, 0.76, 1);
+        const active = 1 - relax;
+        const armX = -3.45 * wind + 2.45 * whip;
+        rArmX += (armX - rArmX) * active;
+        rArmZ += (-0.32 + 0.35 * whip - rArmZ) * active;
+        rElbow += (-1.30 * wind + 1.20 * whip - rElbow) * active;
+        rForeZ *= relax;
+        torsoY += (-0.5 * wind + 0.92 * whip) * active;
+        torsoX += (-0.15 * wind + 0.42 * whip) * active;
+        lArmX += (-1.2 * wind + 1.4 * whip) * active;
+        lArmZ += 0.32 * wind * active;
+        lLegX += -0.32 * whip * active;
+        rLegX += 0.20 * whip * active;
+        hipsY += (-0.025 * wind + 0.02 * whip) * active;
+        showBall = throwPhase > 0.04 && throwPhase < FriendlyGrinchRig.RELEASE_PHASE && hit < 0.1;
+      }
     }
-    this.heldSnowball.visible =
-      throwPhase > 0.04 && throwPhase < FriendlyGrinchRig.RELEASE_PHASE && hit < 0.1;
+    this.heldSnowball.visible = showBall;
+    this.heldSnowball.position.set(ballOffsetX, -0.155, 0.025);
+    this.heldSnowball.scale.set(
+      0.095 * ballScaleX,
+      0.095 * ballScaleY,
+      0.095 * ballScaleZ,
+    );
+    this.heldSnowball.rotation.set(ballRotX, ballRotY, ballRotZ);
 
     // ---- Happy belly laugh ----
     if (laugh > 0.001) {

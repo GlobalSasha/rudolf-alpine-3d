@@ -819,11 +819,10 @@ export class Game {
           this.handleInteraction(nearest.id);
         }
 
-        // Yard Snowball Fight: press Space outside the chalet to toss a snowball at Friendly Grinch!
+        // Yard Snowball Fight: press Space outside the chalet to scoop, pack & throw a snowball at Ёлкин!
         if (!inChalet && this.input.consumeJump()) {
-          if (this.chaletWorld.throwYardSnowball(this.walkPos, this.walkYaw)) {
-            this.rudolf.triggerSnowballThrow();
-            this.audio.playJump();
+          if (this.rudolf.triggerSnowballThrow()) {
+            this.chaletWorld.startYardSnowballFight();
           }
         }
       }
@@ -881,6 +880,12 @@ export class Game {
       activity,
       weather: this.weather.getState(),
     });
+    if (!inChalet && this.rudolf.consumeSnowballRelease()) {
+      const handOrigin = this.rudolf.getThrowHandWorldPosition(new THREE.Vector3());
+      if (this.chaletWorld.throwYardSnowball(handOrigin, this.walkYaw, true)) {
+        this.audio.playJump();
+      }
+    }
     this.chaletWorld.updateWalkFootprints(this.walkPos, this.walkYaw, speed, inChalet);
     this.chaletWorld.setTableMugVisible(!this.rudolf.isHoldingCocoaMug());
 
@@ -953,7 +958,7 @@ export class Game {
       this.rudolf.triggerSnowballPickup();
       this.chaletWorld.startYardSnowballFight();
       this.audio.playUIClick();
-      this.ui.showToast('Рудольф взял снежок! Нажмите Пробел, чтобы бросить в Ёлкина');
+      this.ui.showToast('Рудольф лепит снежок! Нажмите Пробел, чтобы бросить в Ёлкина');
     }
   }
 

@@ -506,7 +506,7 @@ const FORT_Z = YARD_CENTER_Z + 1.35;
 const FORT_MIN_X = 3.35;
 const FORT_MAX_X = 7.45;
 const FORT_HEIGHT = 0.58;
-const GRINCH_WINDUP_TIME = 0.85;
+const GRINCH_WINDUP_TIME = 2.05;
 export const RUDOLF_SNOWBALL_PILE_POS = { x: 3.15, z: -10.6 } as const;
 
 export class YardSnowballFight {
@@ -537,6 +537,8 @@ export class YardSnowballFight {
   private throwTimer = 1.4;
   private phase = 0;
   private released = false;
+  private scooped = false;
+  private packPuffsDone = 0;
   private hitReact = 0;
   private staggerGuard = 0;
   private laugh = 0;
@@ -717,7 +719,7 @@ export class YardSnowballFight {
         this.retarget = 2.0 + Math.random() * 1.4;
         this.targetX = YARD_MIN_X + Math.random() * (YARD_MAX_X - YARD_MIN_X);
       }
-      desiredV = clamp((this.targetX - g.x) * 2.1, -YARD_GRINCH_SPEED, YARD_GRINCH_SPEED) * (this.phase > 0 ? 0.22 : 1);
+      desiredV = clamp((this.targetX - g.x) * 2.1, -YARD_GRINCH_SPEED, YARD_GRINCH_SPEED) * (this.phase > 0 ? 0.06 : 1);
     } else if (!fighting) {
       // Drift calmly back near the middle of his fort and relax
       desiredV = clamp((YARD_CENTER_X - g.x) * 1.2, -0.85, 0.85);
@@ -734,16 +736,31 @@ export class YardSnowballFight {
     this.rig.root.position.copy(g);
     this.rig.root.rotation.y = this.yaw;
 
-    // ---- Grinch wind-up & lob (friendly relaxed cadence) --------------------------------------
+    // ---- Grinch scoop -> pack -> wind-up & lob (realistic relaxed cadence) --------------------
     this.throwTimer -= dt;
     if (fighting && this.hitReact <= 0 && this.phase === 0 && this.throwTimer <= 0) {
-      this.throwTimer = 3.2 + Math.random() * 1.5;
+      this.throwTimer = 3.2 + Math.random() * 1.4;
       this.phase = 0.001;
       this.released = false;
+      this.scooped = false;
+      this.packPuffsDone = 0;
     }
     if (this.phase > 0) {
       this.phase += dt / GRINCH_WINDUP_TIME;
-      if (!this.released && this.phase >= FriendlyGrinchRig.RELEASE_PHASE) {
+      if (!this.scooped && this.phase >= 0.18) {
+        this.scooped = true;
+        // Fluffy ground snow scoop puff right in front of Ёлкин's hands
+        const sx = g.x + Math.sin(this.yaw) * 0.42;
+        const sz = g.z + Math.cos(this.yaw) * 0.42;
+        this.puffs.burst(sx, this.getGroundY(sx, sz) + 0.08, sz, 8, 1.5);
+      }
+      if (this.packPuffsDone < 2 && this.phase >= 0.38 + this.packPuffsDone * 0.12) {
+        this.packPuffsDone++;
+        this.rig.root.updateWorldMatrix(true, true);
+        this.rig.getThrowHandWorldPosition(this.hand);
+        this.puffs.burst(this.hand.x, this.hand.y, this.hand.z, 4, 0.95);
+      }
+      if (!this.released && this.phase >= FriendlyGrinchRig.YARD_RELEASE_PHASE) {
         this.released = true;
         if (fighting && this.launchGrinchBall(playerPos)) {
           result = this.emit('grinch_throw', 'Ёлкин бросает снежок!', this.hand.x, this.hand.y, this.hand.z);

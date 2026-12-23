@@ -7,8 +7,14 @@ export type RudolfChaletActivity = 'idle' | 'walk' | 'sit_sofa' | 'add_firewood'
 
 export const TANGERINE_EAT_DURATION = 3.85;
 export const COCOA_SIP_DURATION = 2.85;
-const SNOWBALL_SCOOP_DURATION = 0.56;
-const SNOWBALL_THROW_DURATION = 0.44;
+export const SNOWBALL_CRAFT_DURATION = 1.42;
+export const SNOWBALL_QUICK_THROW_DURATION = 0.54;
+export const SNOWBALL_FULL_THROW_DURATION = 1.92;
+export const SNOWBALL_QUICK_RELEASE_TIME = 0.24;
+export const SNOWBALL_FULL_RELEASE_TIME = 1.60;
+
+export type RudolfSnowballMode = 'none' | 'craft' | 'quick_throw' | 'full_throw';
+export type RudolfSnowballStage = 'idle' | 'scoop' | 'pack' | 'windup' | 'follow' | 'holding';
 
 export interface RudolfChaletUpdate {
   position: Vec3;
@@ -84,6 +90,7 @@ interface SnowPuffParticle {
   vel: THREE.Vector3;
   life: number;
   maxLife: number;
+  baseScale: number;
 }
 
 const GRAB_KINDS = ['mute', 'indy', 'method', 'tail', 'superman', 'hands_up'] as const;
@@ -125,11 +132,17 @@ export class RudolfController {
   private wasEating = false;
   private wasDrinkingCocoa = false;
   private hasSnowball = false;
-  private snowballScoopTimer = 0;
-  private snowballThrowTimer = 0;
+  private snowballMode: RudolfSnowballMode = 'none';
+  private snowballAnimTime = 0;
+  private snowballReleased = false;
+  private snowballReleaseQueued = false;
+  private snowballScoopPuffDone = false;
+  private snowballPackPuffsDone = 0;
 
   // Frosty 3D snowball carried & thrown by Rudolf's right paw in the yard
   private readonly heldSnowballMesh: THREE.Mesh;
+  // Ground-to-chest 3D snow lump that Rudolf scoops & packs round between BOTH paws
+  private readonly craftingSnowballMesh: THREE.Mesh;
 
   // Multi-stage tangerine peeling & segment-eating 3D props
   private readonly heldTangerineGroup = new THREE.Group();
@@ -190,6 +203,9 @@ export class RudolfController {
 
     this.rightSegmentMesh = this.buildTangerineProps();
     this.heldSnowballMesh = this.buildHeldSnowballProp();
+    this.craftingSnowballMesh = this.buildHeldSnowballProp();
+    this.craftingSnowballMesh.name = 'RudolfCraftingSnowball';
+    this.modelPivot.add(this.craftingSnowballMesh);
     this.buildCocoaMugProp();
 
     // Build stylized fallback deer immediately so frame 1 is always populated
@@ -290,30 +306,75 @@ export class RudolfController {
   }
 
   public triggerSnowballPickup(): void {
-    this.hasSnowball = true;
-    this.snowballScoopTimer = SNOWBALL_SCOOP_DURATION;
-    this.snowballThrowTimer = 0;
+    this.snowballMode = 'craft';
+    this.snowballAnimTime = 0;
+    this.snowballReleased = false;
+    this.snowballReleaseQueued = false;
+    this.snowballScoopPuffDone = false;
+    this.snowballPackPuffsDone = 0;
     this.eatTimer = 0;
     this.cocoaSipTimer = 0;
+    this.firewoodTimer = 0;
   }
 
-  public triggerSnowballThrow(): void {
-    this.hasSnowball = false;
-    this.snowballScoopTimer = 0;
-    this.snowballThrowTimer = SNOWBALL_THROW_DURATION;
+  public triggerSnowballThrow(): boolean {
+    if (this.snowballMode === 'quick_throw' || this.snowballMode === 'full_throw') {
+      return false;
+    }
+    this.snowballMode = this.hasSnowball ? 'quick_throw' : 'full_throw';
+    this.snowballAnimTime = 0;
+    this.snowballReleased = false;
+    this.snowballReleaseQueued = false;
+    this.snowballScoopPuffDone = false;
+    this.snowballPackPuffsDone = 0;
     this.eatTimer = 0;
     this.cocoaSipTimer = 0;
+    this.firewoodTimer = 0;
+    return true;
   }
 
   public isHoldingSnowball(): boolean {
     return this.hasSnowball;
   }
 
+  public isCraftingOrThrowingSnowball(): boolean {
+    return this.snowballMode !== 'none';
+  }
+
+  public consumeSnowballRelease(): boolean {
+    if (!this.snowballReleaseQueued) return false;
+    this.snowballReleaseQueued = false;
+    return true;
+  }
+
+  public getThrowHandWorldPosition(target: THREE.Vector3): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    return this.heldSnowballMesh.getWorldPosition(target);
+  }
+
+  public getSnowballStage(): RudolfSnowballStage {
+    if (this.snowballMode === 'craft') {
+      return this.snowballAnimTime < 0.56 ? 'scoop' : 'pack';
+    }
+    if (this.snowballMode === 'full_throw') {
+      if (this.snowballAnimTime < 0.56) return 'scoop';
+      if (this.snowballAnimTime < 1.32) return 'pack';
+      return this.snowballAnimTime < SNOWBALL_FULL_RELEASE_TIME ? 'windup' : 'follow';
+    }
+    if (this.snowballMode === 'quick_throw') {
+      return this.snowballAnimTime < SNOWBALL_QUICK_RELEASE_TIME ? 'windup' : 'follow';
+    }
+    return this.hasSnowball ? 'holding' : 'idle';
+  }
+
   public clearSnowball(): void {
     this.hasSnowball = false;
-    this.snowballScoopTimer = 0;
-    this.snowballThrowTimer = 0;
+    this.snowballMode = 'none';
+    this.snowballAnimTime = 0;
+    this.snowballReleased = false;
+    this.snowballReleaseQueued = false;
     this.heldSnowballMesh.visible = false;
+    this.craftingSnowballMesh.visible = false;
   }
 
   /**
@@ -347,16 +408,45 @@ export class RudolfController {
       // Cancel eating/drinking smoothly if player starts walking
       this.eatTimer = 0;
       this.cocoaSipTimer = 0;
+      // Allow dodging out of ground scoop/pack if the player starts walking away;
+      // once wind-up/throw begins, let the throw finish naturally on the move.
+      const stage = this.getSnowballStage();
+      if (stage === 'scoop' || stage === 'pack') {
+        this.snowballMode = 'none';
+        this.snowballAnimTime = 0;
+      }
     }
 
     if (this.firewoodTimer > 0) {
       this.firewoodTimer = Math.max(0, this.firewoodTimer - safeDt);
     }
-    if (this.snowballScoopTimer > 0) {
-      this.snowballScoopTimer = Math.max(0, this.snowballScoopTimer - safeDt);
-    }
-    if (this.snowballThrowTimer > 0) {
-      this.snowballThrowTimer = Math.max(0, this.snowballThrowTimer - safeDt);
+    if (this.snowballMode !== 'none') {
+      this.snowballAnimTime += safeDt;
+      if (this.snowballMode === 'craft' && this.snowballAnimTime >= SNOWBALL_CRAFT_DURATION) {
+        this.hasSnowball = true;
+        this.snowballMode = 'none';
+        this.snowballAnimTime = 0;
+      } else if (this.snowballMode === 'quick_throw') {
+        if (!this.snowballReleased && this.snowballAnimTime >= SNOWBALL_QUICK_RELEASE_TIME) {
+          this.snowballReleased = true;
+          this.snowballReleaseQueued = true;
+          this.hasSnowball = false;
+        }
+        if (this.snowballAnimTime >= SNOWBALL_QUICK_THROW_DURATION) {
+          this.snowballMode = 'none';
+          this.snowballAnimTime = 0;
+        }
+      } else if (this.snowballMode === 'full_throw') {
+        if (!this.snowballReleased && this.snowballAnimTime >= SNOWBALL_FULL_RELEASE_TIME) {
+          this.snowballReleased = true;
+          this.snowballReleaseQueued = true;
+          this.hasSnowball = false;
+        }
+        if (this.snowballAnimTime >= SNOWBALL_FULL_THROW_DURATION) {
+          this.snowballMode = 'none';
+          this.snowballAnimTime = 0;
+        }
+      }
     }
 
     const eating = options.activity === 'eat_tangerine';
@@ -373,6 +463,7 @@ export class RudolfController {
     this.rightSegmentMesh.visible = false;
     this.heldCocoaGroup.visible = false;
     this.heldSnowballMesh.visible = false;
+    this.craftingSnowballMesh.visible = false;
 
     const activeFirewood = options.activity === 'add_firewood' || this.firewoodTimer > 0;
     const activeCocoa = this.cocoaSipTimer > 0;
@@ -462,46 +553,118 @@ export class RudolfController {
       this.setOffset('LeftArm', 0, 0, 0, -stride * 0.85, 0, 0.08 + moveFactor * 0.05);
       this.setOffset('RightArm', 0, 0, 0, stride * 0.85, 0, -0.08 - moveFactor * 0.05);
 
-      // Overlay Rudolf's 3D snowball scoop, carry, or throw pose seamlessly onto walk/idle!
-      if (this.snowballScoopTimer > 0) {
-        const p = 1 - this.snowballScoopTimer / SNOWBALL_SCOOP_DURATION;
-        const dip = Math.sin(clamp(p, 0, 1) * Math.PI);
-        torsoPitch = 0.42 * dip;
-        torsoTwist = 0;
-        this.setOffset('Torso', 0, -0.16 * dip + bob * (1 - dip), 0.04 * dip, torsoPitch, torsoTwist, 0);
-        this.setOffset('Head', 0, bob * 0.2, 0, 0.28 * dip, 0, 0);
-        leftKnee = rightKnee = 0.55 * dip;
-        this.setOffset('LeftArm', 0, 0, 0, -0.95 * dip, 0, 0.14);
-        this.setOffset('RightArm', 0, 0, 0, -1.15 * dip - 0.55 * clamp(p * 1.4, 0, 1), 0, -0.14);
-        this.heldSnowballMesh.visible = p >= 0.42;
-      } else if (this.snowballThrowTimer > 0) {
-        const p = 1 - this.snowballThrowTimer / SNOWBALL_THROW_DURATION;
+      // Overlay Rudolf's realistic two-handed snowball scoop -> pack -> throw sequence!
+      const sbMode = this.snowballMode;
+      const sbStage = this.getSnowballStage();
+      let aimCraftingPaws = false;
+      let craftBallX = 0;
+      let craftBallY = 0.08;
+      let craftBallZ = 0.44;
+      let craftPawSpread = 0.075;
+      let craftPatOffset = 0;
+      let craftAimWeight = 0;
+
+      if (sbMode === 'craft' || (sbMode === 'full_throw' && (sbStage === 'scoop' || sbStage === 'pack'))) {
+        const t = this.snowballAnimTime;
+        const smooth = THREE.MathUtils.smoothstep;
+        const packEnd = sbMode === 'craft' ? SNOWBALL_CRAFT_DURATION : 1.32;
+
+        // 1) Bend deeply & scoop loose snow from the ground with BOTH paws (0.00 .. 0.56s)
+        const bend = smooth(t, 0.0, 0.24) * (1 - smooth(t, 0.46, 0.72));
+        const gather = smooth(t, 0.16, 0.48);
+        // 2) Stand up & pat/roll a round snowball between BOTH paws (0.52 .. packEnd)
+        const pack = smooth(t, 0.48, 0.68) * (1 - smooth(t, packEnd - 0.14, packEnd));
+        const packU = clamp((t - 0.56) / Math.max(0.1, packEnd - 0.56), 0, 1);
+        const patWave = Math.sin(packU * Math.PI * 8);
+        const squeeze = Math.abs(Math.sin(packU * Math.PI * 4));
+
+        // Ground scoop puff right as paws dig into snow
+        if (!this.snowballScoopPuffDone && t >= 0.26) {
+          this.snowballScoopPuffDone = true;
+          this.spawnLocalSnowPuff(0, 0.08, 0.44, 6, 0.14);
+        }
+        // Subtle snow crumb puffs as Rudolf compresses the snowball between his paws
+        if (this.snowballPackPuffsDone < 2 && t >= 0.74 + this.snowballPackPuffsDone * 0.24) {
+          this.snowballPackPuffsDone++;
+          this.spawnLocalSnowPuff(0, 0.92, 0.43, 3, 0.08);
+        }
+
+        torsoPitch = 0.58 * bend + (0.16 + 0.04 * squeeze) * pack;
+        torsoTwist = 0.05 * patWave * pack;
+        const crouchDrop = -0.22 * bend;
+        leftKnee = rightKnee = 0.92 * bend;
+        this.setOffset('Torso', 0, crouchDrop + bob * (1 - bend), 0.06 * bend, torsoPitch, torsoTwist, 0.025 * patWave * pack);
+        this.setOffset('Head', 0, bob * 0.2, 0, 0.34 * bend + (0.28 + 0.04 * squeeze) * pack, 0.04 * patWave * pack, 0.04 * pack);
+        this.setOffset('HatTip', 0, 0, 0, -0.18 * bend - 0.08 * squeeze * pack, 0, 0.08 * patWave * pack);
+
+        // Snow lump rises from ground snow (0.08) to chest height (0.96) and compacts into a smooth sphere
+        const lift = smooth(t, 0.42, 0.74);
+        craftBallX = 0;
+        craftBallY = lerp(0.08, 0.96, lift) + 0.025 * squeeze * pack;
+        craftBallZ = lerp(0.46, 0.48, lift);
+        craftPawSpread = lerp(0.16, 0.074, gather) - 0.016 * squeeze * pack;
+        craftPatOffset = 0.036 * patWave * pack;
+        craftAimWeight = smooth(t, 0.04, 0.18) * (1 - smooth(t, packEnd - 0.10, packEnd));
+        aimCraftingPaws = craftAimWeight > 0.01;
+
+        const showCraftBall = t >= 0.20 && t < packEnd - 0.04;
+        this.craftingSnowballMesh.visible = showCraftBall;
+        if (showCraftBall) {
+          const grow = smooth(t, 0.20, 0.46);
+          const round = smooth(t, 0.54, packEnd - 0.12);
+          const squish = pack * 0.12 * patWave;
+          this.craftingSnowballMesh.position.set(craftBallX, craftBallY, craftBallZ);
+          this.craftingSnowballMesh.scale.set(
+            grow * (1.36 - 0.36 * round - squish * 0.65),
+            grow * (0.52 + 0.48 * round + squish),
+            grow * (1.24 - 0.24 * round - squish * 0.65),
+          );
+          this.craftingSnowballMesh.rotation.set(packU * 7.5, packU * 4.5, packU * 2.8);
+        }
+        this.heldSnowballMesh.visible = t >= packEnd - 0.06;
+        this.heldSnowballMesh.scale.setScalar(1);
+      } else if (sbMode === 'quick_throw' || sbMode === 'full_throw') {
+        const throwStart = sbMode === 'full_throw' ? 1.32 : 0;
+        const throwDur = sbMode === 'full_throw'
+          ? SNOWBALL_FULL_THROW_DURATION - 1.32
+          : SNOWBALL_QUICK_THROW_DURATION;
+        const relFrac = sbMode === 'full_throw'
+          ? (SNOWBALL_FULL_RELEASE_TIME - 1.32) / throwDur
+          : SNOWBALL_QUICK_RELEASE_TIME / throwDur;
+        const p = clamp((this.snowballAnimTime - throwStart) / throwDur, 0, 1);
+
         let armRx: number;
         let armRz: number;
+        let leftArmRx: number;
         let torsoRy: number;
-        if (p < 0.34) {
-          const u = p / 0.34;
-          armRx = lerp(-0.65, -2.55, u);
-          armRz = lerp(-0.18, -0.32, u);
-          torsoRy = lerp(0, -0.32, u);
-        } else if (p < 0.68) {
-          const u = (p - 0.34) / 0.34;
-          armRx = lerp(-2.55, -0.25, u * u);
-          armRz = lerp(-0.32, 0.08, u);
-          torsoRy = lerp(-0.32, 0.28, u);
+        if (p < relFrac * 0.72) {
+          const u = p / (relFrac * 0.72);
+          armRx = lerp(-0.85, -2.55, u);
+          armRz = lerp(-0.18, -0.48, u);
+          leftArmRx = lerp(-0.85, -1.12, u);
+          torsoRy = lerp(0, -0.40, u);
+        } else if (p < relFrac + 0.22) {
+          const u = (p - relFrac * 0.72) / (relFrac * 0.28 + 0.22);
+          armRx = lerp(-2.55, -0.22, u * u);
+          armRz = lerp(-0.48, 0.12, u);
+          leftArmRx = lerp(-1.12, 0.35, u);
+          torsoRy = lerp(-0.40, 0.34, u);
         } else {
-          const u = (p - 0.68) / 0.32;
-          armRx = lerp(-0.25, stride * 0.85, u);
-          armRz = lerp(0.08, -0.08, u);
-          torsoRy = lerp(0.28, 0, u);
+          const u = (p - (relFrac + 0.22)) / Math.max(0.05, 1 - (relFrac + 0.22));
+          armRx = lerp(-0.22, stride * 0.85, u);
+          armRz = lerp(0.12, -0.08, u);
+          leftArmRx = lerp(0.35, -stride * 0.85, u);
+          torsoRy = lerp(0.34, 0, u);
         }
-        torsoPitch += p > 0.34 && p < 0.72 ? 0.14 : 0;
+        torsoPitch += p > relFrac * 0.65 && p < relFrac + 0.3 ? 0.18 : -0.06 * (1 - p);
         torsoTwist = torsoRy;
         this.setOffset('Torso', 0, bob, 0, torsoPitch, torsoTwist, 0);
+        this.setOffset('LeftArm', 0, 0, 0, leftArmRx, 0, 0.18);
         this.setOffset('RightArm', 0, 0, 0, armRx, 0, armRz);
-        this.heldSnowballMesh.visible = p < 0.48;
+        this.heldSnowballMesh.visible = !this.snowballReleased;
+        this.heldSnowballMesh.scale.setScalar(1);
       } else if (this.hasSnowball) {
-        // Carry the snowball visibly cradled forward in Rudolf's right paw!
+        // Carry the finished round snowball visibly cradled forward in Rudolf's right paw!
         this.setOffset(
           'RightArm',
           0,
@@ -512,6 +675,7 @@ export class RudolfController {
           -0.16,
         );
         this.heldSnowballMesh.visible = true;
+        this.heldSnowballMesh.scale.setScalar(1);
       }
 
       this.setOffset(
@@ -531,6 +695,28 @@ export class RudolfController {
       this.setOffset('LeftFoot', 0, 0, 0, -stride - leftKnee, 0, 0);
       this.setOffset('RightFoot', 0, 0, 0, stride - rightKnee, 0, 0);
       this.setOffset('Tail', 0, 0, 0, 0.08, Math.sin(this.animTime * (2.2 + moveFactor * 5)) * 0.18, 0);
+
+      if (aimCraftingPaws) {
+        this.setOffset('LeftArm', 0, 0, 0, 0, 0, 0);
+        this.setOffset('RightArm', 0, 0, 0, 0, 0, 0);
+        this.root.updateMatrixWorld(true);
+
+        const leftTarget = this.leftAimTarget.set(
+          craftBallX + craftPawSpread,
+          craftBallY + craftPatOffset,
+          craftBallZ + craftPatOffset * 0.55,
+        );
+        this.modelPivot.localToWorld(leftTarget);
+        this.aimArmAtWorld(this.parts.LeftArm, this.leftPawDirection, leftTarget, craftAimWeight);
+
+        const rightTarget = this.aimTarget.set(
+          craftBallX - craftPawSpread,
+          craftBallY - craftPatOffset,
+          craftBallZ - craftPatOffset * 0.55,
+        );
+        this.modelPivot.localToWorld(rightTarget);
+        this.aimArmAtWorld(this.parts.RightArm, this.rightPawDirection, rightTarget, craftAimWeight);
+      }
     }
 
     this.updateNoseLight(options.weather);
@@ -1771,6 +1957,7 @@ export class RudolfController {
         vel: new THREE.Vector3(),
         life: 0,
         maxLife: 0.9,
+        baseScale: 1,
       });
     }
   }
@@ -1786,10 +1973,33 @@ export class RudolfController {
         0.35 + Math.random() * 0.3,
         (Math.random() - 0.5) * 0.4
       );
-      p.mesh.scale.setScalar(0.7 + Math.random() * 1.1);
+      p.baseScale = 0.7 + Math.random() * 0.6;
+      p.mesh.scale.setScalar(p.baseScale);
       p.vel.set(Math.cos(angle) * speed, 1.5 + Math.random() * 2.0, Math.sin(angle) * speed);
       p.maxLife = 0.65 + Math.random() * 0.45;
       p.life = p.maxLife;
+    }
+  }
+
+  /** A few delicate snow-crumb puffs where Rudolf's paws scoop or pack a snowball. */
+  private spawnLocalSnowPuff(x: number, y: number, z: number, count: number, spread: number): void {
+    let spawned = 0;
+    for (const p of this.snowPuffs) {
+      if (p.life > 0) continue;
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.45 + Math.random() * 0.85;
+      p.mesh.visible = true;
+      p.mesh.position.set(
+        x + (Math.random() - 0.5) * spread,
+        y + Math.random() * spread * 0.35,
+        z + (Math.random() - 0.5) * spread,
+      );
+      p.baseScale = 0.16 + Math.random() * 0.14;
+      p.mesh.scale.setScalar(p.baseScale);
+      p.vel.set(Math.cos(angle) * speed, 0.65 + Math.random() * 0.75, Math.sin(angle) * speed);
+      p.maxLife = 0.24 + Math.random() * 0.16;
+      p.life = p.maxLife;
+      if (++spawned >= count) break;
     }
   }
 
@@ -1802,7 +2012,8 @@ export class RudolfController {
       const speed = (1 + Math.random() * 1.6) * strength;
       p.mesh.visible = true;
       p.mesh.position.set((Math.random() - 0.5) * 0.5, 0.12, (Math.random() - 0.5) * 0.5);
-      p.mesh.scale.setScalar(0.5 + Math.random() * 0.8);
+      p.baseScale = 0.75 + Math.random() * 0.5;
+      p.mesh.scale.setScalar(p.baseScale);
       p.vel.set(Math.cos(angle) * speed, (1 + Math.random() * 1.5) * strength, Math.sin(angle) * speed);
       p.maxLife = 0.45 + Math.random() * 0.3;
       p.life = p.maxLife;
@@ -1823,7 +2034,7 @@ export class RudolfController {
       const frac = p.life / p.maxLife;
       const mat = p.mesh.material as THREE.MeshStandardMaterial;
       mat.opacity = frac * 0.85;
-      p.mesh.scale.setScalar(0.5 + (1 - frac) * 1.6);
+      p.mesh.scale.setScalar(p.baseScale * (0.65 + (1 - frac) * 1.2));
     }
   }
 
