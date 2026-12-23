@@ -1,0 +1,75 @@
+name: Build macOS DMG (Apple Silicon Tauri v2)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Rust stable (Apple Silicon)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install JS dependencies & run checks
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm test
+
+      - name: Build Apple Silicon macOS App & DMG
+        run: |
+          npx --yes @tauri-apps/cli@2 build --target aarch64-apple-darwin --bundles dmg
+          mkdir -p macos-dist
+          DMG=$(ls src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg | head -n 1)
+          if [ -z "$DMG" ]; then
+            echo "Expected DMG not found" >&2
+            exit 1
+          fi
+          cp "$DMG" "macos-dist/Rudolf-Alpine-3D-AppleSilicon.dmg"
+          ls -lh macos-dist/
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rudolf-alpine-macos-apple-silicon-dmg
+          path: macos-dist/Rudolf-Alpine-3D-AppleSilicon.dmg
+          retention-days: 30
+
+      - name: Publish GitHub Release (macos-latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: macos-latest
+          name: "Альпы Рудольфа — macOS Apple Silicon (M1/M2/M3/M4)"
+          body: |
+            Нативная сборка **MacBook Ultra Edition** для Apple Silicon (M1 / M2 / M3 / M4) на базе **Tauri v2 + нативный Apple Metal WebView**:
+
+            - Автоматический пресет **«Ультра»** на чипах M-серии: Retina `2×`, поддержка **120 Гц ProMotion**, резкие 4K-тени, **реальная 3D-деформация снега** с валиками по краям колеи, **отражения на льду**, **объёмные лучи солнца (God Rays)** и живая вторичная физика шарфа, сетки B-Net и отскакивающих осколков.
+            - **`Rudolf-Alpine-3D-AppleSilicon.dmg`** — откройте образ и перетащите **Rudolf Alpine 3D** в «Программы».
+            - При первом запуске неподписанного инди-приложения: ПКМ по иконке → «Открыть» (или «Настройки → Конфиденциальность и безопасность → Всё равно открыть»).
+          files: macos-dist/Rudolf-Alpine-3D-AppleSilicon.dmg

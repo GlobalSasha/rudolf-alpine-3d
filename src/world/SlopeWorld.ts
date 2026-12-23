@@ -23,6 +23,7 @@ import { AlpineMountainRange } from '../render/AlpineMountains';
 import { applyPBRTexturesToModel, getPBRTextureSet } from '../render/PBRTextures';
 import { AlpineResortProps } from './AlpineProps';
 import { SlopeGrinchAmbush, type SlopeAmbushEvent } from '../gameplay/SnowballFight';
+import { IceReflectionLayer } from '../render/IceReflection';
 
 interface GiftVisual {
   id: string;
@@ -345,6 +346,8 @@ export class SlopeWorld {
   private resortProps: AlpineResortProps | null = null;
   private town?: MagicTownWorld;
   private grinchAmbush: SlopeGrinchAmbush | null = null;
+  private iceReflections: IceReflectionLayer | null = null;
+  private iceReflectionsEnabled = false;
   private built = false;
 
   // Physical 3D tree impact wobble state (zero idle per-frame cost)
@@ -515,6 +518,11 @@ export class SlopeWorld {
     this.buildArcadeFeatures();
     this.buildRails();
     this.buildFinishArch(propsRoot);
+
+    // Ultra planar ice reflections (active only on Ultra / Apple Silicon profile)
+    this.iceReflections = new IceReflectionLayer(this.surface, this.track);
+    this.iceReflections.setEnabled(this.iceReflectionsEnabled);
+    this.group.add(this.iceReflections.group);
 
     // 5. Animated 3D Gifts with glowing sparkle rings
     this.buildGifts(propsRoot);
@@ -3154,10 +3162,22 @@ export class SlopeWorld {
       }
       bp.vel.y -= 9.5 * safeDt;
       bp.mesh.position.addScaledVector(bp.vel, safeDt);
+      // Physical ground bounce for shattered snow/ice chunks & tumbling sparkle debris
+      const groundY = this.surface.sampleSurface(bp.mesh.position.x, bp.mesh.position.z).height + 0.08;
+      if (bp.mesh.position.y < groundY && bp.vel.y < 0) {
+        bp.mesh.position.y = groundY;
+        bp.vel.y = -bp.vel.y * 0.42;
+        bp.vel.x *= 0.78;
+        bp.vel.z = bp.vel.z * 0.78 + 1.4;
+      }
       bp.mesh.rotation.x += safeDt * 7.0;
       bp.mesh.rotation.y += safeDt * 9.0;
       const s = Math.max(0.01, 1.0 - bp.age / bp.life);
       bp.mesh.scale.setScalar(s);
+    }
+
+    if (this.iceReflections && riderPos) {
+      this.iceReflections.update(riderPos.z);
     }
 
     // Arcade feature glow pulses + wobble animations
@@ -3185,7 +3205,14 @@ export class SlopeWorld {
     return mat;
   }
 
+  public setIceReflectionsEnabled(enabled: boolean): void {
+    this.iceReflectionsEnabled = enabled;
+    this.iceReflections?.setEnabled(enabled);
+  }
+
   public dispose(): void {
+    this.iceReflections?.dispose();
+    this.iceReflections = null;
     this.town?.dispose();
     this.town = undefined;
     this.delivery?.dispose();

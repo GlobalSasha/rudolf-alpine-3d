@@ -17,6 +17,10 @@ export interface SnowUniforms {
   uHasSnowRipple: { value: number };
   uHasSnowDisp: { value: number };
   uMobileFast: { value: number };
+  uDeformMap: { value: THREE.Texture };
+  uDeformOrigin: { value: THREE.Vector2 };
+  uDeformSize: { value: number };
+  uDeformEnabled: { value: number };
 }
 
 let sharedSnowDiffTex: THREE.Texture | null = null;
@@ -143,6 +147,10 @@ export function createSnowUniforms(): SnowUniforms {
     uHasSnowRipple: { value: 0.0 },
     uHasSnowDisp: { value: 0.0 },
     uMobileFast: { value: 0.0 },
+    uDeformMap: { value: makeFlatDataTex(0, 0, 0, false) },
+    uDeformOrigin: { value: new THREE.Vector2(0, 0) },
+    uDeformSize: { value: 76.8 },
+    uDeformEnabled: { value: 0.0 },
   };
   ensureSnowPhotoMaps(uniforms);
   return uniforms;
@@ -352,15 +360,39 @@ export function createSnowMaterial(
     shader.uniforms.uHasSnowRipple = uniforms.uHasSnowRipple;
     shader.uniforms.uHasSnowDisp = uniforms.uHasSnowDisp;
     shader.uniforms.uMobileFast = uniforms.uMobileFast;
+    shader.uniforms.uDeformMap = uniforms.uDeformMap;
+    shader.uniforms.uDeformOrigin = uniforms.uDeformOrigin;
+    shader.uniforms.uDeformSize = uniforms.uDeformSize;
+    shader.uniforms.uDeformEnabled = uniforms.uDeformEnabled;
 
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         /* glsl */ `
         #include <common>
+        uniform sampler2D uDeformMap;
+        uniform vec2 uDeformOrigin;
+        uniform float uDeformSize;
+        uniform float uDeformEnabled;
         varying vec3 vSnowWorldPos;
         varying vec3 vSnowWorldNormal;
         varying vec2 vSnowUv;
+        `,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+        #include <begin_vertex>
+        if (uDeformEnabled > 0.5) {
+          vec4 deformWp = modelMatrix * vec4(transformed, 1.0);
+          vec2 dUv = (deformWp.xz - uDeformOrigin) / max(uDeformSize, 1.0);
+          if (dUv.x > 0.02 && dUv.x < 0.98 && dUv.y > 0.02 && dUv.y < 0.98) {
+            float dEdge = smoothstep(0.02, 0.08, dUv.x) * smoothstep(0.98, 0.92, dUv.x)
+              * smoothstep(0.02, 0.08, dUv.y) * smoothstep(0.98, 0.92, dUv.y);
+            vec3 dSample = texture2D(uDeformMap, dUv).rgb;
+            transformed.y += (dSample.g * 0.12 - dSample.r * 0.26) * dEdge;
+          }
+        }
         `,
       )
       .replace(
@@ -394,6 +426,10 @@ export function createSnowMaterial(
         uniform float uHasSnowRipple;
         uniform float uHasSnowDisp;
         uniform float uMobileFast;
+        uniform sampler2D uDeformMap;
+        uniform vec2 uDeformOrigin;
+        uniform float uDeformSize;
+        uniform float uDeformEnabled;
         varying vec3 vSnowWorldPos;
         varying vec3 vSnowWorldNormal;
         varying vec2 vSnowUv;
@@ -565,6 +601,27 @@ export function createSnowMaterial(
         vec3 aoShadow = mix(vec3(0.58, 0.74, 0.94), uShadowTint, 0.42);
         snowAlbedo *= mix(aoShadow, vec3(1.0), snowAO);
 
+        // Ultra 3D snow deformation: cool glacier cavity shadow inside carved trenches & warm crest on raised rims
+        float deformDepth = 0.0;
+        float deformRim = 0.0;
+        float deformPack = 0.0;
+        vec2 deformUv = vec2(-1.0);
+        float deformEdge = 0.0;
+        if (uDeformEnabled > 0.5) {
+          deformUv = (vSnowWorldPos.xz - uDeformOrigin) / max(uDeformSize, 1.0);
+          if (deformUv.x > 0.02 && deformUv.x < 0.98 && deformUv.y > 0.02 && deformUv.y < 0.98) {
+            deformEdge = smoothstep(0.02, 0.08, deformUv.x) * smoothstep(0.98, 0.92, deformUv.x)
+              * smoothstep(0.02, 0.08, deformUv.y) * smoothstep(0.98, 0.92, deformUv.y);
+            vec3 dTex = texture2D(uDeformMap, deformUv).rgb * deformEdge;
+            deformDepth = dTex.r;
+            deformRim = dTex.g;
+            deformPack = dTex.b;
+            vec3 trenchTint = mix(vec3(0.68, 0.82, 0.98), uShadowTint * 1.15, 0.35);
+            snowAlbedo = mix(snowAlbedo, snowAlbedo * trenchTint, deformDepth * 0.62 * (1.0 - iceMask));
+            snowAlbedo *= 1.0 + deformRim * 0.075 * (1.0 - iceMask);
+          }
+        }
+
         diffuseColor.rgb *= snowAlbedo;
         `,
       )
@@ -682,6 +739,21 @@ export function createSnowMaterial(
           float scrapeRipple = (snowNoise2(vec2(pisteLatM * 5.2, vSnowWorldPos.z * 0.28)) - 0.5) * 0.14;
           vec2 iceGradXZ = (iceCrackGrad * 0.58 + iceFacetTilt + vec2(scrapeRipple, 0.0)) * iceMask * iceFade;
           worldGrad += vec3(iceGradXZ.x, 0.0, iceGradXZ.y);
+        }
+
+        // Ultra 3D carved snow trench & pushed-up berm normal gradient
+        if (deformEdge > 0.01 && (deformDepth > 0.01 || deformRim > 0.01)) {
+          float dStep = 1.0 / 256.0;
+          vec2 dL = texture2D(uDeformMap, deformUv - vec2(dStep, 0.0)).rg;
+          vec2 dR = texture2D(uDeformMap, deformUv + vec2(dStep, 0.0)).rg;
+          vec2 dD = texture2D(uDeformMap, deformUv - vec2(0.0, dStep)).rg;
+          vec2 dU = texture2D(uDeformMap, deformUv + vec2(0.0, dStep)).rg;
+          float hL = dL.g * 0.14 - dL.r * 0.30;
+          float hR = dR.g * 0.14 - dR.r * 0.30;
+          float hD = dD.g * 0.14 - dD.r * 0.30;
+          float hU = dU.g * 0.14 - dU.r * 0.30;
+          vec2 deformGrad = vec2(hL - hR, hD - hU) * (3.8 * deformEdge * (1.0 - iceMask));
+          worldGrad += vec3(deformGrad.x, 0.0, deformGrad.y);
         }
 
         vec3 nWorldPerturbed = normalize(nWorld + worldGrad);

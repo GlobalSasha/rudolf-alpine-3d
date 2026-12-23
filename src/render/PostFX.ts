@@ -24,6 +24,9 @@ const ALPINE_GRADE_SHADER = {
     uShadowDepth: { value: 0.55 },
     uVibrance: { value: 0.10 },
     uVignette: { value: 0.14 },
+    uSunScreenPos: { value: new THREE.Vector2(0.5, 0.8) },
+    uGodRaysStrength: { value: 0.0 },
+    uGodRaysColor: { value: new THREE.Color(0xffe6b8) },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -40,6 +43,9 @@ const ALPINE_GRADE_SHADER = {
     uniform float uShadowDepth;
     uniform float uVibrance;
     uniform float uVignette;
+    uniform vec2 uSunScreenPos;
+    uniform float uGodRaysStrength;
+    uniform vec3 uGodRaysColor;
 
     varying vec2 vUv;
 
@@ -87,7 +93,26 @@ const ALPINE_GRADE_SHADER = {
       float vibBoost = uVibrance * (1.0 - sat * 0.52) * highlightProtect;
       col = max(mix(vec3(newLum), col, 1.0 + vibBoost), vec3(0.0));
 
-      // 5. Subtle natural optical vignette (0.14 edge darkening) that frames the alpine vista cleanly
+      // 5. Ultra Volumetric Sun Shafts (screen-space radial scattering toward sun/moon)
+      if (uGodRaysStrength > 0.005) {
+        vec2 delta = (vUv - uSunScreenPos) * (0.68 / 10.0);
+        vec2 sampleUv = vUv;
+        float illumination = 0.0;
+        float decay = 1.0;
+        for (int i = 0; i < 10; i++) {
+          sampleUv -= delta;
+          vec2 clampedUv = clamp(sampleUv, vec2(0.002), vec2(0.998));
+          vec3 sCol = max(texture2D(tDiffuse, clampedUv).rgb, vec3(0.0));
+          float sLum = dot(sCol, vec3(0.2126, 0.7152, 0.0722));
+          float skyMask = smoothstep(0.95, 2.0, sLum);
+          illumination += skyMask * decay;
+          decay *= 0.84;
+        }
+        float radialFade = 1.0 - smoothstep(0.18, 1.15, length(vUv - uSunScreenPos));
+        col += uGodRaysColor * (illumination * 0.036 * radialFade * uGodRaysStrength);
+      }
+
+      // 6. Subtle natural optical vignette (0.14 edge darkening) that frames the alpine vista cleanly
       vec2 centered = (vUv - 0.5) * vec2(1.0, 0.92);
       float r2 = dot(centered, centered);
       float vig = 1.0 - smoothstep(0.18, 0.72, r2) * uVignette;
@@ -159,6 +184,9 @@ export class PostFXPipeline {
   private camera: THREE.Camera;
   private maxPixelRatio: number;
   private directRender = false;
+  private readonly sunProj = new THREE.Vector3();
+  private readonly sunWorld = new THREE.Vector3();
+  private readonly camForward = new THREE.Vector3();
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -247,11 +275,43 @@ export class PostFXPipeline {
   public applyQuality(profile: QualityProfile, overrideMaxPixelRatio?: number): void {
     this.gtaoPass.enabled = profile.gtao && !this.directRender;
     this.bloomPass.enabled = profile.bloom && !this.directRender;
+    if (profile.gtao && !this.directRender) {
+      this.gtaoPass.updateGtaoMaterial({ samples: profile.shadowMapSize >= 4096 ? 16 : 12 });
+    }
     const nextDpr = overrideMaxPixelRatio ?? profile.maxPixelRatio;
     if (nextDpr !== this.maxPixelRatio) {
       this.maxPixelRatio = nextDpr;
       this.resize(window.innerWidth, window.innerHeight);
     }
+  }
+
+  /** Project the alpine sun/moon into screen space for Ultra volumetric light shafts. */
+  public updateGodRays(
+    sunDir: THREE.Vector3,
+    enabled: boolean,
+    intensity: number,
+    colorHex: number,
+  ): void {
+    const uniforms = this.colorGradePass.uniforms;
+    if (!enabled || this.directRender || intensity <= 0.02) {
+      uniforms.uGodRaysStrength.value = 0.0;
+      return;
+    }
+    this.camera.getWorldDirection(this.camForward);
+    const facing = this.camForward.dot(sunDir);
+    if (facing <= 0.05) {
+      uniforms.uGodRaysStrength.value = 0.0;
+      return;
+    }
+    this.sunWorld.copy(this.camera.position).addScaledVector(sunDir, 500);
+    this.sunProj.copy(this.sunWorld).project(this.camera);
+    uniforms.uSunScreenPos.value.set(
+      this.sunProj.x * 0.5 + 0.5,
+      this.sunProj.y * 0.5 + 0.5,
+    );
+    const align = THREE.MathUtils.smoothstep(facing, 0.08, 0.65);
+    uniforms.uGodRaysStrength.value = intensity * align;
+    uniforms.uGodRaysColor.value.setHex(colorHex);
   }
 
   public setBloomEnabled(enabled: boolean): void {

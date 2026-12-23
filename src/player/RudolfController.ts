@@ -179,6 +179,14 @@ export class RudolfController {
   private tumbleContacts = 0;
   private tumbleSettled = false;
 
+  // Spring-damper secondary physics for scarf & hat pom-pom inertia during carving and jumps
+  private scarfPitch = 0.35;
+  private scarfPitchVel = 0;
+  private scarfRoll = 0;
+  private scarfRollVel = 0;
+  private scarfYaw = 0;
+  private scarfYawVel = 0;
+
   // Scratch math objects
   private readonly worldUp = new THREE.Vector3(0, 1, 0);
   private readonly basisUp = new THREE.Vector3(0, 1, 0);
@@ -1560,15 +1568,28 @@ export class RudolfController {
       this.setOffset('LeftArm', 0, 0, 0, -0.18, -0.15, -1.32 + sway);
       this.setOffset('RightArm', 0, 0, 0, -0.18, 0.15, 1.32 + sway);
     }
-    // Scarf streams backward in wind + speed
+    // Spring-damper physical scarf streaming in wind + carving centrifugal G-force + jump inertia
+    const windLat = weather ? clamp(weather.wind.x * 0.04, -0.35, 0.35) : 0;
+    const targetScarfPitch = 0.36 + airSpeedFactor * 0.98 + (inAir ? 0.32 : 0) + state.compression * 0.42 + scarfFlutter * 0.28;
+    const targetScarfRoll = clamp(-this.smoothedLean * 0.48 - state.lateralSkid * 0.065 + windLat, -0.95, 0.95);
+    const targetScarfYaw = scarfFlutter * 1.15 - state.yawRate * 0.14;
+    const kScarf = 64;
+    const cScarf = 9.5;
+    this.scarfPitchVel += ((targetScarfPitch - this.scarfPitch) * kScarf - this.scarfPitchVel * cScarf) * safeDt;
+    this.scarfPitch += this.scarfPitchVel * safeDt;
+    this.scarfRollVel += ((targetScarfRoll - this.scarfRoll) * kScarf - this.scarfRollVel * cScarf) * safeDt;
+    this.scarfRoll += this.scarfRollVel * safeDt;
+    this.scarfYawVel += ((targetScarfYaw - this.scarfYaw) * kScarf - this.scarfYawVel * cScarf) * safeDt;
+    this.scarfYaw += this.scarfYawVel * safeDt;
+
     this.setOffset(
       'ScarfTail',
       0,
       0,
       0,
-      0.35 + airSpeedFactor * 0.95 + scarfFlutter * 0.35,
-      scarfFlutter,
-      -this.smoothedLean * 0.35
+      clamp(this.scarfPitch, -0.2, 1.85),
+      clamp(this.scarfYaw, -0.9, 0.9),
+      clamp(this.scarfRoll, -1.05, 1.05),
     );
     this.setOffset('Tail', 0, 0, 0, 0.15, Math.sin(this.animTime * 10) * 0.15, 0);
 

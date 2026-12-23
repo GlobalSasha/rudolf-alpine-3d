@@ -17,6 +17,8 @@ coverage/
 .env.*
 src-tauri/target/
 windows-dist/
+macos-dist/
 *.exe
+*.dmg
 
 .omx/

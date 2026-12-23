@@ -42,7 +42,7 @@ export const WEATHER_PRESETS: Record<WeatherKind, WeatherState> = {
   },
 };
 
-const SNOW_PARTICLE_COUNT = 6000;
+const SNOW_PARTICLE_COUNT = 12000;
 const SHADOW_MAP_SIZE = 2048;
 const SHADOW_HALF_EXTENT = 58;
 const SHADOW_SUN_DISTANCE = 115;
@@ -267,11 +267,11 @@ export class WeatherSystem {
     return this.target.kind;
   }
 
-  /** 0 turns sun shadows off; 1024 uses a tighter frustum to preserve crisp shadow texel density. */
-  public setShadowQuality(size: 0 | 1024 | 2048): void {
+  /** 0 turns sun shadows off; 4096 uses a tight 48m frustum for razor-sharp Apple Silicon shadows. */
+  public setShadowQuality(size: 0 | 1024 | 2048 | 4096): void {
     this.sunLight.castShadow = size > 0;
     if (size === 0) return;
-    const halfExtent = size <= 1024 ? 40 : SHADOW_HALF_EXTENT;
+    const halfExtent = size <= 1024 ? 40 : size >= 4096 ? 48 : SHADOW_HALF_EXTENT;
     this.shadowTexelSize = (halfExtent * 2) / size;
     const shadow = this.sunLight.shadow;
     if (shadow.camera.right !== halfExtent) {

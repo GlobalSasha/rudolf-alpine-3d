@@ -163,6 +163,7 @@ const MEDAL_META: Record<Exclude<Medal, 'none'>, { icon: string; label: string }
 
 const QUALITY_LABELS: Record<GameSettings['quality'], string> = {
   auto: 'Авто',
+  ultra: 'Ультра',
   high: 'Высокое',
   medium: 'Среднее',
   low: 'Низкое',

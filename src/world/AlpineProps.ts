@@ -167,6 +167,8 @@ export class AlpineResortProps {
   private activeSide: -1 | 1 = 1;
   private currentStretch = 0;
   private stretchVel = 0;
+  private rippleTime = 0;
+  private rippleEnergy = 0;
   private bNetDirty = false;
 
   // Pre-allocated scratch objects for zero-GC update()
@@ -1147,12 +1149,15 @@ export class AlpineResortProps {
       if (safeDt > 1e-4) {
         this.stretchVel = (this.currentStretch - prevStretch) / safeDt;
       }
+      this.rippleEnergy = Math.min(1, Math.max(this.rippleEnergy, target * 0.78));
+      this.rippleTime += safeDt;
     } else if (
       this.bNetDirty ||
       Math.abs(this.currentStretch) > 0.004 ||
-      Math.abs(this.stretchVel) > 0.01
+      Math.abs(this.stretchVel) > 0.01 ||
+      this.rippleEnergy > 0.015
     ) {
-      // Snappy damped spring oscillation back to rest
+      // Snappy damped spring oscillation + travelling 2D elastic ripple wave along the net
       const stiffness = 190;
       const damping = 9.5;
       const substeps = safeDt > 0.02 ? 2 : 1;
@@ -1162,13 +1167,21 @@ export class AlpineResortProps {
         this.stretchVel += acc * h;
         this.currentStretch += this.stretchVel * h;
       }
+      this.rippleTime += safeDt;
+      this.rippleEnergy *= Math.exp(-safeDt * 3.2);
     } else {
       return;
     }
 
-    if (!isPushing && Math.abs(this.currentStretch) <= 0.004 && Math.abs(this.stretchVel) <= 0.01) {
+    if (
+      !isPushing &&
+      Math.abs(this.currentStretch) <= 0.004 &&
+      Math.abs(this.stretchVel) <= 0.01 &&
+      this.rippleEnergy <= 0.015
+    ) {
       this.currentStretch = 0;
       this.stretchVel = 0;
+      this.rippleEnergy = 0;
       if (this.bNetDirty) {
         this.restoreBNetRestPose();
       }
@@ -1193,6 +1206,9 @@ export class AlpineResortProps {
     const absStretch = Math.abs(stretchAmt);
     const halfPi = Math.PI * 0.5;
     const netRadius = 7.5;
+    const rippleRadius = 15.0;
+    const rEnergy = this.rippleEnergy;
+    const rPhase = this.rippleTime * 14.5;
 
     for (let i = 0; i < vertCount; i++) {
       const idx = i * 3;
@@ -1202,12 +1218,24 @@ export class AlpineResortProps {
 
       if (sides[i] === side) {
         const dz = Math.abs(bz - centerZ);
-        if (dz < netRadius) {
-          const c = Math.cos((dz / netRadius) * halfPi);
-          const bell = c * c;
+        if (dz < rippleRadius) {
           const rf = rowFactors[i];
-          arr[idx] = bx + side * stretchAmt * bell * rf;
-          arr[idx + 1] = by - absStretch * 0.14 * bell * rf;
+          let outDisp = 0;
+          let dropDisp = 0;
+          if (dz < netRadius) {
+            const c = Math.cos((dz / netRadius) * halfPi);
+            const bell = c * c;
+            outDisp += stretchAmt * bell;
+            dropDisp += absStretch * 0.14 * bell;
+          }
+          if (rEnergy > 0.015) {
+            // Travelling damped transverse wave propagating outward along the B-Net fabric
+            const wave = Math.sin(dz * 1.35 - rPhase) * Math.exp(-dz * 0.22) * rEnergy * 0.26;
+            outDisp += wave;
+            dropDisp += Math.abs(wave) * 0.18;
+          }
+          arr[idx] = bx + side * outDisp * rf;
+          arr[idx + 1] = by - dropDisp * rf;
           arr[idx + 2] = bz;
           continue;
         }

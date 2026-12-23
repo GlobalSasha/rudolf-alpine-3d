@@ -15,10 +15,18 @@ import { TRACK_LIST, TRACKS } from '../data/tracks';
 import { TrackSurface } from '../world/Surface';
 import { bounceSkater, createInitialRiderState, stepRiderPhysics } from '../physics/RiderPhysics';
 import { createSnowUniforms, type SnowUniforms } from '../render/SnowMaterial';
+import { SnowDeformationSystem } from '../render/SnowDeformation';
 import { SnowTrails } from '../render/SnowTrails';
 import { AlpineSky } from '../render/Sky';
 import { PostFXPipeline } from '../render/PostFX';
-import { getRenderTuning, QUALITY_PROFILES, resolveQuality, type QualityProfile, type RenderTuning } from '../render/Quality';
+import {
+  detectAppleSilicon,
+  getRenderTuning,
+  QUALITY_PROFILES,
+  resolveQuality,
+  type QualityProfile,
+  type RenderTuning,
+} from '../render/Quality';
 import { WeatherSystem } from '../render/WeatherSystem';
 import { ChaletWorld } from '../world/ChaletWorld';
 import { SlopeWorld } from '../world/SlopeWorld';
@@ -72,6 +80,10 @@ export class Game {
   private readonly rudolf: RudolfController;
   private readonly cameraCtrl: CameraController;
   private readonly snowTrails: SnowTrails;
+  private readonly snowDeform = new SnowDeformationSystem();
+  private readonly isAppleSilicon: boolean;
+  private godRaysEnabled = false;
+  private iceReflectionsEnabled = false;
   private readonly input: InputManager;
   private pendingFinishOutcome?: FinalizeRunOutcome;
   private finishCinematicTimer = 0;
@@ -132,6 +144,7 @@ export class Game {
       antialias: true,
       powerPreference: 'high-performance',
     });
+    this.isAppleSilicon = detectAppleSilicon(this.renderer);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.shadowMap.enabled = true;
@@ -287,6 +300,7 @@ export class Game {
       coarsePointer,
       cores: navigator.hardwareConcurrency,
       memoryGb: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+      appleSilicon: this.isAppleSilicon,
     });
     return {
       profile: QUALITY_PROFILES[preset],
@@ -305,6 +319,11 @@ export class Game {
     this.weather.setShadowQuality(profile.shadowMapSize);
     this.weather.setSnowParticleBudget(tuning.snowParticles);
     this.snowUniforms.uMobileFast.value = tuning.mobileSnowShader ? 1.0 : 0.0;
+    this.snowDeform.setEnabled(tuning.snowDeformation);
+    this.snowDeform.bindUniforms(this.snowUniforms);
+    this.godRaysEnabled = tuning.godRays;
+    this.iceReflectionsEnabled = tuning.iceReflections;
+    this.activeSlopeWorld?.setIceReflectionsEnabled(tuning.iceReflections);
     this.targetFrameMs = tuning.targetFps > 0 ? 1000 / tuning.targetFps : 0;
     this.audio.setMusicVolume(this.settings.musicVolume);
     this.audio.setSfxVolume(this.settings.sfxVolume);
@@ -541,8 +560,11 @@ export class Game {
       obstacles,
       this.snowUniforms,
     );
+    this.activeSlopeWorld.setIceReflectionsEnabled(this.iceReflectionsEnabled);
     await this.activeSlopeWorld.build();
     this.scene.add(this.activeSlopeWorld.group);
+    this.snowDeform.clear();
+    this.snowDeform.bindUniforms(this.snowUniforms);
 
     // Initialize physics rider state
     this.physicsSurface = this.activeSlopeWorld.createPhysicsSurface();
@@ -724,6 +746,13 @@ export class Game {
     const isInsideChalet = this.mode === 'CHALET';
     // Keep bright sunny outdoor snow razor-crisp (no washed-out glare), cozy chalet & snow slightly warmer
     const weatherKind = this.weather.getState().kind;
+    const isTwilight = !this.chaletWorld.group.visible && this.activeTrack.twilight === true;
+    this.postFX.updateGodRays(
+      this.sky.getSunDirection(),
+      this.godRaysEnabled && !isInsideChalet,
+      isTwilight ? 0.52 : weatherKind === 'sun' ? 0.92 : weatherKind === 'snow' ? 0.28 : 0.0,
+      isTwilight ? 0x99d9ff : 0xffe4b0,
+    );
     const directBoost = this.postFX.isDirectRender() ? 0.04 : 0.0;
     const targetExposure = (!isInsideChalet && weatherKind === 'sun' ? 0.94 : isInsideChalet ? 1.04 : 1.01) + directBoost;
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(
@@ -894,6 +923,10 @@ export class Game {
       }
     }
     this.chaletWorld.updateWalkFootprints(this.walkPos, this.walkYaw, speed, inChalet);
+    if (!inChalet && speed > 0.25) {
+      this.snowDeform.stampFootstep(this.walkPos.x, this.walkPos.z);
+      this.snowDeform.bindUniforms(this.snowUniforms);
+    }
     this.chaletWorld.setTableMugVisible(!this.rudolf.isHoldingCocoaMug());
 
     const sofaPose = this.chaletWorld.getSofaSitPose();
@@ -1160,6 +1193,8 @@ export class Game {
 
     // Update score, visuals, trails, and camera
     const sampleGroundY = (x: number, z: number) => this.activeSurface!.sampleSurface(x, z).height;
+    this.snowDeform.stampRider(this.riderState);
+    this.snowDeform.bindUniforms(this.snowUniforms);
     this.score.update(dt, this.riderState.speed, this.riderState.mode !== 'wipeout');
     if (this.mode === 'RIDING' || this.riderState.finished) {
       this.score.recordTelemetry(progress, lateral, this.riderState.speed * 3.6);
@@ -1322,6 +1357,7 @@ export class Game {
     this.ui.dispose();
     this.rudolf.dispose();
     this.snowTrails.dispose();
+    this.snowDeform.dispose();
     this.chaletWorld.dispose();
     this.activeSlopeWorld?.dispose();
     this.weather.dispose();

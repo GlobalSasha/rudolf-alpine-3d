@@ -83,7 +83,7 @@ export function saveSoundEnabled(enabled: boolean): void {
   }
 }
 
-export type QualityPreset = 'auto' | 'high' | 'medium' | 'low';
+export type QualityPreset = 'auto' | 'ultra' | 'high' | 'medium' | 'low';
 export type ChaletTrackId = 'hearth' | 'snowfall' | 'starlight';
 
 export interface GameSettings {
@@ -102,7 +102,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
 
 // Kept apart from SavedSession: "Новая игра" clears the session but must keep settings.
 const SETTINGS_KEY = 'rudolf_alpine_settings_v1';
-const QUALITY_PRESETS: readonly QualityPreset[] = ['auto', 'high', 'medium', 'low'];
+const QUALITY_PRESETS: readonly QualityPreset[] = ['auto', 'ultra', 'high', 'medium', 'low'];
 const CHALET_TRACK_IDS: readonly ChaletTrackId[] = ['hearth', 'snowfall', 'starlight'];
 
 function readVolume(v: unknown, fallback: number): number {

@@ -50,7 +50,7 @@ describe('game settings', () => {
   it('validates each field on its own and clamps volumes', () => {
     store.set(
       KEY,
-      JSON.stringify({ quality: 'ultra', musicVolume: 4, sfxVolume: 'loud', chaletTrack: 'starlight' }),
+      JSON.stringify({ quality: 'bogus', musicVolume: 4, sfxVolume: 'loud', chaletTrack: 'starlight' }),
     );
     expect(loadSettings()).toEqual({
       quality: 'auto',
