@@ -13,7 +13,7 @@ import { InputManager } from './Input';
 import { AssetProgress, CHALET_ASSET_BYTES } from './AssetProgress';
 import { TRACK_LIST, TRACKS } from '../data/tracks';
 import { TrackSurface } from '../world/Surface';
-import { createInitialRiderState, stepRiderPhysics } from '../physics/RiderPhysics';
+import { bounceSkater, createInitialRiderState, stepRiderPhysics } from '../physics/RiderPhysics';
 import { createSnowUniforms, type SnowUniforms } from '../render/SnowMaterial';
 import { SnowTrails } from '../render/SnowTrails';
 import { AlpineSky } from '../render/Sky';
@@ -349,7 +349,7 @@ export class Game {
       this.input.setEnabled(true);
       const trackParam = (params.get('track') as TrackId) || 'sunnegga';
       const gearParam = (params.get('gear') as GearType) || 'ski';
-      await this.startSlopeRun(TRACKS[trackParam] ? trackParam : 'sunnegga', gearParam === 'snowboard' ? 'snowboard' : 'ski');
+      await this.startSlopeRun(TRACKS[trackParam] ? trackParam : 'sunnegga', ['snowboard', 'sled', 'saucer'].includes(gearParam) ? gearParam : 'ski');
       this.countdownTimer = 0;
       this.setMode('RIDING');
     } else if (sceneParam === 'chalet') {
@@ -523,6 +523,7 @@ export class Game {
 
     // Hide chalet while skiing the mountain
     this.chaletWorld.group.visible = false;
+    this.weather.setTwilight(this.activeTrack.twilight === true);
     this.weather.setChaletExclusion(false);
     this.weather.setWeather(this.activeTrack.defaultWeather, true);
     this.ui.setWeather(this.activeTrack.defaultWeather);
@@ -552,6 +553,7 @@ export class Game {
     this.lastSeenQuickUpSeq = 0;
     this.physicsAccumulator = 0;
     this.pendingJump = false;
+    this.pendingFlip = false;
     this.pendingRecover = false;
 
     // Show snow trails & equip gear on Rudolf
@@ -603,6 +605,7 @@ export class Game {
     this.snowTrails.group.visible = false;
 
     this.chaletWorld.group.visible = true;
+    this.weather.setTwilight(false);
     this.weather.setChaletExclusion(true);
 
     this.isSitting = false;
@@ -634,8 +637,11 @@ export class Game {
 
     // Mobile frame pacing: prevents 90/120 Hz Android screens from burning GPU/CPU unnecessarily
     const elapsedMs = now - this.lastFrameTime;
+    // Keep the mobile quality preset, but let the guided ride run at 60 Hz.
+    const rideFrameMs = this.mode === 'RIDING' && this.activeTrack.theme === 'magic_town'
+      ? Math.min(this.targetFrameMs, 1000 / 60) : this.targetFrameMs;
     const frameMs = this.mode === 'FINISH' && !this.pendingFinishOutcome
-      ? Math.max(this.targetFrameMs, 1000 / 30) : this.targetFrameMs;
+      ? Math.max(this.targetFrameMs, 1000 / 30) : rideFrameMs;
     if (elapsedMs < frameMs - 1.2) {
       return;
     }
@@ -736,6 +742,7 @@ export class Game {
       paused: this.paused,
       inMainMenu: !this.hasEntered,
       trackDifficulty: this.activeTrack.difficulty,
+      twilight: this.activeTrack.twilight,
       isInsideChalet: this.mode === 'CHALET',
       weather: this.weather.getState(),
       rider: this.paused ? undefined : this.riderState ?? undefined,
@@ -998,6 +1005,8 @@ export class Game {
 
     // Fixed 120 Hz physics stepping
     this.physicsAccumulator += Math.min(dt, 0.05);
+    const previousZ = this.riderState.position.z;
+    const wasInLoop = this.riderState.inLoop;
     const wasGrinding = this.riderState.grinding;
     let stepInput = riderInput;
 
@@ -1018,6 +1027,20 @@ export class Game {
     const { position, progress } = this.riderState;
     const surface = this.activeSurface.sampleSurface(position.x, position.z);
     const lateral = THREE.MathUtils.clamp((position.x - surface.centerX) / surface.trackHalfWidth, -1.5, 1.5);
+    if (!wasInLoop && this.riderState.inLoop) this.audio.playLoopBoost();
+    for (const tower of this.activeTrack.clockTowers ?? []) {
+      if (previousZ < tower.z && position.z >= tower.z && Math.abs(position.x - surface.centerX) < tower.halfWidth) {
+        this.score.addBonusPoints(300);
+        this.score.recordEvent(progress, lateral, 'trick');
+        this.audio.playClockChime();
+        this.ui.showTrickPopup('БОЙ КУРАНТОВ +300!');
+      }
+    }
+    if (this.activeSlopeWorld.updateTown(dt, position) && this.riderState.mode === 'ground') {
+      bounceSkater(this.riderState);
+      this.audio.playSkaterBoing();
+      this.ui.showTrickPopup('ОЙ, ЁЛКИН НА КАТКЕ!');
+    }
     this.activeSlopeWorld.highlightRail(this.riderState.railId ?? null);
     if (!wasGrinding && this.riderState.grinding) {
       this.score.recordEvent(progress, lateral, 'rail');

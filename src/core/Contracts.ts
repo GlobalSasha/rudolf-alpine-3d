@@ -36,7 +36,8 @@ export type TrackId =
   | 'le_tunnel'
   | 'mausefalle'
   | 'bellevarde'
-  | 'aiguille_midi';
+  | 'aiguille_midi'
+  | 'starspire';
 
 export type FlipKind =
   | 'none' | 'backflip' | 'frontflip' | 'misty'
@@ -170,6 +171,12 @@ export interface TrackDefinition {
   jumps: TrackJump[];
   iceZones: Array<{ zStart: number; zEnd: number }>;
   tunnels?: TrackTunnel[];
+  theme?: 'magic_town';
+  twilight?: boolean;
+  rooftops?: Array<{ zStart: number; zTop: number; zEnd: number; xOffset: number; width: number; height: number }>;
+  funnels?: Array<{ zStart: number; zEnd: number; depth: number }>;
+  loops?: Array<{ zEntry: number; radius: number; shift: number }>;
+  clockTowers?: Array<{ z: number; halfWidth: number }>;
 }
 
 export interface RiderInput {
@@ -237,6 +244,12 @@ export interface SlopeRail {
 }
 
 export interface RiderState {
+  inLoop?: boolean;
+  loopProgress?: number;
+  loopAngle?: number;
+  loopBoosted?: boolean;
+  /** A guided jump protects its landing without triggering the recovery blink. */
+  protectedLanding?: boolean;
   grinding?: boolean;
   railId?: string | null;
   railStyle?: '50-50' | 'boardslide' | 'nosepress';
@@ -307,6 +320,8 @@ export interface RiderState {
 }
 
 export interface SurfaceSampler {
+  getLoops?(): NonNullable<TrackDefinition['loops']>;
+  getClockTowers?(): NonNullable<TrackDefinition['clockTowers']>;
   sampleSurface(x: number, z: number): SurfaceSample;
   getTrackLength(): number;
   getObstaclesNear(z: number, radiusZ: number): ObstacleCollider[];

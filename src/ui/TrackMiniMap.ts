@@ -25,6 +25,9 @@ const GRADIENT_STOPS: Record<TrackDifficulty, [string, string, string]> = {
   Black: ['#a855f7', '#ec4899', '#ffd56a'],
 };
 
+// A side-view loop icon identifies the vertical section on the top-down route.
+export const LOOP_ICON = 'M-8 0 C5 0 7 -12 0 -12 C-7 -12 -5 0 8 0';
+
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
@@ -279,6 +282,13 @@ export class TrackMiniMap {
     // Render miniature jump markers along the curve
     this.jumpsGroup.innerHTML = '';
     this.jumpNodes = [];
+    for (const loop of track.loops ?? []) {
+      const { x, y } = this.evaluate(loop.zEntry / track.length);
+      this.jumpsGroup.appendChild(el('path', {
+        d: LOOP_ICON, transform: `translate(${x},${y})`,
+        fill: 'none', stroke: '#ffdf64', 'stroke-width': 2,
+      }));
+    }
     for (const jump of track.jumps) {
       const jt = clamp(jump.zPeak / track.length, 0.03, 0.97);
       const s = this.evaluate(jt);
@@ -758,6 +768,8 @@ export function renderRunReplaySvg(track: TrackDefinition, telemetry: RunTelemet
     <path d="${bed}" stroke="#92dbff" stroke-width="25"/>
     <path d="${bed}" stroke="#2668a6" stroke-width="22"/>
     ${(track.tunnels ?? []).map(t => `<path d="${line(t.zStart/track.length,t.zEnd/track.length,12)}" stroke="#142f67" stroke-width="21" stroke-linecap="butt"/>`).join('')}
+    ${track.twilight ? track.iceZones.map(zone => `<path d="${line(zone.zStart/track.length,zone.zEnd/track.length,12)}" stroke="#52cafa" stroke-width="20"/>`).join('') : ''}
+    ${(track.loops ?? []).map(loop => `<path transform="translate(${xy(loop.zEntry/track.length)})" d="${LOOP_ICON}" stroke="#ffdf64" stroke-width="2.5"/>`).join('')}
     ${track.jumps.map(j => `<path transform="translate(${xy(j.zPeak/track.length)})" d="M-3-9 2-5-3-1" stroke="white" stroke-width="2"/>`).join('')}
     <mask id="delivery-route" maskUnits="userSpaceOnUse" x="0" y="0" width="360" height="132"><path class="delivery-draw" pathLength="1" d="${route}" stroke="white" stroke-width="7"/></mask>
     <g mask="url(#delivery-route)" stroke-width="3.8">${trail}</g>

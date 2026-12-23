@@ -149,6 +149,7 @@ export class WeatherSystem {
   private readonly shadowCenter = new THREE.Vector3();
   private readonly clearGroundColor = new THREE.Color(0x466891);
   private readonly stormGroundColor = new THREE.Color(0x3a4d66);
+  private twilight = false;
   private chaletExclusionEnabled = true;
   private shadowTexelSize = (SHADOW_HALF_EXTENT * 2) / SHADOW_MAP_SIZE;
   private elapsedTime = 0;
@@ -236,8 +237,23 @@ export class WeatherSystem {
     this.scene.add(this.snowPoints);
   }
 
+  public setTwilight(enabled: boolean): void {
+    if (this.twilight === enabled) return;
+    this.twilight = enabled;
+    this.setWeather(this.target.kind, true);
+  }
+
   public setWeather(kind: WeatherKind, immediate = false): void {
     this.target = cloneWeatherState(WEATHER_PRESETS[kind]);
+    if (this.twilight) {
+      // Preserve wind and snowfall choices while keeping the night palette.
+      this.target.skyTopHex = 0x101440;
+      this.target.skyHorizonHex = 0x536bb4;
+      this.target.sunColorHex = 0xb8daff;
+      this.target.ambientColorHex = 0x95baff;
+      this.target.sunIntensity = 0.72;
+      this.target.fogDensity = Math.max(0.0038, this.target.fogDensity);
+    }
     if (immediate) {
       Object.assign(this.current, cloneWeatherState(this.target));
     }
@@ -309,6 +325,7 @@ export class WeatherSystem {
 
     // Update directional sun light & forward-biased 2048px texel-snapped shadow frustum
     if (sky) {
+      sky.setTwilight(this.twilight);
       this.sunDir.copy(sky.getSunDirection());
     }
     this.sunLight.color.setHex(this.current.sunColorHex);
@@ -355,6 +372,11 @@ export class WeatherSystem {
     this.hemiLight.color.setHex(this.current.ambientColorHex);
     this.hemiLight.groundColor.copy(this.clearGroundColor).lerp(this.stormGroundColor, storm);
     this.hemiLight.intensity = THREE.MathUtils.lerp(0.56, 0.70, this.current.sunIntensity);
+
+    if (this.twilight) {
+      this.hemiLight.groundColor.setHex(0xffbf72);
+      this.hemiLight.intensity = 0.90;
+    }
 
     // Update scene fog
     this.fog.color.setHex(this.current.skyHorizonHex);

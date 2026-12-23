@@ -1,3 +1,4 @@
+import { MagicTownWorld } from './MagicTownWorld';
 import { DeliveryPlaza } from './DeliveryPlaza';
 import { APPROACH, railX, railProfile } from '../physics/Rail';
 import * as THREE from 'three';
@@ -179,6 +180,13 @@ export function planTrackFeatures(
     return true;
   };
 
+  if (track.theme === 'magic_town') {
+    for (const z of [1360, 1490, 1620]) place('turbo_gate', z, 0, 3.4, 5);
+    for (const z of [1720, 1740, 1760]) place('slalom_gate', z, z === 1740 ? -0.18 : 0.18, 2, 2.5);
+    place('snowman', 1800, -0.75, 0.55, 0.55);
+    place('snowman', 1820, 0.75, 0.55, 0.55);
+    return features;
+  }
   const patterns = ['turbo', 'slalom', 'snowmen'] as const;
   let turn = Math.floor(random() * patterns.length);
   for (let slot = 105; slot < length - 70; slot += 150 + random() * 40) {
@@ -206,6 +214,15 @@ export function planTrackFeatures(
 
 export function planRails(surface: SurfaceSampler, track: TrackDefinition, gifts: GiftItem[], features: TrackFeature[]) {
   const rails: SlopeRail[] = [];
+  if (track.theme === 'magic_town') {
+    return [65, 209, 328].map((zStart, i): SlopeRail => {
+      const x = -8;
+      const elevations = [surface.sampleSurface(x, zStart - APPROACH).height];
+      for (let d = 0; d <= 24; d += 2) elevations.push(surface.sampleSurface(x, zStart + d).height + 0.87);
+      return { id: track.id + '-rail-' + i, style: 'down_rail', zStart, zEnd: zStart + 24,
+        x, dxDz: 0, height: 0.87, elevations };
+    });
+  }
   const styles = ['box', 'down_rail', 'rainbow'] as const;
   const span = track.length / 3;
   for (let slot = 0; slot < 3; slot++) {
@@ -257,6 +274,8 @@ export function withArcadeFeatures(
     getObstaclesNear: (z, radiusZ) => surface.getObstaclesNear(z, radiusZ),
     getFenceSegments: () => surface.getFenceSegments?.() ?? [],
     getTunnels: () => surface.getTunnels?.() ?? [],
+    getLoops: () => surface.getLoops?.() ?? [],
+    getClockTowers: () => surface.getClockTowers?.() ?? [],
     getMegaJumps: () => megaJumps,
     getFeatures: () => features,
     getRails: () => rails,
@@ -324,6 +343,7 @@ export class SlopeWorld {
   private finishArch: THREE.Group | null = null;
   private mountainRange: AlpineMountainRange | null = null;
   private resortProps: AlpineResortProps | null = null;
+  private town?: MagicTownWorld;
   private grinchAmbush: SlopeGrinchAmbush | null = null;
   private built = false;
 
@@ -412,6 +432,10 @@ export class SlopeWorld {
     const hidden: THREE.Object3D[] = [];
     const culled: THREE.Mesh[] = [];
     const empty: THREE.InstancedMesh[] = [];
+    // A gate can be the first non-instanced spark on the mobile render path.
+    const sparks = this.town ? [this.burstGoldMat, this.burstRedMat, this.chevCyanMat, this.snowChunkMat]
+      .flatMap(mat => mat ? [new THREE.Mesh(this.burstGeo, mat)] : []) : [];
+    for (const mesh of sparks) this.finishEffects.add(mesh);
     this.finishEffects.scale.setScalar(0);
     this.finishEffects.traverse(obj => {
       if (!obj.visible) {
@@ -431,6 +455,7 @@ export class SlopeWorld {
       render();
       this.needsFinishWarmup = false;
     } finally {
+      for (const mesh of sparks) mesh.removeFromParent();
       this.finishEffects.scale.setScalar(1);
       for (const obj of hidden) obj.visible = false;
       for (const mesh of culled) mesh.frustumCulled = true;
@@ -452,10 +477,11 @@ export class SlopeWorld {
     this.buildMountainRange();
 
     // 3. Load optional GLB assets in parallel (gracefully fall back to procedural meshes if absent)
+    const town = this.track.theme === 'magic_town';
     const [spruceGltf, propsGltf, wildlifeGltf] = await Promise.all([
-      this.tryLoadGltf('./assets/spruce.glb?v=8'),
+      town ? null : this.tryLoadGltf('./assets/spruce.glb?v=8'),
       this.tryLoadGltf('./assets/props.glb?v=6'),
-      this.tryLoadGltf('./assets/wildlife.glb?v=3'),
+      town ? null : this.tryLoadGltf('./assets/wildlife.glb?v=3'),
     ]);
 
     const spruceRoot = spruceGltf?.scene ?? null;
@@ -467,23 +493,27 @@ export class SlopeWorld {
     if (propsRoot) applyPBRTexturesToModel(propsRoot, 'props');
 
     // 4. Instanced forest + rocks + slalom gates + mountain/ice tunnels + wildlife spectators + piste markers + jump kickers + living resort props + finish arch
-    this.buildObstaclesAndForest(spruceRoot, propsRoot);
-    this.buildTunnels();
-    this.buildSpectatorWildlife(wildlifeRoot);
-    this.buildPisteMarkers();
-    this.buildJumpMarkers();
+    if (town) {
+      this.town = new MagicTownWorld(this.track, this.surface);
+      this.group.add(this.town.root);
+    } else {
+      this.buildObstaclesAndForest(spruceRoot, propsRoot);
+      this.buildTunnels();
+      this.buildSpectatorWildlife(wildlifeRoot);
+      this.buildPisteMarkers();
+      this.buildJumpMarkers();
+      this.buildMegaJumpChevrons();
+
+      this.resortProps = new AlpineResortProps(this.surface, this.track);
+      this.resortProps.build();
+      applyPBRTexturesToModel(this.resortProps.group, 'props');
+      this.group.add(this.resortProps.group);
+
+      this.grinchAmbush = new SlopeGrinchAmbush(this.surface, this.track);
+      this.group.add(this.grinchAmbush.group);
+    }
     this.buildArcadeFeatures();
     this.buildRails();
-    this.buildMegaJumpChevrons();
-
-    this.resortProps = new AlpineResortProps(this.surface, this.track);
-    this.resortProps.build();
-    applyPBRTexturesToModel(this.resortProps.group, 'props');
-    this.group.add(this.resortProps.group);
-
-    this.grinchAmbush = new SlopeGrinchAmbush(this.surface, this.track);
-    this.group.add(this.grinchAmbush.group);
-
     this.buildFinishArch(propsRoot);
 
     // 5. Animated 3D Gifts with glowing sparkle rings
@@ -2961,6 +2991,10 @@ export class SlopeWorld {
     }
   }
 
+  public updateTown(dt: number, position: Vec3): boolean {
+    return this.town?.update(dt, position) ?? false;
+  }
+
   public updateGrinchAmbush(
     dt: number,
     elapsedTime: number,
@@ -3096,6 +3130,12 @@ export class SlopeWorld {
         continue;
       }
 
+      // On a straight boulevard every distant parcel otherwise enters the frustum.
+      if (this.town && riderPos) {
+        const ahead = visual.root.position.z - riderPos.z;
+        visual.root.visible = ahead > -25 && ahead < 165;
+        if (!visual.root.visible) continue;
+      }
       visual.root.rotation.y = elapsedTime * (visual.golden ? 2.1 : 1.45) + visual.phase;
       visual.root.position.y = visual.baseY + Math.sin(elapsedTime * 2.8 + visual.phase) * 0.18;
       visual.ring.rotation.z = -elapsedTime * 1.8;
@@ -3146,6 +3186,8 @@ export class SlopeWorld {
   }
 
   public dispose(): void {
+    this.town?.dispose();
+    this.town = undefined;
     this.delivery?.dispose();
     this.railBatch?.dispose();
     if (this.mountainRange) {

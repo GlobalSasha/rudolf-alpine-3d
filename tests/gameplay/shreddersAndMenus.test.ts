@@ -77,7 +77,7 @@ function makeTestRail(zStart = 50, zEnd = 74, slope = 0.2): SlopeRail {
 }
 
 describe('Shredders PS5 snowpark rails, grind physics & cinematic camera', () => {
-  it('places deterministic snowpark rails on every one of the 13 Alpine tracks without overlapping tunnels or jumps', () => {
+  it('places deterministic snowpark rails on every Alpine track without overlapping tunnels or jumps', () => {
     let totalRails = 0;
     for (const track of TRACK_LIST) {
       const surface = new TrackSurface(track);

@@ -967,7 +967,7 @@ export class SnowTrails {
       this.breakAllRibbons();
     }
 
-    const onGround = riderState.mode === 'ground';
+    const onGround = riderState.mode === 'ground' && !riderState.inLoop;
 
     // Big snow explosion on jump landing
     if (onGround && this.wasAirborne && this.lastLandingCooldown <= 0) {

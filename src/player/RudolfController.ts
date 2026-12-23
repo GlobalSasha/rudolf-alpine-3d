@@ -947,7 +947,10 @@ export class RudolfController {
     this.basisMat.makeBasis(this.basisRight, this.basisUp, this.basisForward);
     this.targetQuat.setFromRotationMatrix(this.basisMat);
     // Tightly hug the slope normal so skis stay planted on snow with zero floating lag
-    this.root.quaternion.slerp(this.targetQuat, 1 - Math.exp(-32 * safeDt));
+    // The loop already supplies a continuous moving frame. Lag would sink
+    // the tips of the skis into the road on the vertical sections.
+    if (state.inLoop) this.root.quaternion.copy(this.targetQuat);
+    else this.root.quaternion.slerp(this.targetQuat, 1 - Math.exp(-32 * safeDt));
 
     if (state.finished) {
       this.modelPivot.visible = true;

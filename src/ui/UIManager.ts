@@ -26,7 +26,7 @@ import { CHALET_TRACKS } from '../audio/AudioEngine';
 import type { InputManager } from '../core/Input';
 import { TouchControls } from './TouchControls';
 import { MenuBackdrop } from './MenuBackdrop';
-import { TrackMiniMap, renderRunReplaySvg } from './TrackMiniMap';
+import { LOOP_ICON, TrackMiniMap, renderRunReplaySvg } from './TrackMiniMap';
 import { GearPreview3D } from './GearPreview3D';
 import { TRACK_LIST } from '../data/tracks';
 
@@ -336,6 +336,11 @@ function renderTrackThumbSvg(
     })
     .join('');
 
+  const loopPaths = (def.loops ?? []).map(loop => {
+    const p = sampleAtT(loop.zEntry / def.length);
+    return `<path transform="translate(${p.sx},${p.sy}) scale(2.5)" d="${LOOP_ICON}" fill="none" stroke="#ffd65d" stroke-width="2.2"/>`;
+  }).join('');
+
   const startP = sampleAtT(0);
   const endP = sampleAtT(1);
   return `
@@ -345,6 +350,7 @@ function renderTrackThumbSvg(
       ${icePaths}
       ${tunnelPaths}
       <path d="${pathD}" fill="none" stroke="${accent}" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+      ${loopPaths}
       ${jumpDots}
       <circle cx="${startP.sx.toFixed(1)}" cy="${startP.sy.toFixed(1)}" r="6.2" fill="#ffffff" stroke="${accent}" stroke-width="2.6"/>
       <circle cx="${endP.sx.toFixed(1)}" cy="${endP.sy.toFixed(1)}" r="6.6" fill="#ffd43b" stroke="#0f2342" stroke-width="2.2"/>

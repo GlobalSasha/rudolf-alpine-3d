@@ -467,6 +467,9 @@ export class CameraController {
       this.chaseForward.lerp(this.tempVel, 0.45 + speedRatio * 0.3).normalize();
     }
 
+    // Keep a stable world axis as the tangent reverses above the loop.
+    if (state.inLoop) this.chaseForward.set(0, 0, 1);
+
     // Closer, higher angled chase framing so Rudolf stays prominent in the lower third
     // while giving a clear downhill view over his shoulders onto the approaching slope
     const inTunnel = Boolean(state.inTunnel);
@@ -538,6 +541,16 @@ export class CameraController {
       : THREE.MathUtils.lerp(state.position.y + 0.92, groundAtLookY + 1.12, 0.62 - this.shotAir * 0.36);
 
     this.desiredLookAt.set(lookX, lookY + thumpOffset * 0.1, lookZ);
+
+    if (state.inLoop) {
+      const t = state.loopProgress ?? 0;
+      const side = THREE.MathUtils.smoothstep(Math.min(t, 1 - t), 0, 0.21);
+      const { x, y, z } = state.position;
+      // Slide out alongside the luminous road, looking slightly into the ring.
+      // Keep the post-damping terrain clearance below active throughout.
+      this.desiredPos.lerp(this.tempVel.set(x + 18, y + 3 * state.surfaceNormal.y, z - 3.5 + 3 * state.surfaceNormal.z), side);
+      this.desiredLookAt.lerp(this.tempVel.set(x, y + 1.3 * state.surfaceNormal.y, z), side);
+    }
 
     const posSmooth = isWipeout ? 0.32 : 0.13;
     const lookSmooth = isWipeout ? 0.22 : 0.1;

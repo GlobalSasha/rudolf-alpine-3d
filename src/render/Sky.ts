@@ -30,6 +30,7 @@ uniform float uCloudCoverage;
 uniform float uStormFactor;
 uniform float uTime;
 uniform float uCloudTime;
+uniform bool uTwilight;
 
 varying vec3 vWorldDir;
 
@@ -87,8 +88,29 @@ float hgPhase(float cosTheta, float g) {
   return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 0.05), 1.5));
 }
 
-void main() {
-  vec3 dir = normalize(vWorldDir);
+// The same sky program serves both day and night. Star cells are fixed
+// to the viewing direction so the field stays still as the rider moves.
+vec3 twilightSky(vec3 dir) {
+  float elevation = max(0.0, dir.y);
+  vec3 sky = mix(uHorizonColor, uTopColor, smoothstep(0.0, 0.53, elevation));
+  float azimuth = atan(dir.x, dir.z);
+  float phase = azimuth * 4.0 + uTime * 0.12;
+  float edge = 0.17 + 0.065 * sin(phase) + 0.032 * sin(phase * 2.0 + uTime * 0.09);
+  float d = elevation - edge;
+  float rays = 0.46 + 0.54 * skyNoise(vec2(azimuth * 90.0 + uTime * 0.48, d * 1.7));
+  float ribbon = smoothstep(-0.035, 0.015, d) * exp(-max(d, 0.0) * 11.0);
+  sky += mix(vec3(0.01, 0.29, 0.23), vec3(0.15, 0.04, 0.35),
+             smoothstep(0.0, 0.15, d)) * ribbon * rays;
+  vec2 grid = vec2(azimuth, asin(clamp(dir.y, -1.0, 1.0))) * 65.0;
+  vec2 cell = floor(grid);
+  float seed = skyHash(cell);
+  vec2 offset = vec2(skyHash(cell + 17.0), skyHash(cell + 32.0));
+  float r = length(fract(grid) - mix(vec2(0.18), vec2(0.82), offset));
+  float star = (1.0 - smoothstep(0.015, 0.115, r)) * step(0.83, seed);
+  return sky + star * smoothstep(0.01, 0.13, elevation) * (1.25 + 0.5 * sin(uTime + 40.0 * seed));
+}
+
+vec3 daylightSky(vec3 dir) {
   vec3 sunDir = normalize(uSunDir);
 
   // Rich 3-stop Alpine atmospheric gradient: deep cobalt zenith -> cerulean mid -> luminous horizon
@@ -217,7 +239,12 @@ void main() {
   vec3 stormVeil = mix(uHorizonColor * 0.86, vec3(0.46, 0.54, 0.64), smoothstep(0.35, 1.0, uStormFactor) * 0.42);
   skyCol = mix(skyCol, stormVeil, uStormFactor * 0.38 * horizonBlend);
 
-  gl_FragColor = vec4(skyCol, 1.0);
+  return skyCol;
+}
+
+void main() {
+  vec3 dir = normalize(vWorldDir);
+  gl_FragColor = vec4(uTwilight ? twilightSky(dir) : daylightSky(dir), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -256,6 +283,7 @@ export class AlpineSky {
       uStormFactor: { value: 0.0 },
       uTime: { value: 0.0 },
       uCloudTime: { value: 0.0 },
+      uTwilight: { value: false },
     };
 
     this.material = new THREE.ShaderMaterial({
@@ -322,6 +350,10 @@ export class AlpineSky {
     );
   }
 
+  public setTwilight(enabled: boolean): void {
+    this.material.uniforms.uTwilight.value = enabled;
+  }
+
   public getSunDirection(): THREE.Vector3 {
     return this.sunDir;
   }
@@ -371,7 +403,7 @@ export class AlpineSky {
     }
 
     // Procedural PMREM fallback: cache per discrete weather kind (eliminates mid-frame stalls)
-    if (weather.kind !== this.lastEnvKind) {
+    if (!u.uTwilight.value && weather.kind !== this.lastEnvKind) {
       this.lastEnvKind = weather.kind;
       const cached = this.envCache.get(weather.kind);
       if (cached) {

@@ -6,6 +6,7 @@ export interface AudioUpdateContext {
   inMainMenu?: boolean;
   paused?: boolean;
   trackDifficulty?: TrackDifficulty;
+  twilight?: boolean;
   isInsideChalet: boolean;
   weather: WeatherState;
   rider?: RiderState;
@@ -284,6 +285,38 @@ export class AudioEngine {
       osc.stop(start + 0.7);
       overtone.stop(start + 0.7);
     });
+  }
+
+  private townNote(hz: number, target: number, delay: number, duration: number, level: number): void {
+    if (!this.ctx || !this.sfxBus || this.muted) return;
+    const start = this.ctx.currentTime + delay;
+    const osc = this.ctx.createOscillator(), gain = this.ctx.createGain();
+    osc.frequency.setValueAtTime(hz, start);
+    osc.frequency.exponentialRampToValueAtTime(target, start + duration * 0.55);
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(level, start + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    osc.connect(gain).connect(this.sfxBus);
+    osc.start(start);
+    osc.stop(start + duration);
+  }
+
+  public playClockChime(): void {
+    [392, 523.25, 659.25, 784].forEach((hz, i) => {
+      this.townNote(hz, hz, i * 0.21, 2.3, 0.16);
+      this.townNote(hz * 2.71, hz * 2.71, i * 0.21, 0.8, 0.045);
+    });
+  }
+
+  public playLoopBoost(): void {
+    this.playTurboBoost();
+    this.townNote(164, 1318, 0, 1.15, 0.09);
+  }
+
+  public playSkaterBoing(): void {
+    this.townNote(140, 740, 0, 0.34, 0.16);
+    this.townNote(988, 784, 0.13, 0.25, 0.1);
+    this.townNote(1318, 1175, 0.25, 0.4, 0.08);
   }
 
   public playJump(): void {
@@ -1157,6 +1190,7 @@ export class AudioEngine {
       case 'RIDING':
       case 'WIPEOUT':
       case 'RECOVERY':
+        if (ctx.twilight) return 'starlight';
         return ctx.trackDifficulty === 'Red' || ctx.trackDifficulty === 'Black'
           ? 'slope_extreme' : 'slope_sunny';
       default:

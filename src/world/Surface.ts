@@ -55,6 +55,9 @@ interface Section {
   bank: number;
   jump?: TrackJump;
   lift: number;
+  roof?: NonNullable<TrackDefinition['rooftops']>[number];
+  deck: number;
+  bowl: number;
 }
 
 function heightAt(row: Section, x: number) {
@@ -66,7 +69,12 @@ function heightAt(row: Section, x: number) {
   const lip = jump
     ? row.lift * smoother((0.5 - Math.abs(dx - jump.xOffset) / jump.width) / 0.4)
     : 0;
-  return row.base + dx * row.bank + berm + lip;
+  const deck = row.roof
+    ? row.deck * smoother(1 - (Math.abs(dx - row.roof.xOffset) - row.roof.width / 2) / 3)
+    : 0;
+  // Continue the bowl into a shoulder, without raising the distant valley.
+  const bowl = row.bowl ? row.bowl * Math.min(1.2, Math.abs(dx) / row.width) ** 2 : 0;
+  return row.base + dx * row.bank + berm + lip + deck + bowl;
 }
 
 export class TrackSurface implements SurfaceSampler {
@@ -103,6 +111,8 @@ export class TrackSurface implements SurfaceSampler {
   getGifts(): GiftItem[] { return this.gifts; }
   getAllObstacles(): ObstacleCollider[] { return this.obstacles; }
   getFenceSegments(): FenceSegment[] { return this.fenceSegments; }
+  getLoops() { return this.track.loops ?? []; }
+  getClockTowers() { return this.track.clockTowers ?? []; }
   getTunnels(): TrackTunnel[] { return this.track.tunnels ?? []; }
 
   getObstaclesNear(z: number, radiusZ: number): ObstacleCollider[] {
@@ -137,7 +147,14 @@ export class TrackSurface implements SurfaceSampler {
       const bend = 5.5 * (span / longest) ** 2;
       lift = jump.height * (smoother(t) - bend * t ** 3 * (1 - t) ** 2);
     }
+    const roof = this.track.rooftops?.find(r => z > r.zStart && z < r.zEnd);
+    const funnel = this.track.funnels?.find(f => z > f.zStart && z < f.zEnd);
+    const deck = roof ? roof.height * smoother((z - roof.zStart) / (roof.zTop - roof.zStart))
+      * smoother((roof.zEnd - z) / 30) : 0;
+    const bowl = funnel ? funnel.depth * smoother((z - funnel.zStart) / 75)
+      * smoother((funnel.zEnd - z) / 65) : 0;
     return {
+      roof, deck, bowl,
       center: this.center.at(i, z), width: this.width.at(i, z),
       base: this.elevation.at(i, z) + rollers, bank: this.bank.at(i, z), jump, lift,
     };
@@ -170,6 +187,27 @@ export class TrackSurface implements SurfaceSampler {
 
   private populate(random: () => number) {
     const { id, giftCount, length, jumps } = this.track;
+    if (this.track.theme === 'magic_town') {
+      // Hand-placed lines keep the landing, the loop and the clock arch clear.
+      const line = (count: number, start: number, end: number, offset: (t: number, w: number) => number, golden = false) => {
+        for (let i = 0; i < count; i++) {
+          const t = i / (count - 1), z = start + (end - start) * t;
+          const row = this.section(z), x = row.center + offset(t, row.width);
+          this.gifts.push({ id: id + '-gift-' + (this.gifts.length + 1), x, z,
+            y: heightAt(row, x) + 0.85, golden, collected: false, points: golden ? 300 : 100 });
+        }
+      };
+      line(6, 25, 151, t => 9 * t * t);
+      line(5, 183, 281, () => 9, true);
+      line(4, 313, 380, t => 7 - 14 * t);
+      line(10, 404, 660, t => -6 - 7 * Math.sin(Math.PI * t));
+      line(8, 705, 968, (t, w) => 0.76 * w * Math.sin(3 * Math.PI * t), true);
+      line(4, 994, 1070, t => -6 * t);
+      line(3, 1146, 1205, t => 6 * (1 - t));
+      line(14, 1310, 1660, t => 5 * Math.sin(4 * Math.PI * t));
+      line(10, 1690, 1920, t => 4 * Math.sin(3 * Math.PI * t));
+      return;
+    }
     const spacing = length / (giftCount + 1);
     const lips = new Map<number, TrackJump>();
     for (const jump of jumps) lips.set(Math.round(jump.zPeak / spacing), jump);

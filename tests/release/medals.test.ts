@@ -17,14 +17,15 @@ const TABLE: Record<TrackId, [number, number, number]> = {
   le_tunnel: [5800, 13600, 23300],
   mausefalle: [6900, 16100, 27700],
   bellevarde: [7300, 17100, 29400],
+  starspire: [6300, 14700, 25200],
   aiguille_midi: [8000, 18700, 32000],
 };
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('track medals', () => {
-  it('matches the threshold table for all 13 tracks', () => {
-    expect(TRACK_LIST).toHaveLength(13);
+  it('matches the threshold table for all 14 tracks', () => {
+    expect(TRACK_LIST).toHaveLength(14);
     for (const t of TRACK_LIST) {
       const [bronze, silver, gold] = TABLE[t.id];
       expect(getMedalThresholds(t), t.id).toEqual({ bronze, silver, gold });
@@ -41,9 +42,9 @@ describe('track medals', () => {
     expect(getMedal(13800, th)).toBe('gold');
   });
 
-  it('counts 0/39 with no records and 39/39 with all gold', () => {
+  it('counts 0/42 with no records and 42/42 with all gold', () => {
     expect(countTrophies(() => 0)).toBe(0);
-    expect(countTrophies(() => 1_000_000)).toBe(39);
+    expect(countTrophies(() => 1_000_000)).toBe(42);
     expect(countTrophies((id) => (id === 'sunnegga' ? 8100 : 0))).toBe(2);
   });
 

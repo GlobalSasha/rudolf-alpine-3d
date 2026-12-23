@@ -1,3 +1,4 @@
+import { sampleLoop, type Loop } from '../world/LoopPath';
 import { APPROACH, railX, railProfile } from './Rail';
 import type {
   FenceStretchState, FlipKind, GearType, GrabKind, ObstacleCollider, RiderInput, RiderState, SurfaceSample,
@@ -29,6 +30,7 @@ const ZERO = { x: 0, y: 0, z: 0 };
 const FORWARD = { x: 0, y: 0, z: 1 };
 
 interface RiderClock {
+  completedLoop?: number;
   exitedRail?: string;
   time: number;
   jump: boolean;
@@ -185,6 +187,7 @@ function updateSurface(rider: RiderState, s: SurfaceSample) {
 
 function changeMode(rider: RiderState, mode: RiderState['mode']) {
   if (rider.mode === mode) return;
+  if (rider.mode === 'air') rider.protectedLanding = false;
   if (rider.grinding) {
     rider.grinding = false;
     rider.railId = null;
@@ -576,7 +579,7 @@ function land(r: RiderState, s: SurfaceSample) {
   // preventing frustrating wipeouts when landing upright off big kickers (hard slams >= 11.8 m/s still crash).
   const impactLimit = alignment < 0.28 ? 11.6 : 10.4;
   const failed = badSpin || badFlip || impact > impactLimit || badAngle || (impact > 8.0 && alignment > 0.82);
-  if (failed && r.protectTimer <= 0) {
+  if (failed && !r.protectedLanding && r.protectTimer <= 0) {
     changeMode(r, 'wipeout');
     r.compression = 1;
     return false;
@@ -742,8 +745,115 @@ function rideRail(r: RiderState, surface: SurfaceSampler, clock: RiderClock, ste
   return true;
 }
 
+/** A glancing, protected hop. Preserve the player's line across the ice. */
+export function bounceSkater(r: RiderState) {
+  if (r.mode !== 'ground' || r.inLoop) return;
+  changeMode(r, 'air');
+  r.velocity = add(r.velocity, r.surfaceNormal, 4.4);
+  r.speed = length(r.velocity);
+  r.protectedLanding = true;
+}
+
+/** Ease into a guided line over the remaining runway, ending parallel to Z.
+ * A jump already in progress settles progressively onto the snow. */
+function guideTo(r: RiderState, surface: SurfaceSampler, end: number, targetX: number, speed: number) {
+  const { x, y, z } = r.position;
+  const dz = Math.max(0, Math.min(end - z, speed * STEP));
+  const fraction = end <= z ? 1 : dz / (end - z);
+  const nextX = targetX + (x - targetX) * (1 - fraction) ** 2;
+  const snow = surface.sampleSurface(nextX, z + dz);
+  const clearance = Math.max(0, y - surface.sampleSurface(x, z).height - STEP * 6);
+  r.position = { x: nextX, y: snow.height + clearance * (1 - fraction), z: z + dz };
+  updateSurface(r, snow);
+  changeMode(r, 'ground');
+  r.heading = unit({ x: nextX - x, y: r.position.y - y, z: dz });
+  r.velocity = scale(r.heading, speed);
+  r.speed = speed;
+  r.maxSpeedReached = Math.max(r.maxSpeedReached, speed);
+  r.edgeAngle = r.yawRate = r.lateralSkid = r.brake = 0;
+  r.fenceStretch = null;
+}
+
+function rideLoop(r: RiderState, surface: SurfaceSampler, clock: RiderClock, loop: Loop) {
+  const progress = r.loopProgress ?? 0;
+  if (clock.jump && progress >= 0.35 && progress <= 0.68) r.loopBoosted = true;
+  const speed = clamp(r.speed, 28, 38);
+  const t = Math.min(1, progress + STEP * speed / (TWO_PI * loop.radius));
+  const p = sampleLoop(surface, loop, t);
+  r.loopAngle = p.angle;
+  r.loopProgress = t;
+  r.inLoop = t < 1;
+  r.position = { x: p.x, y: p.y, z: p.z };
+  r.heading = unit({ x: p.dx, y: p.dy, z: p.dz });
+  r.surfaceNormal = unit({ x: 0, y: p.dz, z: -p.dy });
+  r.distanceToCenter = Math.abs(p.x);
+  // Progress stays at the entry station while the rider travels backwards overhead.
+  if (!r.inLoop) {
+    updateSurface(r, surface.sampleSurface(p.x, p.z));
+    r.lastSafePos = { ...r.position };
+    r.lastSafeHeading = { ...r.heading };
+    r.lastTrickBonus = r.loopBoosted ? 500 : 250;
+    r.lastTrickText = r.loopBoosted ? 'МЁРТВАЯ ПЕТЛЯ +500!' : 'ПЕТЛЯ 360° +250!';
+    r.stompBoost = 0;
+    r.trickSeq++;
+    clock.completedLoop = loop.zEntry;
+  }
+  r.speed = speed + (!r.inLoop && r.loopBoosted ? 8 : 0);
+  r.velocity = scale(r.heading, r.speed);
+  r.maxSpeedReached = Math.max(r.maxSpeedReached, r.speed);
+}
+
+function rideTown(r: RiderState, surface: SurfaceSampler, clock: RiderClock, loop: Loop) {
+  const { zEntry, shift } = loop;
+  const { x, z } = r.position;
+  if (r.inLoop) {
+    rideLoop(r, surface, clock, loop);
+    return true;
+  }
+  if (clock.completedLoop !== zEntry && z >= zEntry - 90 && z <= zEntry + 1) {
+    guideTo(r, surface, zEntry, -shift / 2, smooth(Math.max(8, r.speed), 33, 0.85));
+    if (r.position.z >= zEntry) {
+      r.inLoop = true;
+      r.loopProgress = r.loopAngle = 0;
+      r.loopBoosted = false;
+      r.speed = Math.max(28, r.speed);
+      r.velocity = scale(r.heading, r.speed);
+    }
+    return true;
+  }
+
+  const tower = surface.getClockTowers?.()[0];
+  if (tower && z >= tower.z - 75 && z < tower.z - 26) {
+    guideTo(r, surface, tower.z - 26, 0, smooth(Math.max(10, r.speed), 29, 0.5));
+    if (r.position.z >= tower.z - 26) {
+      // Solve for a five-metre clearance at the dial, then let normal flight
+      // handle steering, tricks and touchdown beyond the tower.
+      const duration = 26 / r.speed;
+      const rise = surface.sampleSurface(0, tower.z).height + 5 - r.position.y;
+      changeMode(r, 'air');
+      r.velocity = { x: 0, y: rise / duration + G * duration / 2, z: r.speed };
+      r.protectedLanding = true;
+    }
+    return true;
+  }
+
+  // A soft divider leaves both lanes free around the central plaza tree.
+  if (Math.abs(z - 530) < 27) {
+    const center = surface.sampleSurface(x, z).centerX;
+    const minDistance = 7 * Math.cos(Math.PI * (z - 530) / 54) ** 2;
+    if (Math.abs(x - center) < minDistance) {
+      const side = Math.sign(x - center) || 1;
+      r.position.x = center + side * minDistance;
+      r.velocity.x = side * Math.max(0, side * r.velocity.x);
+    }
+  }
+  return false;
+}
+
 function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather: WeatherState,
   clock: RiderClock) {
+  const loop = surface.getLoops?.()[0];
+  if (loop && r.mode !== 'wipeout' && r.mode !== 'recover' && rideTown(r, surface, clock, loop)) return;
   if (r.mode === 'wipeout') {
     clock.getUp ||= clock.jump || clock.recover;
     if (clock.getUp && r.modeTimer >= QUICK_UP_DELAY) {
