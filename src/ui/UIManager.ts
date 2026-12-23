@@ -990,6 +990,14 @@ export class UIManager {
                 <summary class="ny-settings-summary" data-menu-item="3">Настройки</summary>
                 ${renderSettingsPanel()}
               </details>
+
+              <button type="button" class="ny-menu-btn ny-btn-glass alpine-hidden" data-action="quit-app" data-menu-item="4">
+                <span class="ny-btn-main">
+                  <span class="ny-btn-title">Выйти из игры</span>
+                  <span class="ny-btn-meta">Закрыть программу</span>
+                </span>
+                <span class="ny-btn-arrow" aria-hidden="true">✕</span>
+              </button>
             </nav>
 
             <footer class="ny-menu-footer">
@@ -997,7 +1005,7 @@ export class UIManager {
               <span>·</span>
               <span>Enter — выбрать</span>
               <span>·</span>
-              <span>Esc — закрыть окно</span>
+              <span>F11 — полный экран</span>
             </footer>
           </div>
         </div>
@@ -1444,6 +1452,17 @@ export class UIManager {
     this.root.querySelectorAll('[data-action="close-leaderboard"]').forEach((el) => {
       el.addEventListener('click', () => this.closeLeaderboardModal());
     });
+
+    const quitBtn = this.root.querySelector<HTMLButtonElement>('[data-action="quit-app"]');
+    const tauri = (window as unknown as {
+      __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> };
+    }).__TAURI_INTERNALS__;
+    if (quitBtn && tauri?.invoke) {
+      quitBtn.classList.remove('alpine-hidden');
+      quitBtn.addEventListener('click', () => {
+        void tauri.invoke?.('quit_app');
+      });
+    }
 
     this.leaderboardModalEl.addEventListener('click', (ev) => {
       if (ev.target === this.leaderboardModalEl) {

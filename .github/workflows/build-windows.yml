@@ -1,0 +1,86 @@
+name: Build Windows EXE (Tauri v2)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install JS dependencies & run checks
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm test
+
+      - name: Build lightweight Windows EXE (Portable + NSIS Setup)
+        shell: pwsh
+        run: |
+          npx --yes @tauri-apps/cli@2 build --bundles nsis
+          New-Item -ItemType Directory -Force -Path windows-dist | Out-Null
+          $portable = "src-tauri/target/release/rudolf-alpine-3d.exe"
+          if (-not (Test-Path $portable)) {
+            throw "Expected standalone executable not found at $portable"
+          }
+          Copy-Item $portable "windows-dist/Rudolf-Alpine-3D-Portable.exe"
+          $setup = Get-ChildItem "src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $setup) {
+            throw "Expected NSIS setup installer not found"
+          }
+          Copy-Item $setup.FullName "windows-dist/Rudolf-Alpine-3D-Setup.exe"
+          Get-ChildItem windows-dist | Format-Table Name, Length
+
+      - name: Upload Windows EXE artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rudolf-alpine-windows-exe
+          path: |
+            windows-dist/Rudolf-Alpine-3D-Portable.exe
+            windows-dist/Rudolf-Alpine-3D-Setup.exe
+          retention-days: 30
+
+      - name: Publish GitHub Release (windows-latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-latest
+          name: "Альпы Рудольфа — Windows EXE (x64)"
+          body: |
+            Лёгкая десктопная сборка для Windows 10/11 (x64) на базе **Tauri v2 + системный WebView2** (без встроенного Chromium — низкое потребление ОЗУ и места на диске).
+
+            - **`Rudolf-Alpine-3D-Portable.exe`** — один автономный файл: скачал и сразу запустил двойным кликом без установки.
+            - **`Rudolf-Alpine-3D-Setup.exe`** — установщик с ярлыком на Рабочем столе и в меню «Пуск» (не требует прав администратора, при необходимости сам докачает Microsoft WebView2).
+
+            Горячие клавиши: `F11` или `Alt+Enter` — полноэкранный режим, `Esc` — пауза.
+          files: |
+            windows-dist/Rudolf-Alpine-3D-Portable.exe
+            windows-dist/Rudolf-Alpine-3D-Setup.exe
+          make_latest: true

@@ -15,5 +15,8 @@ android/capacitor-cordova-android-plugins/build/
 coverage/
 .env
 .env.*
+src-tauri/target/
+windows-dist/
+*.exe
 
 .omx/

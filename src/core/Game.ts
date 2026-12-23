@@ -274,6 +274,7 @@ export class Game {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('pointerdown', this.unlockMenuAudio, true);
     window.addEventListener('keydown', this.unlockMenuAudio, true);
+    window.addEventListener('keydown', this.handleDesktopShortcut);
     window.addEventListener('click', this.unlockMenuAudio, true);
     window.__rudolfHandleBack = this.handleBack;
     document.addEventListener('visibilitychange', this.handleVisibility);
@@ -628,6 +629,12 @@ export class Game {
   private readonly loop = (now: number): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.loop);
+
+    // Zero GPU/CPU draw when desktop window or browser tab is minimized/hidden
+    if (document.hidden) {
+      this.lastFrameTime = now;
+      return;
+    }
 
     // Pause heavy 3D rendering while opaque Main Menu covers the canvas (stops phone overheating in menu!)
     if (!this.hasEntered && this.renderedMenuWarmup) {
@@ -1274,6 +1281,23 @@ export class Game {
     return 'handled';
   };
 
+  private readonly handleDesktopShortcut = (ev: KeyboardEvent): void => {
+    if (ev.key !== 'F11' && !(ev.altKey && ev.key === 'Enter')) return;
+    ev.preventDefault();
+    const tauri = (window as unknown as {
+      __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> };
+    }).__TAURI_INTERNALS__;
+    if (tauri?.invoke) {
+      void tauri.invoke('toggle_fullscreen');
+      return;
+    }
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    } else {
+      void document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  };
+
   private readonly handleVisibility = (): void => {
     this.audio.setBackgrounded(document.hidden);
     if (document.hidden) {
@@ -1288,6 +1312,7 @@ export class Game {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('pointerdown', this.unlockMenuAudio, true);
     window.removeEventListener('keydown', this.unlockMenuAudio, true);
+    window.removeEventListener('keydown', this.handleDesktopShortcut);
     window.removeEventListener('click', this.unlockMenuAudio, true);
     if (window.__rudolfHandleBack === this.handleBack) delete window.__rudolfHandleBack;
     document.removeEventListener('visibilitychange', this.handleVisibility);
