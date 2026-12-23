@@ -374,6 +374,16 @@ export class CameraController {
         this.currentPos.y = Math.min(this.currentPos.y, 2.82);
       }
     } else {
+      // After a large displacement the spring can stick to the opposite wall.
+      // Reset it if the chalet blocks the entire line back to the player.
+      const p = options.playerPos;
+      const hit = this.intersectOutsideBox(p.x, p.y + 1.72, p.z,
+        this.currentPos.x - p.x, this.currentPos.y - p.y - 1.72, this.currentPos.z - p.z,
+        YARD_WALL.minX, YARD_WALL.maxX, YARD_WALL.minY, YARD_WALL.maxY, YARD_WALL.minZ, YARD_WALL.maxZ);
+      if (hit < 1) {
+        this.currentPos.copy(this.desiredPos);
+        this.posVelocity.set(0, 0, 0);
+      }
       this.keepOutsideChalet(this.currentPos);
     }
     this.applyCameraTransform(0);

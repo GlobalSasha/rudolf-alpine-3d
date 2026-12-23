@@ -210,7 +210,7 @@ void main() {
     vec3 surfGrad = dPosX * dHX + dPosY * dHY;
     float gradLen = length(surfGrad);
     if (gradLen > 1e-5) {
-      float cliffRoughness = smoothstep(0.78, 0.44, baseN.y);
+      float cliffRoughness = 1.0 - smoothstep(0.44, 0.78, baseN.y);
       float bumpAmp = mix(0.10, 0.42, cliffRoughness) * detailFade;
       N = normalize(baseN - (surfGrad / gradLen) * clamp(gradLen * 0.35, 0.0, 1.0) * bumpAmp);
     }
@@ -238,7 +238,7 @@ void main() {
 
   float snowMask = smoothstep(snowThreshold - 0.065, snowThreshold + 0.085, N.y);
   // Subtle wind-scoured exposed rock on razor-steep high faces
-  snowMask *= 1.0 - smoothstep(0.58, 0.36, baseN.y) * smoothstep(0.35, 0.85, relAlt) * 0.85;
+  snowMask *= 1.0 - (1.0 - smoothstep(0.36, 0.58, baseN.y)) * smoothstep(0.35, 0.85, relAlt) * 0.85;
   snowMask = clamp(snowMask, 0.0, 1.0);
 
   // Crisp alpine snow albedo with subtle glacial blue tint inside deep cirques
@@ -267,12 +267,12 @@ void main() {
   vec3 warmSunLight = uSunColor * vec3(1.08, 0.99, 0.89) * ndl * sunScale;
 
   // Deep rich cool cobalt-blue ambient shadow fill (strong sunlit/shadow contrast!)
-  vec3 cobaltShadowSky = mix(uSkyTopColor * 1.15, uAmbientColor, 0.46) * vec3(0.58, 0.78, 1.18);
+  vec3 cobaltShadowSky = mix(uHorizonColor, uAmbientColor, 0.55) * vec3(0.95, 0.96, 1.0);
   vec3 stormAmbient = mix(uAmbientColor, uHorizonColor, 0.38) * 0.75;
   vec3 shadowFillColor = mix(cobaltShadowSky, stormAmbient, uStormFactor);
 
-  float shadowBounce = mix(0.34, 0.58, snowMask);
-  vec3 ambientLight = shadowFillColor * skyVis * cavityAO * shadowBounce;
+  float shadowBounce = mix(0.76, 0.58, snowMask);
+  vec3 ambientLight = shadowFillColor * mix(0.36, 1.0, skyVis) * cavityAO * shadowBounce;
 
   // Subtle upward snow-valley bounce light on steep shaded rock overhangs
   float groundBounceMask = clamp(-N.y * 0.5 + 0.35, 0.0, 1.0) * (1.0 - ndlRock);
@@ -311,6 +311,8 @@ void main() {
   vec3 finalColor = mix(litColor, aerialColor, aerialFactor);
 
   gl_FragColor = vec4(finalColor, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 

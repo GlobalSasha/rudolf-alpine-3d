@@ -15,3 +15,5 @@ android/capacitor-cordova-android-plugins/build/
 coverage/
 .env
 .env.*
+
+.omx/

@@ -186,6 +186,9 @@ export class ChaletWorld {
   private chaletBoxColliders: BoxCollider2D[] = [];
   private chaletCircleColliders: CircleCollider2D[] = [];
   private readonly loftBoxColliders: BoxCollider2D[] = [];
+  private readonly cameraOccluders: { object: THREE.Object3D; box: THREE.Box3 }[] = [];
+  private readonly sightLine = new THREE.Ray();
+  private readonly sightHit = new THREE.Vector3();
   private yardBoxColliders: BoxCollider2D[] = [];
   private yardCircleColliders: CircleCollider2D[] = [];
   private readonly courtyardAnimals: CourtyardAnimal[] = [];
@@ -430,7 +433,12 @@ export class ChaletWorld {
     solid('SofaAccent');
     solid('SwivelChair_0');
     solid('SwivelChair_1');
-    for (let i = 0; i < 4; i++) solid('GalleryPost_' + i);
+    for (let i = 0; i < 4; i++) {
+      const name = 'GalleryPost_' + i;
+      solid(name);
+      const post = root.getObjectByName(name);
+      if (post) this.registerCameraOccluder(post);
+    }
     for (const name of ['ReadingChair', 'Bookshelf', 'ReadingLamp']) solid(name, this.loftBoxColliders);
     solid('DiningTable');
     root.getObjectByName('DiningNook')?.children.forEach((child) => {
@@ -1620,6 +1628,7 @@ export class ChaletWorld {
         }
       });
       yard.add(rack);
+      this.registerCameraOccluder(rack);
     } else {
       yard.add(this.buildFallbackSkiRack(0, 0, RACK_Z));
     }
@@ -1691,7 +1700,11 @@ export class ChaletWorld {
       [-15.5, -20.0, 1.45],
       [15.0, -20.5, 1.4],
     ];
-    yard.add(this.buildSpruceCluster(yardTreePositions, spruceScene, 0));
+    const trees = this.buildSpruceCluster(yardTreePositions, spruceScene, 0);
+    yard.add(trees);
+    if (spruceScene) {
+      for (const tree of trees.children) this.registerCameraOccluder(tree);
+    }
 
     // Register solid yard colliders for SkiRack, display sled/saucer, chalet exterior walls (enabling 360° walk-around!), and surrounding trees
     this.yardBoxColliders = [
@@ -2138,6 +2151,25 @@ export class ChaletWorld {
     return { x: 0, y: 0, z: -4.85 };
   }
 
+  private registerCameraOccluder(object: THREE.Object3D): void {
+    this.cameraOccluders.push({ object, box: new THREE.Box3().setFromObject(object).expandByScalar(0.12) });
+  }
+
+  // Pulling the camera closer cannot clear branches directly above the player.
+  // Hide only the intervening prop and restore it as soon as the view clears.
+  public updateCameraOcclusion(camera: THREE.Vector3, player: THREE.Vector3): void {
+    const ray = this.sightLine;
+    ray.origin.copy(camera);
+    ray.direction.copy(player).sub(camera);
+    ray.direction.y += 1.35;
+    const distanceSq = ray.direction.lengthSq();
+    ray.direction.normalize();
+    for (const { object, box } of this.cameraOccluders) {
+      object.visible = !box.containsPoint(camera) &&
+        (!ray.intersectBox(box, this.sightHit) || camera.distanceToSquared(this.sightHit) >= distanceSq);
+    }
+  }
+
   public getYardEntrySpawn(): Vec3 {
     const x = 0, z = -8.35;
     return { x, y: this.yardWalkHeight(x, z), z };
@@ -2473,7 +2505,7 @@ export class ChaletWorld {
     );
     if (this.doorHingePivot) {
       const prevOpen = this.doorHingePivot.rotation.y;
-      const nextOpen = this.doorOpenAmount * THREE.MathUtils.degToRad(75);
+      const nextOpen = this.doorOpenAmount * THREE.MathUtils.degToRad(110);
       this.doorHingePivot.rotation.y = nextOpen;
 
       // Gentle jingle-bell sway in the breeze + cheerful extra swing when the door opens/closes!

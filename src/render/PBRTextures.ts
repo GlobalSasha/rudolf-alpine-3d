@@ -1546,7 +1546,12 @@ function triggerRealTextureUpgrade(kind: PBRMaterialKind): void {
       // created before async load completed immediately inherit the 1K JPGs.
       const prevSet = textureCache.get(kind);
       if (prevSet) {
+        // WebGL2 texture storage is immutable. Release the smaller procedural
+        // allocation before uploading a photo through the same Texture handle.
+        prevSet.normalMap.dispose();
+        prevSet.roughnessMap.dispose();
         if (diffTex && !paths.normalRoughOnly) {
+          prevSet.map.dispose();
           prevSet.map.image = diffTex.image;
           prevSet.map.needsUpdate = true;
           retiredTextures.push(prevSet.map);

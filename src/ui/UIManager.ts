@@ -608,6 +608,9 @@ export class UIManager {
 
   public setMode(mode: GameMode): void {
     const previousMode = this.currentMode;
+    if (mode !== previousMode && (previousMode === 'CHALET' || previousMode === 'YARD')) {
+      this.toastEl.classList.remove('visible');
+    }
     if (mode !== 'GEAR_SELECT') this.pausedGearOrigin = null;
     this.currentMode = mode;
     if (mode !== 'RIDING') {
@@ -844,6 +847,8 @@ export class UIManager {
   }
 
   public showTrickPopup(text: string): void {
+    // The first successful move replaces the riding tutorial in the same HUD area.
+    if (this.shownHint === 'riding') this.closeHint();
     this.trickPopupEl.textContent = text;
     this.trickPopupEl.classList.remove('alpine-hidden', 'fade-out');
     this.trickPopupEl.classList.remove('pop');

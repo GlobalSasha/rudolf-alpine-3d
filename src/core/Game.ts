@@ -365,8 +365,12 @@ export class Game {
     }
   }
 
+  private canPause(): boolean {
+    return this.mode === 'COUNTDOWN' || this.mode === 'RIDING' || this.mode === 'WIPEOUT' || this.mode === 'RECOVERY';
+  }
+
   private setPaused(value: boolean): void {
-    if (this.mode !== 'RIDING' && this.mode !== 'WIPEOUT' && this.mode !== 'RECOVERY') {
+    if (!this.canPause()) {
       return;
     }
     this.paused = value;
@@ -482,9 +486,9 @@ export class Game {
   private sitOnSofa(): void {
     const pose = this.chaletWorld.getSofaSitPose();
     this.isSitting = true;
+    this.ui.setInteractionPrompt({ id: 'sofa', label: 'Встать с дивана', keyHint: 'E' });
     this.walkPos.set(pose.sitPos.x, pose.sitPos.y, pose.sitPos.z);
     this.walkYaw = pose.sitYaw;
-    this.ui.showToast('Режим отдыха — нажмите Space или E, чтобы встать');
   }
 
   private async startSlopeRun(trackId: TrackId, gear: GearType): Promise<void> {
@@ -561,6 +565,7 @@ export class Game {
     this.persistSession();
     this.countdownTimer = 2.6;
     this.setMode('COUNTDOWN');
+    this.ui.updateRidingHUD(this.riderState, this.score.getSnapshot(), this.activeTrack.name, this.activeTrack.difficulty, this.activeTrack);
     this.ui.setCountdown('3');
   }
 
@@ -646,7 +651,7 @@ export class Game {
     if (this.input.consumeEscape()) {
       if (this.mode === 'GEAR_SELECT') {
         this.closeGearSelect();
-      } else if (this.mode === 'RIDING' || this.mode === 'WIPEOUT' || this.mode === 'RECOVERY') {
+      } else if (this.canPause()) {
         this.setPaused(!this.paused);
       }
     }
@@ -852,6 +857,7 @@ export class Game {
         lookAt: sofaPose.cameraLookAt,
       },
     });
+    this.chaletWorld.updateCameraOcclusion(this.camera.position, this.walkPos);
   }
 
   private handleInteraction(
@@ -1147,7 +1153,7 @@ export class Game {
 
     if (this.mode === 'GEAR_SELECT') {
       this.closeGearSelect();
-    } else if (this.mode === 'RIDING' || this.mode === 'WIPEOUT' || this.mode === 'RECOVERY') {
+    } else if (this.canPause()) {
       this.setPaused(!this.paused);
     } else if (this.mode === 'FINISH') {
       this.returnToChalet();

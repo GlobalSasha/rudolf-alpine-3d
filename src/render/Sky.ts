@@ -218,6 +218,8 @@ void main() {
   skyCol = mix(skyCol, stormVeil, uStormFactor * 0.38 * horizonBlend);
 
   gl_FragColor = vec4(skyCol, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 

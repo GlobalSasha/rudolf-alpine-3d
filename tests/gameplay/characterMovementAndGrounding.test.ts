@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
+import { CameraController } from '../../src/player/CameraController';
 import { RudolfController } from '../../src/player/RudolfController';
 import { FriendlyGrinchRig } from '../../src/world/FriendlyGrinch';
 import { ChaletWorld } from '../../src/world/ChaletWorld';
@@ -175,5 +176,17 @@ describe('Rudolf & Grinch movement, vertical alignment, and grounding', () => {
       }
     });
     ambush.dispose();
+  });
+});
+
+describe('Yard camera clearance', () => {
+  it('escapes the opposite wall when moving around the chalet', () => {
+    const camera = new THREE.PerspectiveCamera(63);
+    const ctrl = new CameraController(camera);
+    const playerPos = { x: 0, y: 0, z: 9 };
+    ctrl.snapTo({ x: 7.9, y: 2.4, z: -2 }, playerPos);
+    ctrl.setOrbit(Math.PI / 2, 0.14);
+    ctrl.updateChalet(1 / 60, { playerPos, playerYaw: 0, isInside: false, isSitting: false });
+    expect(camera.position.z).toBeGreaterThan(6.95);
   });
 });
