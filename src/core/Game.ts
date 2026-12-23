@@ -193,6 +193,7 @@ export class Game {
         saveSoundEnabled(enabled);
         if (enabled) {
           this.audio.unlock();
+          if (!this.hasEntered) this.updateAudio(0);
         }
         this.audio.setMuted(!enabled);
         this.ui.setMuted(!enabled);
@@ -214,6 +215,7 @@ export class Game {
         this.audio.unlock();
         const muted = this.audio.toggleMute();
         this.soundEnabled = !muted;
+        if (!muted && !this.hasEntered) this.updateAudio(0);
         saveSoundEnabled(this.soundEnabled);
         this.ui.setMuted(muted);
       },
@@ -261,6 +263,9 @@ export class Game {
     this.input.setEnabled(false);
 
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('pointerdown', this.unlockMenuAudio, true);
+    window.addEventListener('keydown', this.unlockMenuAudio, true);
+    window.addEventListener('click', this.unlockMenuAudio, true);
     window.__rudolfHandleBack = this.handleBack;
     document.addEventListener('visibilitychange', this.handleVisibility);
     this.handleVisibility();
@@ -438,6 +443,7 @@ export class Game {
     this.exitDeadline = 0;
     this.hasEntered = false;
     this.paused = false;
+    this.updateAudio(0);
     this.input.setEnabled(false);
     this.ui.setSavedSession(this.savedSession);
   }
@@ -657,11 +663,7 @@ export class Game {
     }
 
     if (this.paused) {
-      this.audio.update(dt, {
-        mode: this.mode,
-        isInsideChalet: false,
-        weather: this.weather.getState(),
-      });
+      this.updateAudio(dt);
       return;
     }
 
@@ -698,11 +700,26 @@ export class Game {
       1 - Math.exp(-dt * 3.5),
     );
 
+    this.updateAudio(dt);
+  }
+
+  // The main menu stops the simulation loop after its warmup frame.
+  private readonly unlockMenuAudio = (): void => {
+    // Touch browsers may allow resume only on the click following pointerdown.
+    if (this.hasEntered || !this.soundEnabled) return;
+    this.audio.unlock();
+    this.updateAudio(0);
+  };
+
+  private updateAudio(dt: number): void {
     this.audio.update(dt, {
       mode: this.mode,
-      isInsideChalet,
+      paused: this.paused,
+      inMainMenu: !this.hasEntered,
+      trackDifficulty: this.activeTrack.difficulty,
+      isInsideChalet: this.mode === 'CHALET',
       weather: this.weather.getState(),
-      rider: this.riderState ?? undefined,
+      rider: this.paused ? undefined : this.riderState ?? undefined,
       fireplaceIntensity: 1 + this.chaletWorld.getFireBoost(),
     });
   }
@@ -1186,6 +1203,9 @@ export class Game {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('pointerdown', this.unlockMenuAudio, true);
+    window.removeEventListener('keydown', this.unlockMenuAudio, true);
+    window.removeEventListener('click', this.unlockMenuAudio, true);
     if (window.__rudolfHandleBack === this.handleBack) delete window.__rudolfHandleBack;
     document.removeEventListener('visibilitychange', this.handleVisibility);
 

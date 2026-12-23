@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest';
+import { statSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { AudioEngine, CHALET_TRACKS } from '../../src/audio/AudioEngine';
+import type { WeatherState } from '../../src/core/Contracts';
+
+const ROOT = resolve(__dirname, '../..');
+const SUN_WEATHER: WeatherState = {
+  kind: 'sun',
+  sunIntensity: 1,
+  snowfall: 0,
+  fogDensity: 0.0005,
+  wind: { x: 0, y: 0, z: 0 },
+  sparkleStrength: 0.8,
+  skyTopHex: 0x1a5db5,
+  skyHorizonHex: 0xaad5f7,
+  sunColorHex: 0xfff4dd,
+  ambientColorHex: 0xc2d8ee,
+};
 
 describe('audio settings', () => {
   it('starts at full volume on the hearth track, before unlock()', () => {
@@ -37,5 +54,34 @@ describe('audio settings', () => {
         expect(chord.rootHz).toBeLessThanOrEqual(117);
       }
     }
+  });
+
+  it('ships all 6 seamless studio BGM MP3 tracks and routes them by scene & slope difficulty', () => {
+    const files = [
+      'bgm-menu.mp3',
+      'bgm-hearth.mp3',
+      'bgm-snowfall.mp3',
+      'bgm-starlight.mp3',
+      'bgm-slope-sunny.mp3',
+      'bgm-slope-extreme.mp3',
+    ];
+    for (const file of files) {
+      const size = statSync(resolve(ROOT, 'public/assets/audio', file)).size;
+      expect(size).toBeGreaterThan(100_000);
+    }
+
+    const audio = new AudioEngine();
+    const resolveTrack = (audio as unknown as {
+      resolveDesiredBgm: (ctx: Parameters<AudioEngine['update']>[1]) => string;
+    }).resolveDesiredBgm.bind(audio);
+
+    expect(resolveTrack({ mode: 'CHALET', inMainMenu: true, isInsideChalet: true, weather: SUN_WEATHER })).toBe('menu');
+    expect(resolveTrack({ mode: 'FINISH', isInsideChalet: false, weather: SUN_WEATHER })).toBe('menu');
+    expect(resolveTrack({ mode: 'CHALET', isInsideChalet: true, weather: SUN_WEATHER })).toBe('hearth');
+    audio.setChaletTrack('snowfall');
+    expect(resolveTrack({ mode: 'YARD', isInsideChalet: false, weather: SUN_WEATHER })).toBe('snowfall');
+    expect(resolveTrack({ mode: 'RIDING', isInsideChalet: false, trackDifficulty: 'Blue', weather: SUN_WEATHER })).toBe('slope_sunny');
+    expect(resolveTrack({ mode: 'RIDING', isInsideChalet: false, trackDifficulty: 'Black', weather: SUN_WEATHER })).toBe('slope_extreme');
+    audio.dispose();
   });
 });

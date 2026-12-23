@@ -1,8 +1,11 @@
-import type { GameMode, RiderState, WeatherState } from '../core/Contracts';
+import type { GameMode, RiderState, TrackDifficulty, WeatherState } from '../core/Contracts';
 import type { ChaletTrackId } from '../gameplay/GameSave';
 
 export interface AudioUpdateContext {
   mode: GameMode;
+  inMainMenu?: boolean;
+  paused?: boolean;
+  trackDifficulty?: TrackDifficulty;
   isInsideChalet: boolean;
   weather: WeatherState;
   rider?: RiderState;
@@ -49,6 +52,18 @@ export const CHALET_TRACKS: Record<
   },
 };
 
+type BgmTrackId = ChaletTrackId | 'menu' | 'slope_sunny' | 'slope_extreme';
+type BgmVoice = { source: AudioBufferSourceNode; gain: GainNode };
+const BGM_FADE = 1.1;
+const BGM_URLS: Record<BgmTrackId, string> = {
+  menu: './assets/audio/bgm-menu.mp3',
+  hearth: './assets/audio/bgm-hearth.mp3',
+  snowfall: './assets/audio/bgm-snowfall.mp3',
+  starlight: './assets/audio/bgm-starlight.mp3',
+  slope_sunny: './assets/audio/bgm-slope-sunny.mp3',
+  slope_extreme: './assets/audio/bgm-slope-extreme.mp3',
+};
+
 const MUSIC_BUS_GAIN = 0.38;
 const AMBIENT_BUS_GAIN = 0.85;
 const SFX_BUS_GAIN = 0.9;
@@ -64,6 +79,14 @@ export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private musicBus: GainNode | null = null;
+  private synthBus: GainNode | null = null;
+  private bgmFilter: BiquadFilterNode | null = null;
+  private bgmDuckGain: GainNode | null = null;
+  private readonly bgmBuffers = new Map<BgmTrackId, AudioBuffer>();
+  private readonly bgmLoads = new Map<BgmTrackId, AbortController>();
+  private readonly bgmVoices = new Set<BgmVoice>();
+  private desiredBgm: BgmTrackId | null = null;
+  private activeBgm: (BgmVoice & { id: BgmTrackId }) | null = null;
   private ambientBus: GainNode | null = null;
   private sfxBus: GainNode | null = null;
 
@@ -151,7 +174,7 @@ export class AudioEngine {
     return this.muted;
   }
 
-  /** Applies immediately when audio is active; update() also scales targetMusicGain every frame. */
+  /** The music bus controls both the soundtrack and its synth fallback. */
   public setMusicVolume(v: number): void {
     if (!Number.isFinite(v)) return;
     this.musicVolume = clamp(v, 0, 1);
@@ -1034,15 +1057,7 @@ export class AudioEngine {
     if (!this.ctx || !this.unlocked) return;
     const now = this.ctx.currentTime;
 
-    // 1. Music bus warmth & dynamic ducking
-    if (this.musicBus) {
-      const targetMusicGain = context.isInsideChalet
-        ? 0.42
-        : context.mode === 'RIDING'
-          ? 0.24
-          : 0.34;
-      this.musicBus.gain.setTargetAtTime(targetMusicGain * this.musicVolume, now, 0.35);
-    }
+    this.updateBgm(context, now);
 
     if (this.vinylGain) {
       this.vinylGain.gain.setTargetAtTime(context.isInsideChalet ? 0.018 : 0.004, now, 0.3);
@@ -1127,8 +1142,124 @@ export class AudioEngine {
     }
   }
 
+  private resolveDesiredBgm(ctx: AudioUpdateContext): BgmTrackId {
+    if (ctx.inMainMenu || ctx.mode === 'FINISH') return 'menu';
+    switch (ctx.mode) {
+      case 'COUNTDOWN':
+      case 'RIDING':
+      case 'WIPEOUT':
+      case 'RECOVERY':
+        return ctx.trackDifficulty === 'Red' || ctx.trackDifficulty === 'Black'
+          ? 'slope_extreme' : 'slope_sunny';
+      default:
+        return this.chaletTrack;
+    }
+  }
+
+  private updateBgm(context: AudioUpdateContext, now: number): void {
+    const id = this.resolveDesiredBgm(context);
+    const slope = id === 'slope_sunny' || id === 'slope_extreme';
+    let cutoff = 18000;
+    let gain = slope ? 1.08 : 1;
+    if (context.paused) {
+      cutoff = 780;
+      gain = 0.48;
+    } else if (slope && context.mode === 'WIPEOUT') {
+      cutoff = 950;
+    } else if (slope && context.rider?.mode === 'air') {
+      cutoff = 1750;
+    } else if (!context.inMainMenu && context.mode === 'YARD') {
+      cutoff = 7200;
+      gain = 0.72;
+    }
+    this.bgmFilter?.frequency.setTargetAtTime(cutoff, now, 0.055);
+    this.bgmDuckGain?.gain.setTargetAtTime(gain, now, 0.08);
+
+    // Retry a failed load on re-entry, never once per frame.
+    if (id === this.desiredBgm) return;
+    this.desiredBgm = id;
+    if (this.activeBgm?.id !== id && !this.bgmLoads.has(id)) void this.loadBgm(id);
+  }
+
+  private async loadBgm(id: BgmTrackId): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx || !this.bgmFilter || !this.synthBus) return;
+    try {
+      let buffer = this.bgmBuffers.get(id);
+      if (!buffer) {
+        const controller = new AbortController();
+        this.bgmLoads.set(id, controller);
+        const response = await fetch(BGM_URLS[id], { signal: controller.signal });
+        if (!response.ok) throw new Error('BGM unavailable');
+        buffer = await ctx.decodeAudioData(await response.arrayBuffer());
+        if (this.disposed) return;
+        this.bgmBuffers.set(id, buffer);
+      }
+      // A settings change or a new scene may have overtaken the decode.
+      if (this.desiredBgm !== id) return;
+      const source = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      const now = ctx.currentTime;
+      source.buffer = buffer;
+      source.loop = true;
+      source.connect(gain);
+      gain.connect(this.bgmFilter);
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(1, now + BGM_FADE);
+      const voice = { id, source, gain };
+      source.onended = () => this.disconnectBgm(voice);
+      source.start(now);
+      this.bgmVoices.add(voice);
+      this.fadeOutBgm(now);
+      this.activeBgm = voice;
+      this.synthBus.gain.setTargetAtTime(0, now, 0.06);
+      if (this.schedulerId !== null) {
+        window.clearInterval(this.schedulerId);
+        this.schedulerId = null;
+      }
+    } catch {
+      if (!this.disposed && this.desiredBgm === id && this.activeBgm) {
+        this.fadeOutBgm(ctx.currentTime);
+        this.synthBus.gain.setTargetAtTime(1, ctx.currentTime, 0.3);
+        this.startLoFiScheduler();
+      }
+    } finally {
+      this.bgmLoads.delete(id);
+    }
+  }
+
+  private fadeOutBgm(now: number): void {
+    if (!this.activeBgm) return;
+    const { source, gain } = this.activeBgm;
+    // Preserve the current level even if a previous fade-in is still running.
+    const level = gain.gain.value;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(level, now);
+    gain.gain.linearRampToValueAtTime(0, now + BGM_FADE);
+    source.stop(now + BGM_FADE);
+    this.activeBgm = null;
+  }
+
+  private disconnectBgm(voice: BgmVoice): void {
+    voice.source.onended = null;
+    voice.source.disconnect();
+    voice.gain.disconnect();
+    this.bgmVoices.delete(voice);
+  }
+
   public dispose(): void {
     this.disposed = true;
+    for (const controller of this.bgmLoads.values()) controller.abort();
+    this.bgmLoads.clear();
+    this.bgmBuffers.clear();
+    for (const voice of this.bgmVoices) {
+      voice.source.stop();
+      this.disconnectBgm(voice);
+    }
+    this.activeBgm = null;
+    this.bgmFilter?.disconnect();
+    this.bgmDuckGain?.disconnect();
+    this.synthBus?.disconnect();
     if (this.schedulerId !== null) {
       window.clearInterval(this.schedulerId);
       this.schedulerId = null;
@@ -1147,6 +1278,15 @@ export class AudioEngine {
     this.musicBus = ctx.createGain();
     this.musicBus.gain.value = MUSIC_BUS_GAIN * this.musicVolume;
     this.musicBus.connect(this.masterGain);
+
+    this.bgmFilter = ctx.createBiquadFilter();
+    this.bgmFilter.type = 'lowpass';
+    this.bgmFilter.frequency.value = 18000;
+    this.bgmDuckGain = ctx.createGain();
+    this.bgmFilter.connect(this.bgmDuckGain);
+    this.bgmDuckGain.connect(this.musicBus);
+    this.synthBus = ctx.createGain();
+    this.synthBus.connect(this.bgmFilter);
 
     this.ambientBus = ctx.createGain();
     this.ambientBus.gain.value = AMBIENT_BUS_GAIN * this.sfxVolume;
@@ -1200,7 +1340,7 @@ export class AudioEngine {
     this.vinylGain.gain.value = 0.015;
     vinylSrc.connect(vinylFilter);
     vinylFilter.connect(this.vinylGain);
-    this.vinylGain.connect(this.musicBus);
+    this.vinylGain.connect(this.synthBus);
     vinylSrc.start();
 
     // Continuous Snow Hiss
@@ -1282,13 +1422,13 @@ export class AudioEngine {
   }
 
   private playRhodesChord(notesHz: number[], startTime: number, duration: number, level: number): void {
-    if (!this.ctx || !this.musicBus) return;
+    if (!this.ctx || !this.synthBus) return;
 
     const chordFilter = this.ctx.createBiquadFilter();
     chordFilter.type = 'lowpass';
     chordFilter.frequency.setValueAtTime(1650, startTime);
     chordFilter.frequency.exponentialRampToValueAtTime(920, startTime + duration);
-    chordFilter.connect(this.musicBus);
+    chordFilter.connect(this.synthBus);
 
     notesHz.forEach((freq, idx) => {
       if (!this.ctx) return;
@@ -1324,7 +1464,7 @@ export class AudioEngine {
   }
 
   private playSubBass(freq: number, startTime: number, duration: number, level: number): void {
-    if (!this.ctx || !this.musicBus) return;
+    if (!this.ctx || !this.synthBus) return;
     const osc = this.ctx.createOscillator();
     const filter = this.ctx.createBiquadFilter();
     const gain = this.ctx.createGain();
@@ -1341,13 +1481,13 @@ export class AudioEngine {
 
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(this.musicBus);
+    gain.connect(this.synthBus);
     osc.start(startTime);
     osc.stop(startTime + duration + 0.05);
   }
 
   private playLoFiKick(time: number, level: number): void {
-    if (!this.ctx || !this.musicBus) return;
+    if (!this.ctx || !this.synthBus) return;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
@@ -1357,13 +1497,13 @@ export class AudioEngine {
     gain.gain.linearRampToValueAtTime(level, time + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.22);
     osc.connect(gain);
-    gain.connect(this.musicBus);
+    gain.connect(this.synthBus);
     osc.start(time);
     osc.stop(time + 0.24);
   }
 
   private playBrushedSnare(time: number, level: number): void {
-    if (!this.ctx || !this.musicBus || !this.noiseBuffer) return;
+    if (!this.ctx || !this.synthBus || !this.noiseBuffer) return;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
 
@@ -1379,13 +1519,13 @@ export class AudioEngine {
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.musicBus);
+    gain.connect(this.synthBus);
     src.start(time);
     src.stop(time + 0.18);
   }
 
   private playBrushedHat(time: number, level: number): void {
-    if (!this.ctx || !this.musicBus || !this.noiseBuffer) return;
+    if (!this.ctx || !this.synthBus || !this.noiseBuffer) return;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
 
@@ -1400,7 +1540,7 @@ export class AudioEngine {
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.musicBus);
+    gain.connect(this.synthBus);
     src.start(time);
     src.stop(time + 0.075);
   }
