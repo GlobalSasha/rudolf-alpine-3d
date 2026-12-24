@@ -36,10 +36,10 @@ interface PenguinStyle {
 
 interface PenguinMember {
   root: THREE.Group;
-  bodyPivot: THREE.Group;
-  leftFlipper: THREE.Group;
-  rightFlipper: THREE.Group;
-  scarfTail: THREE.Mesh;
+  bodyPivot: THREE.Object3D;
+  leftFlipper: THREE.Object3D;
+  rightFlipper: THREE.Object3D;
+  scarfTail: THREE.Object3D;
   style: PenguinStyle;
   z: number;
   x: number;
@@ -58,11 +58,12 @@ interface PenguinMember {
 
 interface BobsledCrew {
   root: THREE.Group;
-  hullPivot: THREE.Group;
+  hullPivot: THREE.Object3D;
   riders: Array<{
-    pivot: THREE.Group;
-    leftFlipper: THREE.Group;
-    rightFlipper: THREE.Group;
+    pivot: THREE.Object3D;
+    leftFlipper: THREE.Object3D;
+    rightFlipper: THREE.Object3D;
+    scarfTail: THREE.Object3D | null;
     phase: number;
   }>;
   x: number;
@@ -160,6 +161,7 @@ export class PenguinSkiSquad {
   private bobsled: BobsledCrew | null = null;
   private readonly geos: THREE.BufferGeometry[] = [];
   private readonly mats: THREE.Material[] = [];
+  private readonly glbTemplate: THREE.Group | null;
 
   private mode: PenguinEncounterMode;
   private phase: SquadPhase = 'waiting';
@@ -176,10 +178,12 @@ export class PenguinSkiSquad {
     track: TrackDefinition,
     rng: () => number = Math.random,
     forcedMode?: PenguinEncounterMode,
+    glbTemplate: THREE.Group | null = null,
   ) {
     this.surface = surface;
     this.track = track;
     this.rng = rng;
+    this.glbTemplate = glbTemplate;
     this.group.name = 'PenguinSkiSquad';
     this.group.visible = false;
 
@@ -232,10 +236,10 @@ export class PenguinSkiSquad {
 
   /** Force an immediate spawn near a given z (optionally switching mode for QA/testing). */
   public forceSpawnAt(z: number, rider?: RiderState, overrideMode?: PenguinEncounterMode): void {
-    if (overrideMode && overrideMode !== this.mode) {
+    if (overrideMode && (overrideMode !== this.mode || this.activeCount < 4)) {
       this.clearMeshes();
       this.mode = overrideMode;
-      this.activeCount = overrideMode === 'bobsled' ? 4 : 4;
+      this.activeCount = 4;
       this.buildCurrentMode();
     }
     this.triggerZ = Math.max(20, z - 1);
@@ -572,12 +576,128 @@ export class PenguinSkiSquad {
   }
 
   private buildCurrentMode(): void {
+    if (this.glbTemplate) {
+      if (this.mode === 'bobsled' && this.buildBobsledFromGlb(this.glbTemplate)) {
+        return;
+      }
+      if (this.mode === 'freestyle' && this.buildFreestyleFromGlb(this.glbTemplate)) {
+        return;
+      }
+    }
     const parts = this.createSharedParts();
     if (this.mode === 'bobsled') {
       this.buildBobsledCrew(parts);
     } else {
       this.buildFreestyleSquad(parts);
     }
+  }
+
+  private enableShadows(obj: THREE.Object3D): void {
+    obj.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+      }
+    });
+  }
+
+  private buildFreestyleFromGlb(template: THREE.Group): boolean {
+    const lateralSlots = [-3.8, 3.6, -1.4, 5.4];
+    const zSlots = [8.5, 13.0, 17.5, 11.0];
+    let builtAny = false;
+
+    for (let i = 0; i < this.activeCount; i++) {
+      const idx = i % SQUAD_STYLES.length;
+      const prefix = `Penguin_${idx}`;
+      const src = template.getObjectByName(prefix);
+      if (!src) continue;
+
+      const style = SQUAD_STYLES[idx]!;
+      const root = new THREE.Group();
+      const clone = src.clone(true);
+      clone.position.set(0, 0, 0);
+      clone.rotation.set(0, 0, 0);
+      this.enableShadows(clone);
+      root.add(clone);
+
+      const bodyPivot = clone.getObjectByName(`${prefix}_BodyPivot`) ?? clone;
+      const leftFlipper = clone.getObjectByName(`${prefix}_LeftFlipper`) ?? new THREE.Group();
+      const rightFlipper = clone.getObjectByName(`${prefix}_RightFlipper`) ?? new THREE.Group();
+      const scarfTail = clone.getObjectByName(`${prefix}_ScarfTail`) ?? new THREE.Group();
+
+      this.group.add(root);
+      this.members.push({
+        root,
+        bodyPivot,
+        leftFlipper,
+        rightFlipper,
+        scarfTail,
+        style,
+        z: 0,
+        x: 0,
+        y: 0,
+        vx: 0,
+        vz: 16,
+        latOffset: lateralSlots[i % lateralSlots.length]!,
+        zOffset: zSlots[i % zSlots.length]!,
+        phaseOffset: i * 1.45 + this.rng() * 0.8,
+        hopPhase: 0,
+        spinAngle: 0,
+        spinTimer: 0,
+        bumpedTimer: 0,
+        entrySide: i % 2 === 0 ? -1 : 1,
+      });
+      builtAny = true;
+    }
+
+    return builtAny;
+  }
+
+  private buildBobsledFromGlb(template: THREE.Group): boolean {
+    const src = template.getObjectByName('PenguinBobsled');
+    if (!src) return false;
+
+    const root = new THREE.Group();
+    const clone = src.clone(true);
+    clone.position.set(0, 0, 0);
+    clone.rotation.set(0, 0, 0);
+    this.enableShadows(clone);
+    root.add(clone);
+
+    const hullPivot = clone.getObjectByName('HullPivot') ?? clone;
+    const riders: BobsledCrew['riders'] = [];
+
+    for (let i = 0; i < 4; i++) {
+      const prefix = `Rider_${i}`;
+      const riderNode = clone.getObjectByName(prefix);
+      if (!riderNode) continue;
+      const pivot = riderNode.getObjectByName(`${prefix}_BodyPivot`) ?? riderNode;
+      const leftFlipper = riderNode.getObjectByName(`${prefix}_LeftFlipper`) ?? new THREE.Group();
+      const rightFlipper = riderNode.getObjectByName(`${prefix}_RightFlipper`) ?? new THREE.Group();
+      const scarfTail = riderNode.getObjectByName(`${prefix}_ScarfTail`) ?? null;
+      riders.push({
+        pivot,
+        leftFlipper,
+        rightFlipper,
+        scarfTail,
+        phase: i * 0.9,
+      });
+    }
+
+    this.group.add(root);
+    this.bobsled = {
+      root,
+      hullPivot,
+      riders,
+      x: 0,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vz: 18,
+      entrySide: this.rng() < 0.5 ? -1 : 1,
+      bumpedTimer: 0,
+    };
+    return riders.length > 0;
   }
 
   private buildFreestyleSquad(parts: ReturnType<PenguinSkiSquad['createSharedParts']>): void {
@@ -730,6 +850,7 @@ export class PenguinSkiSquad {
         pivot: char.bodyPivot,
         leftFlipper: char.leftFlipper,
         rightFlipper: char.rightFlipper,
+        scarfTail: char.scarfTail,
         phase: i * 0.9,
       });
     }
@@ -923,10 +1044,11 @@ export class PenguinSkiSquad {
       m.bodyPivot.rotation.set(tuckLean, m.spinAngle, bankRoll + waddle, 'YXZ');
 
       const flapSpeed = m.style.personality === 'cutter' || m.bumpedTimer > 0 ? 15 : 9.5;
-      const flapAmp = this.phase === 'depart' ? 0.25 : 0.65;
+      const flapAmp = this.phase === 'depart' ? 0.22 : 0.48;
       const flap = Math.sin(elapsedTime * flapSpeed + m.phaseOffset) * flapAmp;
-      m.leftFlipper.rotation.z = 0.25 + flap;
-      m.rightFlipper.rotation.z = -0.25 - flap;
+      // Right-hand rule around +Z: negative Z lifts LeftFlipper (-X) outward, positive Z lifts RightFlipper (+X) outward
+      m.leftFlipper.rotation.z = -(0.42 + flap);
+      m.rightFlipper.rotation.z = 0.42 + flap;
       m.scarfTail.rotation.y = Math.sin(elapsedTime * 11 + m.phaseOffset) * 0.35 - m.vx * 0.03;
       m.scarfTail.rotation.x = 0.12 + Math.cos(elapsedTime * 9 + m.phaseOffset) * 0.14;
 
@@ -1008,15 +1130,19 @@ export class PenguinSkiSquad {
     for (let i = 0; i < b.riders.length; i++) {
       const r = b.riders[i]!;
       const cheer = Math.sin(elapsedTime * 9.5 + r.phase);
-      // Front driver leans forward steering; rear 3 penguins throw flippers high in the air!
+      // Front driver leans forward steering; rear 3 penguins throw flippers high & outward in the air!
       if (i === 0) {
-        r.pivot.rotation.set(0.22, 0, bankRoll * 0.6);
-        r.leftFlipper.rotation.z = 0.55 + cheer * 0.15;
-        r.rightFlipper.rotation.z = -0.55 - cheer * 0.15;
+        r.pivot.rotation.set(0.18, 0, bankRoll * 0.6);
+        r.leftFlipper.rotation.z = -(0.65 + cheer * 0.16);
+        r.rightFlipper.rotation.z = 0.65 + cheer * 0.16;
       } else {
-        r.pivot.rotation.set(-0.08 + cheer * 0.08, Math.sin(elapsedTime * 3.2 + r.phase) * 0.18, bankRoll * 1.15);
-        r.leftFlipper.rotation.z = 2.15 + cheer * 0.35;
-        r.rightFlipper.rotation.z = -2.15 - cheer * 0.35;
+        r.pivot.rotation.set(-0.06 + cheer * 0.07, Math.sin(elapsedTime * 3.2 + r.phase) * 0.16, bankRoll * 1.1);
+        r.leftFlipper.rotation.z = -(2.05 + cheer * 0.32);
+        r.rightFlipper.rotation.z = 2.05 + cheer * 0.32;
+      }
+      if (r.scarfTail) {
+        r.scarfTail.rotation.y = Math.sin(elapsedTime * 12 + r.phase) * 0.32 - b.vx * 0.025;
+        r.scarfTail.rotation.x = 0.15 + Math.cos(elapsedTime * 9 + r.phase) * 0.12;
       }
     }
 

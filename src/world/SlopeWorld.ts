@@ -376,6 +376,7 @@ export class SlopeWorld {
     void SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=8', 'tree');
     void SlopeWorld.loadCachedGltf('./assets/props.glb?v=6', 'props');
     void SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=3');
+    void SlopeWorld.loadCachedGltf('./assets/penguins.glb?v=2');
   }
 
   private static loadCachedGltf(
@@ -536,10 +537,11 @@ export class SlopeWorld {
 
     // 3. Load optional GLB assets from shared cache (zero repeat fetch/parse on track switches!)
     const town = this.track.theme === 'magic_town';
-    const [spruceRoot, propsRoot, wildlifeRoot] = await Promise.all([
+    const [spruceRoot, propsRoot, wildlifeRoot, penguinsRoot] = await Promise.all([
       town ? null : SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=8', 'tree'),
       SlopeWorld.loadCachedGltf('./assets/props.glb?v=6', 'props'),
       town ? null : SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=3'),
+      SlopeWorld.loadCachedGltf('./assets/penguins.glb?v=2'),
     ]);
 
     // 4. Instanced forest + rocks + slalom gates + mountain/ice tunnels + wildlife spectators + piste markers + jump kickers + living resort props + finish arch
@@ -567,7 +569,7 @@ export class SlopeWorld {
     this.buildFinishArch(propsRoot);
 
     // Random roving squad of 3–4 skiing penguins in scarves & hats across every track
-    this.penguinSquad = new PenguinSkiSquad(this.surface, this.track);
+    this.penguinSquad = new PenguinSkiSquad(this.surface, this.track, Math.random, undefined, penguinsRoot);
     this.group.add(this.penguinSquad.group);
 
     // Ultra planar ice reflections (active only on Ultra / Apple Silicon profile)
