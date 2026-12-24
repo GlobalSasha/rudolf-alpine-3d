@@ -69,14 +69,10 @@ function ensureSnowPhotoMaps(uniforms: SnowUniforms): void {
   }
   sharedSnowPhotoStarted = true;
   const loader = new THREE.TextureLoader();
-  const isCoarse =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(pointer: coarse)').matches;
   const prep = (tex: THREE.Texture, srgb: boolean): THREE.Texture => {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.anisotropy = isCoarse ? 4 : 8;
+    tex.anisotropy = 8;
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
@@ -322,7 +318,8 @@ vec2 snowCrystalSparkle(
   vec3 facetN = normalize(nW + (rnd - 0.5) * 1.35);
   float specAlign = max(dot(facetN, halfW), 0.0001);
   float glint = pow(specAlign, specExp);
-  float densityGate = smoothstep(densityThreshold, 0.996, rnd.z);
+  // Not rnd.z: that also tilts the facet, so every crystal kept would face downhill, away from the chase camera
+  float densityGate = smoothstep(densityThreshold, 0.996, fract(rnd.x * 57.31 + rnd.y * 13.73));
 
   return vec2(glint * pinMask * densityGate * aaFilter, rnd.x);
 }
@@ -794,6 +791,17 @@ export function createSnowMaterial(
         `,
       )
       .replace(
+        '#include <aomap_fragment>',
+        /* glsl */ `
+        #include <aomap_fragment>
+        // Sky light alone reaches the shadows, so they turn cobalt while whatever the sun touches stays warm
+        float sunShare = clamp(dot(reflectedLight.directDiffuse, vec3(0.3333)) / max(dot(diffuseColor.rgb, vec3(0.1)), 0.001), 0.0, 1.0);
+        float clearSky = 1.0 - smoothstep(0.0, 0.9, snowStorm) * 0.7;
+        reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.60, 0.79, 1.10), (1.0 - sunShare) * clearSky);
+        reflectedLight.directDiffuse *= mix(vec3(1.0), vec3(1.045, 1.0, 0.94), clearSky);
+        `,
+      )
+      .replace(
         '#include <emissivemap_fragment>',
         /* glsl */ `
         #include <emissivemap_fragment>
@@ -829,12 +837,14 @@ export function createSnowMaterial(
         float sparkleRangeMid = (1.0 - smoothstep(22.0, 74.0, viewDist)) * smoothstep(5.0, 16.0, viewDist);
         if (uSparkle > 0.01 && (sparkleRangeNear > 0.01 || sparkleRangeMid > 0.01)) {
           float grazingBoost = mix(0.75, 1.72, pow(oneMinusNdotV, 1.65));
-          float surfaceSparkleMask = mix(1.18, 0.96, packedMask) * (1.0 - iceMask * 0.20);
+          // Crests catch the sun first
+          float surfaceSparkleMask = mix(1.18, 0.96, packedMask) * (1.0 - iceMask * 0.20) * mix(0.7, 1.5, smoothstep(0.4, 0.7, snowDisp));
 
-          vec2 spNear = snowCrystalSparkle(vSnowWorldPos, nWorldPerturbed, halfW, 48.0, 118.0, 0.74);
+          // One coarser layer has to carry the whole effect on phones
+          vec2 spNear = snowCrystalSparkle(vSnowWorldPos, nWorldPerturbed, halfW, uMobileFast > 0.5 ? 15.0 : 40.0, 80.0, 0.55);
           vec2 spMid = uMobileFast > 0.5
             ? vec2(0.0)
-            : snowCrystalSparkle(vSnowWorldPos + vec3(13.7, 0.0, -7.3), nWorldPerturbed, halfW, 22.0, 108.0, 0.78);
+            : snowCrystalSparkle(vSnowWorldPos + vec3(13.7, 0.0, -7.3), nWorldPerturbed, halfW, 16.0, 80.0, 0.55);
 
           float sparkleSum =
             spNear.x * sparkleRangeNear * 1.15 +
@@ -845,7 +855,7 @@ export function createSnowMaterial(
           float prismPhase = mix(spMid.y, spNear.y, step(0.001, spNear.x));
           vec3 prismTint = mix(vec3(0.80, 0.94, 1.0), vec3(1.0, 0.97, 0.88), prismPhase);
           vec3 glintColor = mix(prismTint, uSunColor, 0.42);
-          totalEmissiveRadiance += glintColor * (sparkle * 2.75);
+          totalEmissiveRadiance += glintColor * (sparkle * 4.5);
         }
         `,
       );

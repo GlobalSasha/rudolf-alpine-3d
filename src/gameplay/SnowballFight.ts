@@ -182,6 +182,8 @@ export interface SlopeAmbushEvent {
   message: string;
   /** World position of the snow-poof / near miss. */
   position: Vec3;
+  /** Closest approach of a dodged snowball to Rudolf's centre, m */
+  missDistance: number;
   stationIndex: number;
 }
 
@@ -217,8 +219,9 @@ export class SlopeGrinchAmbush {
   private mound: THREE.InstancedMesh | null = null;
   private readonly rigOpts: FriendlyGrinchUpdateOpts = {};
   private readonly hand = new THREE.Vector3();
-  private readonly event: SlopeAmbushEvent = { hit: false, dodged: false, bonusPoints: 0, message: '', position: { x: 0, y: 0, z: 0 }, stationIndex: 0 };
+  private readonly event: SlopeAmbushEvent = { hit: false, dodged: false, bonusPoints: 0, message: '', position: { x: 0, y: 0, z: 0 }, missDistance: 0, stationIndex: 0 };
   private pendingDodges = 0;
+  private pendingMissDistance = 0;
   private pendingDodgeStation = 0;
   private readonly pendingDodgePos: Vec3 = { x: 0, y: 0, z: 0 };
 
@@ -400,6 +403,7 @@ export class SlopeGrinchAmbush {
         b.resolved = true;
         if (targetable && b.minDist <= AMBUSH_DODGE_RADIUS) {
           this.pendingDodges++;
+          this.pendingMissDistance = b.minDist;
           this.pendingDodgeStation = b.owner;
           this.pendingDodgePos.x = p.x; this.pendingDodgePos.y = p.y; this.pendingDodgePos.z = p.z;
         }
@@ -416,6 +420,7 @@ export class SlopeGrinchAmbush {
       this.pendingDodges--;
       const e = this.event;
       e.hit = false; e.dodged = true; e.bonusPoints = 150;
+      e.missDistance = this.pendingMissDistance;
       e.message = 'Увернулся от снежка Ёлкина! +150';
       e.position.x = this.pendingDodgePos.x; e.position.y = this.pendingDodgePos.y; e.position.z = this.pendingDodgePos.z;
       e.stationIndex = this.pendingDodgeStation;

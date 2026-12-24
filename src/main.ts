@@ -1,3 +1,4 @@
+import { isTouchDevice } from './core/Device';
 import { Game } from './core/Game';
 
 const FADE_MS = 360;
@@ -36,8 +37,8 @@ let splashClosed = false;
 
 // Pick a fresh gameplay pro-tip on every launch
 if (tipEl) {
-  const tipIndex = Math.floor(Math.random() * LOADING_TIPS.length);
-  tipEl.textContent = LOADING_TIPS[tipIndex]!;
+  const tips = isTouchDevice() ? LOADING_TIPS.filter((tip) => !/Пробел/.test(tip)) : LOADING_TIPS;
+  tipEl.textContent = tips[Math.floor(Math.random() * tips.length)]!;
 }
 
 function renderProgress(ratio: number): void {

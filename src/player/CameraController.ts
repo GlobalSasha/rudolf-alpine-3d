@@ -99,6 +99,24 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+const PORTRAIT_WIDEN = 0.5;
+const MAX_PORTRAIT_FOV = 92;
+
+/**
+ * Three.js keeps the vertical FOV and crops the sides, so a 58° shot shows only 29° across a 390×844 phone.
+ * On portrait screens this trades height for width, 41° across there. Landscape and desktop stay as they are.
+ */
+export function fitFov(fov: number, aspect: number): number {
+  if (aspect >= 1) return fov;
+  const tan = Math.tan(THREE.MathUtils.degToRad(fov / 2)) / aspect ** PORTRAIT_WIDEN;
+  return Math.min(MAX_PORTRAIT_FOV, THREE.MathUtils.radToDeg(2 * Math.atan(tan)));
+}
+
+/** Camera distance multiplier that goes with `fitFov`: up to a third further back on a tall phone. */
+export function fitDistance(aspect: number): number {
+  return aspect >= 1 ? 1 : 1 + 0.6 * (1 - Math.max(0.45, aspect));
+}
+
 export class CameraController {
   private readonly camera: THREE.PerspectiveCamera;
 
@@ -108,18 +126,24 @@ export class CameraController {
   private readonly lookVelocity = new THREE.Vector3();
 
   private lastStompSeq = 0;
+  private lastLandingSeq = 0;
+  private lastFeatureSeq = 0;
+  /** 1 right after a turbo gate, fades within a second or so */
+  private surge = 0;
+  private motionScale = 1;
   private shotAir = 0;
   private shotRail = 0;
   private readonly fovSpring: ScalarSpring = { value: 58, velocity: 0 };
   private readonly bankSpring: ScalarSpring = { value: 0, velocity: 0 };
+  /** Landing punch: a dip of the camera (m) and a pinch of the lens (degrees) added after all smoothing */
   private readonly thumpSpring: ScalarSpring = { value: 0, velocity: 0 };
+  private readonly pinchSpring: ScalarSpring = { value: 0, velocity: 0 };
 
   private orbitYaw = Math.PI;
   private orbitPitch = 0.24;
   private zoomScale = 1.0;
   private manualOrbitCooldown = 0;
 
-  private prevCompression = 0;
   private finishOrbitAngle = 0;
   private loFiTime = 0;
 
@@ -164,21 +188,31 @@ export class CameraController {
     return this.orbitYaw;
   }
 
+  /** 0..1 kick of the last turbo gate or the loop, shared with the speed streaks */
+  public getSurge(): number {
+    return this.surge * this.motionScale;
+  }
+
+  /** Tones the landing punch and FOV surges down for `prefers-reduced-motion`. */
+  public setReducedMotion(reduced: boolean): void {
+    this.motionScale = reduced ? 0.2 : 1;
+  }
+
   public snapTo(position: Vec3, lookAt: Vec3, fov = 58): void {
     this.currentPos.set(position.x, position.y, position.z);
     this.posVelocity.set(0, 0, 0);
     this.currentLookAt.set(lookAt.x, lookAt.y, lookAt.z);
     this.lookVelocity.set(0, 0, 0);
-    this.shotAir = this.shotRail = this.lastStompSeq = 0;
+    this.shotAir = this.shotRail = this.lastStompSeq = this.lastLandingSeq = this.lastFeatureSeq = this.surge = 0;
     this.fovSpring.value = fov;
     this.fovSpring.velocity = 0;
     this.bankSpring.value = 0;
     this.bankSpring.velocity = 0;
-    this.thumpSpring.value = 0;
-    this.thumpSpring.velocity = 0;
+    this.thumpSpring.value = this.thumpSpring.velocity = 0;
+    this.pinchSpring.value = this.pinchSpring.velocity = 0;
 
     this.camera.position.copy(this.currentPos);
-    this.camera.fov = fov;
+    this.camera.fov = fitFov(fov, this.camera.aspect);
     this.camera.updateProjectionMatrix();
     this.camera.lookAt(this.currentLookAt);
   }
@@ -263,7 +297,7 @@ export class CameraController {
         this.orbitPitch += (idealPitch - this.orbitPitch) * (1 - Math.exp(-0.9 * safeDt));
       }
 
-      const baseDistance = (options.isInside ? 3.7 : 5.1) * this.zoomScale;
+      const baseDistance = (options.isInside ? 3.7 : 5.1) * this.zoomScale * fitDistance(this.camera.aspect);
       const pitch = options.isInside
         ? clamp(this.orbitPitch, 0.08, 0.62)
         : clamp(this.orbitPitch, 0.04, 0.78);
@@ -415,8 +449,8 @@ export class CameraController {
 
   /**
    * Velocity-aligned downhill chase camera elevated at an angled hero perspective
-   * above the snow slope, with dynamic speed FOV (56° -> 64°), carve bank tilt,
-   * landing thump, wipeout pull-back, and finish orbit.
+   * above the snow slope, with dynamic speed FOV (56° -> 69°) and turbo surge, carve bank tilt,
+   * landing punch, wipeout pull-back, and finish orbit.
    */
   public updateRiding(
     dt: number,
@@ -429,12 +463,24 @@ export class CameraController {
     const isWipeout = state.mode === 'wipeout' || mode === 'WIPEOUT';
     const isCountdown = mode === 'COUNTDOWN';
 
-    // Detect landing compression spike for subtle thump impulse
-    if (state.compression > this.prevCompression + 0.22 && state.mode === 'ground') {
-      this.thumpSpring.velocity -= clamp(state.compression * 3.4, 0.6, 2.8);
+    // Punch in on touchdown: ~4 cm for a hop, ~30 cm and 3° for a mega kicker, gone within a third of a second
+    const landing = state.lastLanding;
+    if (landing && landing.seq !== this.lastLandingSeq) {
+      this.lastLandingSeq = landing.seq;
+      const force = clamp((landing.impact - 1.5) / 8.5, 0, 1) * this.motionScale;
+      this.thumpSpring.velocity -= 1.2 + 9 * force;
+      this.pinchSpring.velocity -= 130 * force;
     }
-    this.prevCompression = state.compression;
-    const thumpOffset = dampScalar(this.thumpSpring, 0, 0.16, safeDt);
+    const thump = dampScalar(this.thumpSpring, 0, 0.16, safeDt);
+    const pinch = dampScalar(this.pinchSpring, 0, 0.12, safeDt);
+
+    const feature = state.lastFeature;
+    if (feature && feature.seq !== this.lastFeatureSeq) {
+      this.lastFeatureSeq = feature.seq;
+      if (feature.kind === 'turbo_gate') this.surge = 1;
+    }
+    if (state.inLoop) this.surge = Math.max(this.surge, state.loopBoosted ? 1 : 0.6);
+    this.surge = Math.max(0, this.surge - safeDt / 1.2);
 
     if (isFinish) {
       this.finishOrbitAngle = Math.min(1, this.finishOrbitAngle + dt / 2.6);
@@ -461,6 +507,7 @@ export class CameraController {
     }
 
     const speedRatio = clamp(state.speed / 30, 0, 1);
+    const pullback = fitDistance(this.camera.aspect);
     this.tempVel.set(state.velocity.x, 0, state.velocity.z);
     if (this.tempVel.lengthSq() > 4) {
       this.tempVel.normalize();
@@ -484,13 +531,13 @@ export class CameraController {
       if (state.stompBoost > 0 && action) this.fovSpring.velocity += 47;
     }
     const zoom = clamp(this.zoomScale, 0.82, 1.25);
-    const baseDist = isWipeout
+    const baseDist = pullback * (isWipeout
       ? 6.6
       : isCountdown
         ? 4.35
         : inTunnel
           ? (3.85 + speedRatio * 0.45) * Math.min(zoom, 1.05)
-          : (4.35 + speedRatio * 0.85 + this.shotAir * 1.1) * zoom;
+          : (4.35 + speedRatio * 0.85 + this.shotAir * 1.1) * zoom);
 
     // Slight lateral swing during hard carves so the rider stays framed heroically
     this.tempRight.crossVectors(this.tempUp, this.chaseForward).normalize();
@@ -527,7 +574,7 @@ export class CameraController {
       camY = Math.min(camY, groundAtCamY + 4.8);
     }
 
-    this.desiredPos.set(camX, camY + thumpOffset * 0.18, camZ);
+    this.desiredPos.set(camX, camY, camZ);
 
     // Look down along the actual approaching slope tangent so gates, gifts, ice & jumps read clearly
     const lookAhead = isWipeout ? 0.8 : (5.8 + speedRatio * 4.4) * (1 - 0.66 * this.shotRail - 0.26 * this.shotAir);
@@ -540,7 +587,7 @@ export class CameraController {
       ? state.position.y + 0.9
       : THREE.MathUtils.lerp(state.position.y + 0.92, groundAtLookY + 1.12, 0.62 - this.shotAir * 0.36);
 
-    this.desiredLookAt.set(lookX, lookY + thumpOffset * 0.1, lookZ);
+    this.desiredLookAt.set(lookX, lookY, lookZ);
 
     if (state.inLoop) {
       const t = state.loopProgress ?? 0;
@@ -571,15 +618,19 @@ export class CameraController {
       }
     }
 
-    // Calmer dynamic FOV (56° -> 64°) keeps Rudolf crisp and sizeable even at 85+ km/h
-    const targetFov = isWipeout ? 57 : 56 + speedRatio * 8 + this.shotAir * 6.5;
+    // Calm dynamic FOV up to 108 km/h keeps Rudolf crisp and sizeable. Turbo gates and real speed open it further.
+    const rush = clamp((state.speed - 26) / 14, 0, 1) * 5 + this.surge * 9 * this.motionScale;
+    const cruiseFov = 56 + speedRatio * 8;
+    // The loop is filmed side-on from a set distance. A wider lens would only shrink Rudolf there, so the surge
+    // waits for the way out and the portrait widening is taken back.
+    const targetFov = isWipeout ? 57 : state.inLoop ? cruiseFov / pullback : cruiseFov + this.shotAir * 6.5 + rush;
     dampScalar(this.fovSpring, targetFov, 0.28, safeDt);
 
     // Gentle bank tilt on hard carves
     const targetBank = isWipeout ? 0 : clamp(-state.edgeAngle * 0.11 * (0.4 + speedRatio * 0.6), -0.085, 0.085);
     const bank = dampScalar(this.bankSpring, targetBank, 0.18, safeDt);
 
-    this.applyCameraTransform(bank);
+    this.applyCameraTransform(bank, thump, pinch);
   }
 
   /**
@@ -671,11 +722,13 @@ export class CameraController {
     pos.z = clamp(pos.z, b.minZ, b.maxZ);
   }
 
-  private applyCameraTransform(bankRadians: number): void {
+  private applyCameraTransform(bankRadians: number, dip = 0, pinch = 0): void {
     this.camera.position.copy(this.currentPos);
+    this.camera.position.y += dip;
 
-    if (Math.abs(this.camera.fov - this.fovSpring.value) > 0.01) {
-      this.camera.fov = this.fovSpring.value;
+    const fov = fitFov(this.fovSpring.value + pinch, this.camera.aspect);
+    if (Math.abs(this.camera.fov - fov) > 0.01) {
+      this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
     }
 

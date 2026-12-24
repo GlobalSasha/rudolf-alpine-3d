@@ -26,11 +26,7 @@ export type PBRModelContext = 'chalet' | 'rudolf' | 'tree' | 'props';
 
 const TEX_SIZE = 256;
 const TEX_MASK = TEX_SIZE - 1;
-const IS_COARSE_POINTER =
-  typeof window !== 'undefined' &&
-  typeof window.matchMedia === 'function' &&
-  window.matchMedia('(pointer: coarse)').matches;
-const ANISOTROPY = IS_COARSE_POINTER ? 4 : 8;
+const ANISOTROPY = 8;
 
 const textureCache = new Map<PBRMaterialKind, PBRTextureSet>();
 let pineFrondCache: PineFrondTextureSet | null = null;

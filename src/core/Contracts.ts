@@ -223,6 +223,21 @@ export interface ImpactEvent {
   speed: number;
 }
 
+/** Touchdown report for camera punch, snow burst, thump and stomp rewards. */
+export interface LandingEvent {
+  seq: number;
+  /** Speed into the snow, m/s */
+  impact: number;
+  airTime: number;
+  /** Straight along the line of travel after big air */
+  stomp: boolean;
+  /** Onto a snowpark rail rather than the snow */
+  rail: boolean;
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface FenceStretchState {
   active: boolean;
   x: number;
@@ -272,8 +287,14 @@ export interface RiderState {
   tuck: number;           // 0..1 smoothed
   brake: number;          // 0..1 smoothed
   compression: number;    // 0..1 knee compression on landing
+  landingCompression: number; // sprung suspension travel: sinks to ~1, rebounds slightly below 0
+  carveFlow: number;      // 0..1 how long and clean the current carve is
+  carveBoost: number;     // m/s returned by the last carve exit
+  carveSeq: number;       // increments each time a carve exit pumps speed
 
   mode: 'ground' | 'air' | 'wipeout' | 'recover';
+  jumpSeq: number;        // increments on each deliberate pop, including buffered and late ones
+  lastLanding: LandingEvent | null;
   gear: GearType;
   snowType: SnowType;
 

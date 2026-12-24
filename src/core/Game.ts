@@ -7,8 +7,10 @@ import type {
   SurfaceSampler,
   TrackDefinition,
   TrackId,
+  Vec3,
   WeatherKind,
 } from './Contracts';
+import { isTouchDevice, toggleFullscreen } from './Device';
 import { InputManager } from './Input';
 import { AssetProgress, CHALET_ASSET_BYTES } from './AssetProgress';
 import { TRACK_LIST, TRACKS } from '../data/tracks';
@@ -16,6 +18,8 @@ import { TrackSurface } from '../world/Surface';
 import { bounceSkater, createInitialRiderState, stepRiderPhysics } from '../physics/RiderPhysics';
 import { createSnowUniforms, type SnowUniforms } from '../render/SnowMaterial';
 import { SnowDeformationSystem } from '../render/SnowDeformation';
+import { ContactShadow } from '../render/ContactShadow';
+import { updateHeroRim } from '../render/HeroRim';
 import { SnowTrails } from '../render/SnowTrails';
 import { AlpineSky } from '../render/Sky';
 import { PostFXPipeline } from '../render/PostFX';
@@ -40,6 +44,7 @@ import {
   type RudolfChaletActivity,
 } from '../player/RudolfController';
 import { CameraController } from '../player/CameraController';
+import { giftReach, NEAR_MISS_POINTS, NearMissTracker, SNOWBALL_NEAR_MISS, speedRush, stompPoints } from '../gameplay/RideMoments';
 import { ScoreSystem, type FinalizeRunOutcome } from '../gameplay/ScoreSystem';
 import {
   clearSavedSession,
@@ -58,7 +63,7 @@ import { UIManager } from '../ui/UIManager';
 
 const FIXED_DT = 1 / 120;
 const WALK_SPEED = 3.4;
-const GIFT_PICKUP_RADIUS = 2.05;
+const AUDIO_GESTURES = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown'] as const;
 
 declare global {
   interface Window {
@@ -83,6 +88,7 @@ export class Game {
   private readonly rudolf: RudolfController;
   private readonly cameraCtrl: CameraController;
   private readonly snowTrails: SnowTrails;
+  private readonly contactShadow = new ContactShadow();
   private readonly snowDeform = new SnowDeformationSystem();
   private readonly gpuTier: GpuTier | undefined;
   private autoQualityFloor: ResolvedQuality | null = null;
@@ -96,6 +102,7 @@ export class Game {
   private finishCinematicTimer = 0;
   private finishStartX = 0;
   private readonly score: ScoreSystem;
+  private readonly nearMiss = new NearMissTracker();
   private readonly audio: AudioEngine;
   private readonly ui: UIManager;
 
@@ -122,6 +129,9 @@ export class Game {
   private lastSeenImpactSeq = 0;
   private lastSeenFeatureSeq = 0;
   private lastSeenQuickUpSeq = 0;
+  private lastSeenJumpSeq = 0;
+  private lastSeenLandingSeq = 0;
+  private lastSeenCarveSeq = 0;
   private wipeoutHintShown = false;
   private savedSession: SavedSession | null = null;
   private soundEnabled = true;
@@ -188,8 +198,10 @@ export class Game {
     this.snowTrails = new SnowTrails();
     this.snowTrails.group.visible = false;
     this.scene.add(this.snowTrails.group);
+    this.scene.add(this.contactShadow.mesh);
 
     this.cameraCtrl = new CameraController(this.camera);
+    this.cameraCtrl.setReducedMotion(window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     this.input = new InputManager(this.canvas);
     this.score = new ScoreSystem();
     this.audio = new AudioEngine();
@@ -292,10 +304,8 @@ export class Game {
     this.input.setEnabled(false);
 
     window.addEventListener('resize', this.handleResize);
-    window.addEventListener('pointerdown', this.unlockMenuAudio, true);
-    window.addEventListener('keydown', this.unlockMenuAudio, true);
+    for (const type of AUDIO_GESTURES) window.addEventListener(type, this.unlockAudio, { capture: true, passive: true });
     window.addEventListener('keydown', this.handleDesktopShortcut);
-    window.addEventListener('click', this.unlockMenuAudio, true);
     window.__rudolfHandleBack = this.handleBack;
     document.addEventListener('visibilitychange', this.handleVisibility);
     this.handleVisibility();
@@ -336,7 +346,7 @@ export class Game {
     this.weather.setShadowQuality(profile.shadowMapSize);
     this.weather.setSnowParticleBudget(tuning.snowParticles);
     this.snowUniforms.uMobileFast.value = tuning.mobileSnowShader ? 1.0 : 0.0;
-    this.fastTerrainEnabled = tuning.mobileSnowShader || tuning.directRender;
+    this.fastTerrainEnabled = tuning.mobileSnowShader;
     this.snowDeform.setEnabled(tuning.snowDeformation);
     this.snowDeform.bindUniforms(this.snowUniforms);
     this.godRaysEnabled = tuning.godRays;
@@ -359,8 +369,7 @@ export class Game {
     this.postFX.invalidateSceneCache();
 
     this.rudolf.setGear(null);
-    const entrySpawn = this.chaletWorld.getChaletEntrySpawn();
-    const safeSpawn = this.chaletWorld.clampWalkPosition(entrySpawn, true);
+    const safeSpawn = this.chaletSpawn();
     this.walkPos.set(safeSpawn.x, safeSpawn.y, safeSpawn.z);
     this.rudolf.setTransform(this.walkPos, this.walkYaw);
     this.cameraCtrl.setOrbit(Math.PI, 0.22);
@@ -434,6 +443,7 @@ export class Game {
     }
     this.paused = value;
     this.ui.setPaused(value);
+    if (value) this.ui.setSpeedLines(0);
   }
 
   private persistSession(): void {
@@ -524,11 +534,17 @@ export class Game {
     }
   }
 
+  /** On an upright phone Rudolf starts a step further in, or the wall behind him pushes the camera onto his back. */
+  private chaletSpawn(): Vec3 {
+    const spawn = this.chaletWorld.getChaletEntrySpawn();
+    if (this.camera.aspect < 1) spawn.z += 0.85;
+    return this.chaletWorld.clampWalkPosition(spawn, true);
+  }
+
   private enterChaletFromYard(): void {
     this.isSitting = false;
     this.rudolf.clearSnowball();
-    const entrySpawn = this.chaletWorld.getChaletEntrySpawn();
-    const safeEntry = this.chaletWorld.clampWalkPosition(entrySpawn, true);
+    const safeEntry = this.chaletSpawn();
     this.walkPos.set(safeEntry.x, safeEntry.y, safeEntry.z);
     this.walkYaw = 0; // Facing +Z toward grand hall & 2-story panoramic window
     this.rudolf.setGear(null);
@@ -615,6 +631,9 @@ export class Game {
     this.lastSeenImpactSeq = 0;
     this.lastSeenFeatureSeq = 0;
     this.lastSeenQuickUpSeq = 0;
+    this.lastSeenJumpSeq = this.lastSeenLandingSeq = this.lastSeenCarveSeq = 0;
+    this.nearMiss.reset();
+    this.ui.setSpeedLines(0);
     this.physicsAccumulator = 0;
     this.pendingJump = false;
     this.pendingFlip = false;
@@ -667,6 +686,7 @@ export class Game {
 
     this.snowTrails.reset();
     this.snowTrails.group.visible = false;
+    this.contactShadow.hide();
 
     this.chaletWorld.group.visible = true;
     this.postFX.invalidateSceneCache();
@@ -674,8 +694,7 @@ export class Game {
     this.weather.setChaletExclusion(true);
 
     this.isSitting = false;
-    const entrySpawn = this.chaletWorld.getChaletEntrySpawn();
-    const safeReturn = this.chaletWorld.clampWalkPosition(entrySpawn, true);
+    const safeReturn = this.chaletSpawn();
     this.walkPos.set(safeReturn.x, safeReturn.y, safeReturn.z);
     this.walkYaw = 0;
     this.rudolf.setGear(null);
@@ -811,6 +830,7 @@ export class Game {
     this.sky.update(dt, this.weather.getState(), this.camera.position);
 
     const isInsideChalet = this.mode === 'CHALET';
+    updateHeroRim(this.sky.getSunDirection(), this.weather.getState(), isInsideChalet);
     // Keep bright sunny outdoor snow razor-crisp (no washed-out glare), cozy chalet & snow slightly warmer
     const weatherKind = this.weather.getState().kind;
     const isTwilight = !this.chaletWorld.group.visible && this.activeTrack.twilight === true;
@@ -831,12 +851,15 @@ export class Game {
     this.updateAudio(dt);
   }
 
-  // The main menu stops the simulation loop after its warmup frame.
-  private readonly unlockMenuAudio = (): void => {
-    // Touch browsers may allow resume only on the click following pointerdown.
-    if (this.hasEntered || !this.soundEnabled) return;
+  /**
+   * Touch browsers let audio start at the end of a tap rather than on its first contact, and iOS can park
+   * a running context later on. So every gesture tries again until the context really runs.
+   */
+  private readonly unlockAudio = (): void => {
+    if (!this.soundEnabled || (this.hasEntered && this.audio.isRunning())) return;
     this.audio.unlock();
-    this.updateAudio(0);
+    // The main menu stops the simulation loop after its warmup frame.
+    if (!this.hasEntered) this.updateAudio(0);
   };
 
   private updateAudio(dt: number): void {
@@ -941,7 +964,7 @@ export class Game {
     );
     if (yardSnowballEv) {
       if (yardSnowballEv.kind === 'player_hit_grinch') {
-        this.audio.playGiftPickup(1.5, true);
+        this.audio.playGiftPickup(3, true);
         this.ui.showToast(yardSnowballEv.message, 2200);
       } else if (yardSnowballEv.kind === 'grinch_hit_player') {
         this.audio.playTreeImpact();
@@ -1065,7 +1088,7 @@ export class Game {
       this.rudolf.triggerSnowballPickup();
       this.chaletWorld.startYardSnowballFight();
       this.audio.playUIClick();
-      this.ui.showToast('Рудольф лепит снежок! Нажмите Пробел, чтобы бросить в Ёлкина');
+      this.ui.showToast(`Рудольф лепит снежок! Нажмите ${isTouchDevice() ? '«Снежок»' : 'Пробел'}, чтобы бросить в Ёлкина`);
     }
   }
 
@@ -1092,6 +1115,7 @@ export class Game {
         ? (x: number, z: number) => this.activeSurface!.sampleSurface(x, z).height
         : undefined;
       this.rudolf.updateRiding(dt, this.riderState, this.weather.getState());
+      this.updateContactShadow();
       this.cameraCtrl.updateRiding(dt, this.riderState, 'COUNTDOWN', sampleGroundY);
     }
   }
@@ -1160,18 +1184,21 @@ export class Game {
     }
     if (wasGrinding && !this.riderState.grinding) this.audio.playRailLand(true);
 
+    // A buffered hop can land and take off again within one frame, so pops are counted rather than inferred
+    const popped = this.riderState.jumpSeq !== this.lastSeenJumpSeq;
+    this.lastSeenJumpSeq = this.riderState.jumpSeq;
+    if (popped || (this.riderState.mode === 'air' && this.prevRiderMode === 'ground')) this.audio.playJump();
+
     // Detect mode transitions for audio & score
     if (this.riderState.mode !== this.prevRiderMode) {
-      if (this.riderState.mode === 'air' && this.prevRiderMode === 'ground') {
-        this.audio.playJump();
-      } else if (this.riderState.mode === 'wipeout') {
+      if (this.riderState.mode === 'wipeout') {
         this.audio.playWipeout();
         this.score.onWipeout();
         this.score.recordEvent(progress, lateral, 'wipeout');
         this.setMode('WIPEOUT');
         if (!this.wipeoutHintShown) {
           this.wipeoutHintShown = true;
-          this.ui.showToast('Кувырок! Жми Пробел или R — быстрый подъём', 2200);
+          this.ui.showToast(`Кувырок! Жми ${isTouchDevice() ? '«Прыжок»' : 'Пробел или R'} — быстрый подъём`, 2200);
         }
       } else if (this.riderState.mode === 'recover') {
         this.setMode('RECOVERY');
@@ -1194,8 +1221,31 @@ export class Game {
       }
     }
 
+    // Touchdown: thump and snow scaled by the impact, and a bonus for a straight landing out of big air
+    const landing = this.riderState.lastLanding;
+    const tricked = this.riderState.trickSeq !== this.lastSeenTrickSeq;
+    if (landing && landing.seq !== this.lastSeenLandingSeq) {
+      this.lastSeenLandingSeq = landing.seq;
+      if (!landing.rail && landing.airTime > 0.18) this.audio.playLanding((landing.impact - 2) / 8);
+      if (landing.stomp) {
+        this.score.boostCombo(tricked ? 2 : 1);
+        this.rudolf.celebrateStomp();
+        if (!tricked) {
+          const points = stompPoints(landing.airTime);
+          this.score.addBonusPoints(points);
+          this.ui.showTrickPopup(`ЧИСТЫЙ СТОМП! +${points}`);
+        }
+      }
+    }
+
+    // Linked clean carves carry a running combo from one gift to the next
+    if (this.riderState.carveSeq !== this.lastSeenCarveSeq) {
+      this.lastSeenCarveSeq = this.riderState.carveSeq;
+      this.score.sustainCombo(1);
+    }
+
     // Detect stomped airborne tricks (spins & grabs)
-    if (this.riderState.trickSeq !== this.lastSeenTrickSeq) {
+    if (tricked) {
       this.lastSeenTrickSeq = this.riderState.trickSeq;
       if (this.riderState.lastTrickBonus > 0) {
         this.score.addTrickPoints(this.riderState.lastTrickBonus);
@@ -1241,19 +1291,20 @@ export class Game {
     const rx = this.riderState.position.x;
     const ry = this.riderState.position.y + 0.8;
     const rz = this.riderState.position.z;
+    const reach = giftReach(this.riderState);
 
     for (const gift of this.activeGifts) {
       if (gift.collected) continue;
       const dx = gift.x - rx;
       const dy = (gift.y + 0.5) - ry;
       const dz = gift.z - rz;
-      if (dx * dx + dy * dy + dz * dz <= GIFT_PICKUP_RADIUS * GIFT_PICKUP_RADIUS) {
+      if (dx * dx + dy * dy + dz * dz <= reach * reach) {
         const res = this.score.collectGift(gift);
         this.score.recordEvent(progress, lateral, 'gift');
         if (res) {
           gift.collected = true;
           this.activeSlopeWorld.collectGift(gift.id);
-          this.audio.playGiftPickup(res.newCombo, gift.golden);
+          this.audio.playGiftPickup(res.giftStreak, gift.golden);
         }
       }
     }
@@ -1272,7 +1323,10 @@ export class Game {
       if (ambushEv.dodged && ambushEv.bonusPoints > 0) {
         this.score.addBonusPoints(ambushEv.bonusPoints);
         this.ui.showTrickPopup(ambushEv.message);
-        this.audio.playGiftPickup(1.5, true);
+        this.audio.playGiftPickup(3, true);
+        if (ambushEv.missDistance < SNOWBALL_NEAR_MISS) {
+          this.celebrateNearMiss(position, ambushEv.position.x >= position.x ? 1 : -1);
+        }
       } else if (ambushEv.hit) {
         this.ui.showTrickPopup(ambushEv.message);
         this.audio.playTreeImpact();
@@ -1298,7 +1352,7 @@ export class Game {
       } else if (penguinEv.kind === 'dodged') {
         const pts = penguinEv.bonusPoints ?? 200;
         this.score.addBonusPoints(pts);
-        this.audio.playGiftPickup(1.4, true);
+        this.audio.playGiftPickup(3, true);
         this.ui.showTrickPopup(
           penguinEv.mode === 'bobsled'
             ? `Увернулся от бобслея! +${pts}`
@@ -1306,6 +1360,8 @@ export class Game {
         );
       }
     }
+    const miss = this.nearMiss.update(dt, this.riderState, this.physicsSurface, this.activeSlopeWorld.getMovers());
+    if (miss) this.celebrateNearMiss(miss, miss.side);
     this.activeSlopeWorld.updateFenceStretch(this.riderState.fenceStretch, dt);
     this.snowTrails.update(
       dt,
@@ -1316,8 +1372,10 @@ export class Game {
       sampleGroundY,
     );
     this.rudolf.updateRiding(dt, this.riderState, weatherState);
+    this.updateContactShadow();
     this.cameraCtrl.updateRiding(dt, this.riderState, this.mode, sampleGroundY);
     this.ui.updateRidingHUD(this.riderState, this.score.getSnapshot(), this.activeTrack.name, this.activeTrack.difficulty, this.activeTrack);
+    this.ui.setSpeedLines(speedRush(this.riderState.speed, this.cameraCtrl.getSurge()));
 
     // Check finish line
     if (this.riderState.finished) {
@@ -1333,6 +1391,23 @@ export class Game {
       this.ui.setFinishCinematic(true);
       this.setMode('FINISH');
     }
+  }
+
+  private updateContactShadow(): void {
+    if (!this.riderState || !this.activeSurface) return;
+    const { x, z } = this.riderState.position;
+    this.contactShadow.update(this.riderState, this.activeSurface.sampleSurface(x, z));
+  }
+
+  /** `side` is along world X. The chase camera looks down +Z, so +X is on the left of the screen. */
+  private celebrateNearMiss(at: Vec3, side: -1 | 1): void {
+    if (!this.riderState) return;
+    this.score.addBonusPoints(NEAR_MISS_POINTS);
+    this.score.boostCombo();
+    this.ui.showCallout(`Впритирку! +${NEAR_MISS_POINTS}`, side > 0 ? 'left' : 'right');
+    this.audio.playNearMiss(-side);
+    this.activeSlopeWorld?.sparkNearMiss(at, side, this.riderState.velocity);
+    this.rudolf.dodge(side);
   }
 
   private showFinishReport(): void {
@@ -1358,6 +1433,7 @@ export class Game {
     pos.y = ground(pos.x, pos.z);
     this.activeSlopeWorld.update(dt, this.elapsedTime, this.weather.getState(), this.sky.getSunDirection());
     this.rudolf.updateFinish(dt, this.weather.getState(), pos, age);
+    this.updateContactShadow();
     this.cameraCtrl.updateRiding(dt, this.riderState, 'FINISH', ground);
     if (this.pendingFinishOutcome && !this.finishCinematicTimer) this.showFinishReport();
   }
@@ -1421,11 +1497,7 @@ export class Game {
       void tauri.invoke('toggle_fullscreen');
       return;
     }
-    if (document.fullscreenElement) {
-      void document.exitFullscreen?.().catch(() => {});
-    } else {
-      void document.documentElement.requestFullscreen?.().catch(() => {});
-    }
+    toggleFullscreen();
   };
 
   private readonly handleVisibility = (): void => {
@@ -1440,10 +1512,8 @@ export class Game {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.handleResize);
-    window.removeEventListener('pointerdown', this.unlockMenuAudio, true);
-    window.removeEventListener('keydown', this.unlockMenuAudio, true);
+    for (const type of AUDIO_GESTURES) window.removeEventListener(type, this.unlockAudio, true);
     window.removeEventListener('keydown', this.handleDesktopShortcut);
-    window.removeEventListener('click', this.unlockMenuAudio, true);
     if (window.__rudolfHandleBack === this.handleBack) delete window.__rudolfHandleBack;
     document.removeEventListener('visibilitychange', this.handleVisibility);
 
@@ -1452,6 +1522,7 @@ export class Game {
     this.ui.dispose();
     this.rudolf.dispose();
     this.snowTrails.dispose();
+    this.contactShadow.dispose();
     this.snowDeform.dispose();
     this.chaletWorld.dispose();
     this.activeSlopeWorld?.dispose();

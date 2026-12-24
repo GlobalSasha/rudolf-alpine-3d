@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { GearType, GrabKind, RiderState, Vec3, WeatherState } from '../core/Contracts';
+import { applyHeroRim } from '../render/HeroRim';
 import { applyPBRTexturesToModel } from '../render/PBRTextures';
 
 export type RudolfChaletActivity = 'idle' | 'walk' | 'sit_sofa' | 'add_firewood' | 'drink_cocoa' | 'eat_tangerine';
@@ -96,6 +97,10 @@ interface SnowPuffParticle {
 const GRAB_KINDS = ['mute', 'indy', 'method', 'tail', 'superman', 'hands_up'] as const;
 /** RiderPhysics' quick get-up reset time (s) */
 const QUICK_RESET = 0.35;
+const DODGE_TIME = 0.5;
+const CHEER_TIME = 0.75;
+/** Lowest the hips can go before the leg IK runs out of knee bend */
+const DEEPEST_SQUAT = -0.4;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -171,6 +176,9 @@ export class RudolfController {
   private smoothedFlipAngle = 0;
   private smoothedFlipTuck = 0;
   private lastFlipKind: RiderState['flipKind'] = 'none';
+  private dodgeTimer = 0;
+  private dodgeSide = 1;
+  private cheerTimer = 0;
   /** Smoothed 0..1 blend of each grab style, so the pose morphs instead of snapping */
   private readonly grabWeights: Record<GrabKind, number> = {
     none: 0, mute: 0, indy: 0, method: 0, tail: 0, superman: 0, hands_up: 0,
@@ -195,6 +203,8 @@ export class RudolfController {
   private readonly basisMat = new THREE.Matrix4();
   private readonly targetQuat = new THREE.Quaternion();
   private readonly torsoInvMat = new THREE.Matrix4();
+  private readonly rollAxis = new THREE.Vector3(0, 0, 1);
+  private readonly rollQuat = new THREE.Quaternion();
   private readonly ikTargetLocal = new THREE.Vector3();
 
   constructor(assetUrl = './assets/rudolf.glb?v=6') {
@@ -233,6 +243,7 @@ export class RudolfController {
       const gltf = await loader.loadAsync(url);
       const scene = gltf.scene;
       applyPBRTexturesToModel(scene, 'rudolf');
+      applyHeroRim(scene);
       scene.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
@@ -373,6 +384,17 @@ export class RudolfController {
       return this.snowballAnimTime < SNOWBALL_QUICK_RELEASE_TIME ? 'windup' : 'follow';
     }
     return this.hasSnowball ? 'holding' : 'idle';
+  }
+
+  /** Whips the body away from something brushed past on `side` (world X), eyes still on it. */
+  public dodge(side: -1 | 1): void {
+    this.dodgeTimer = DODGE_TIME;
+    this.dodgeSide = side;
+  }
+
+  /** Fist pump after a clean stomp. */
+  public celebrateStomp(): void {
+    this.cheerTimer = CHEER_TIME;
   }
 
   public clearSnowball(): void {
@@ -1164,6 +1186,7 @@ export class RudolfController {
     if (state.mode === 'wipeout') {
       if (!this.wasWipeout) {
         this.wasWipeout = true;
+        this.dodgeTimer = this.cheerTimer = 0;
         this.wasInAir = false;
         this.smoothedAirSpin = 0;
         this.smoothedGrab = 0;
@@ -1214,8 +1237,13 @@ export class RudolfController {
     const targetBoardStance = state.gear === 'snowboard' ? 1 : 0;
     this.smoothedBoardStance = damp(this.smoothedBoardStance, targetBoardStance, 12, safeDt);
     this.smoothedLean = damp(this.smoothedLean, clamp(state.edgeAngle, -1.1, 1.1), 14, safeDt);
-    const targetCrouch = state.grinding ? 0.83 : clamp(state.tuck * 0.72 + state.compression * 0.55, 0, 1.1);
-    this.smoothedCrouch = damp(this.smoothedCrouch, targetCrouch, 14, safeDt);
+    this.smoothedCrouch = damp(this.smoothedCrouch, state.grinding ? 0.83 : state.tuck * 0.8, 14, safeDt);
+    // The knee spring is already smooth. Damping it again would swallow the landing.
+    const squat = clamp(state.landingCompression, -0.15, 1);
+    const crouchFactor = clamp(this.smoothedCrouch + squat * 0.7, -0.15, 1.15);
+    this.dodgeTimer = Math.max(0, this.dodgeTimer - safeDt);
+    this.cheerTimer = Math.max(0, this.cheerTimer - safeDt);
+    const sway = -this.dodgeSide * Math.sin(Math.PI * this.dodgeTimer / DODGE_TIME);
 
     const hockeyYaw = state.gear === 'ski' ? state.brake * (this.smoothedLean >= 0 ? 0.42 : -0.42) : 0;
     const slide = state.grinding && state.railStyle === 'boardslide';
@@ -1283,20 +1311,22 @@ export class RudolfController {
 
     const lean = this.smoothedLean;
     const absLean = Math.abs(lean);
+    // Speed lets the rider lie into the arc: hips drop inside it and the inner paw reaches for the snow
+    const depth = inAir ? 0 : absLean * clamp((state.speed - 8) / 14, 0, 1);
 
     if (state.gear === 'ski') {
       // Real athletic semi-bent alpine ski stance ("на полусогнутых"):
       // Hips drop ~14-24cm down so knees stay visibly flexed even when cruising straight,
       // and shift laterally into the turn while exact 2-bone IK locks BOTH boots into the bindings!
-      const crouchFactor = clamp(this.smoothedCrouch, 0, 1);
       const skiFlipTuck = flipTuck;
       const isMisty = activeFlipKind === 'misty';
-      const hipDropY = -(0.14 + crouchFactor * 0.12 + absLean * 0.05 + (inAir ? 0.06 : 0) + grab * 0.16 + skiFlipTuck * 0.22);
-      const hipShiftX = lean * 0.14;
+      const hipDropY = Math.max(DEEPEST_SQUAT,
+        -(0.14 + crouchFactor * 0.12 + squat * 0.13 + absLean * 0.05 + depth * 0.05 + (inAir ? 0.06 : 0) + grab * 0.16 + skiFlipTuck * 0.22));
+      const hipShiftX = lean * (0.14 + depth * 0.09) + sway * 0.05;
       // Method arches the back with the skis kicked up behind, a tail grab folds forward over them.
       const tuckPitch = 0.24 + crouchFactor * 0.42 + absLean * 0.06 + grab * 0.32 + skiFlipTuck * (isMisty ? 0.36 : 0.46)
         - gw.method * 0.62 + gw.tail * 0.12;
-      const torsoRollZ = -lean * 0.18 + (isMisty ? skiFlipTuck * 0.24 : 0) + gw.method * 0.22;
+      const torsoRollZ = -lean * (0.18 + depth * 0.12) - sway * 0.34 + (isMisty ? skiFlipTuck * 0.24 : 0) + gw.method * 0.22;
 
       // Grounded skis: each ski stays at Y=0 (+ edge half-width micro-lift so steel edge sits right ON the snow!)
       // In air with grab or ski flip: skis cross/spread stylishly!
@@ -1350,7 +1380,7 @@ export class RudolfController {
 
       // Arms forward holding ski poles out to the sides; during mid-air grab, hands reach down toward crossed ski tips!
       const tuckArms = clamp(state.tuck, 0, 1);
-      const baseSpread = inAir ? 0.75 : lerp(0.42, 0.16, tuckArms) + absLean * 0.16;
+      const baseSpread = inAir ? 0.75 : lerp(0.42, 0.16, tuckArms) + absLean * 0.16 + Math.max(0, squat) * 0.5;
       const baseFwd = inAir ? -0.55 : lerp(-0.52, -0.92, tuckArms);
       // Per-grab paw targets [forward swing, spread]: Mute reaches both paws to the crossed tips,
       // Indy grabs with the right paw and throws the left one up, Method reaches back with the
@@ -1378,7 +1408,6 @@ export class RudolfController {
       // Board points LONGITUDINALLY downhill (+Z)! Toes face -X (screen-right), heels face +X (screen-left).
       // lean < 0 (turning screen-right toward -X) = TOE-SIDE carve!
       // lean > 0 (turning screen-left toward +X)  = HEEL-SIDE carve!
-      const crouchFactor = clamp(this.smoothedCrouch, 0, 1);
       const airTuck = inAir ? clamp(state.airborneTime * 2.4, 0, 1) * 0.28 : 0;
       const isHeelSide = lean > 0;
 
@@ -1399,8 +1428,9 @@ export class RudolfController {
       const boardYaw = -1.42 + skidYaw * 0.85 - lean * 0.18;
       // Heel-side squats deeper backward over heels; toe-side drives knees & hips over toes!
       // Indy Grab & Backflip drop hips into a tight athletic tuck!
-      const hipDropY = -(0.16 + crouchFactor * 0.11 + (isHeelSide ? absLean * 0.08 : absLean * 0.05) + airTuck * 0.10 + grab * 0.18 + boardFlipTuck * 0.20);
-      const hipShiftX = lean * 0.16; // shifts center of mass cleanly over carving edge!
+      const hipDropY = Math.max(DEEPEST_SQUAT,
+        -(0.16 + crouchFactor * 0.11 + squat * 0.12 + (isHeelSide ? absLean * 0.08 : absLean * 0.05) + depth * 0.05 + airTuck * 0.10 + grab * 0.18 + boardFlipTuck * 0.20));
+      const hipShiftX = lean * (0.16 + depth * 0.09) + sway * 0.05; // shifts center of mass cleanly over carving edge!
       // Local Torso pitch/roll in sideways Regular frame:
       // Torso forward (+Z_torso) points toward -X_world (toe-side), so positive X_torso pitch leans over toes!
       const toeLeanPitch = 0.14 + crouchFactor * 0.18 + (-lean) * 0.26 + airTuck * 0.20 + grab * 0.42 + boardFlipTuck * 0.28
@@ -1415,6 +1445,11 @@ export class RudolfController {
         toeLeanPitch,
         boardYaw,
         counterBankZ,
+      );
+      // Sideways lean of the whole body. The angles above turn with the sideways stance, so this one is applied
+      // in the board's frame, before the legs are solved.
+      this.parts.Torso?.quaternion.premultiply(
+        this.rollQuat.setFromAxisAngle(this.rollAxis, -lean * depth * 0.2 - sway * 0.34),
       );
 
       // Head looks downhill (+Z) over the front shoulder into the turn!
@@ -1479,7 +1514,6 @@ export class RudolfController {
       // SEATED ALPINE TOBOGGAN SLED POSE:
       // Rudolf sits solidly on the red sled cushion (~0.29m up), legs extended forward resting
       // along the oak side rails, leaning into turns & gripping the front steering rope!
-      const crouchFactor = clamp(this.smoothedCrouch, 0, 1);
       const sledRoll = inAir ? 0 : -lean * 0.26;
       const sledLift = Math.abs(Math.sin(sledRoll)) * 0.24;
       // Superman: Rudolf flies out flat behind the sled, paws on the front horns, legs streaming back.
@@ -1489,12 +1523,12 @@ export class RudolfController {
       const tuckPitch = 0.08 + crouchFactor * 0.36 + flipTuck * 0.42 + superman * 1.12;
       this.setOffset(
         'Torso',
-        lean * 0.09,
-        -0.31 + sledLift + superman * 0.34,
+        lean * 0.09 + sway * 0.05,
+        -0.31 + sledLift + superman * 0.34 - Math.max(0, squat) * 0.05,
         -0.06 - superman * 0.32,
         tuckPitch,
         -lean * 0.10,
-        -lean * 0.28,
+        -lean * (0.28 + depth * 0.14) - sway * 0.34,
       );
       this.setOffset('Head', 0, 0, 0, -tuckPitch * 0.65 - superman * 0.42, lean * 0.24, lean * 0.18);
       this.setOffset('Antlers', 0, 0, 0, 0, 0, Math.sin(this.animTime * 9) * 0.025 * airSpeedFactor);
@@ -1523,7 +1557,6 @@ export class RudolfController {
       // SEATED FESTIVE SNOW SAUCER POSE:
       // Rudolf tucks playfully right inside the curved crimson-gold snow disc, holding both rim handles
       // while the saucer spins merrily around turns and ice!
-      const crouchFactor = clamp(this.smoothedCrouch, 0, 1);
       const saucerTilt = inAir ? 0 : -lean * 0.22;
       const saucerLift = Math.abs(Math.sin(saucerTilt)) * 0.22;
       // Hands up: both paws thrown to the sky, leaning back with a cheering antler wiggle.
@@ -1533,12 +1566,12 @@ export class RudolfController {
       const tuckPitch = 0.06 + crouchFactor * 0.34 + flipTuck * 0.48 - handsUp * 0.34;
       this.setOffset(
         'Torso',
-        lean * 0.06,
-        -0.44 + saucerLift + handsUp * 0.1,
+        lean * 0.06 + sway * 0.05,
+        -0.44 + saucerLift + handsUp * 0.1 - Math.max(0, squat) * 0.04,
         -0.02,
         tuckPitch,
         0,
-        -lean * 0.20,
+        -lean * 0.20 - sway * 0.34,
       );
       this.setOffset('Head', 0, 0, 0, -tuckPitch * 0.58 - handsUp * 0.22, lean * 0.22, lean * 0.14);
       this.setOffset('Antlers', 0, 0, 0, 0, 0,
@@ -1568,9 +1601,26 @@ export class RudolfController {
       this.setOffset('LeftArm', 0, 0, 0, -0.18, -0.15, -1.32 + sway);
       this.setOffset('RightArm', 0, 0, 0, -0.18, 0.15, 1.32 + sway);
     }
+
+    // Reactions layered over whatever the gear pose has just set. The legs are solved already, so only
+    // the head, hat and paws may move from here on.
+    this.nudge('HatTip', squat * 0.6, 0, 0);
+    this.nudge('Head', -Math.max(0, squat) * 0.16, -sway * 0.6, 0);
+    if (state.gear !== 'sled' && state.gear !== 'saucer' && depth > 0.3 && !state.grinding) {
+      // +X is the right paw's side
+      this.reach(lean > 0 ? 'RightArm' : 'LeftArm', -0.1, 1.05, (depth - 0.3) * 0.9);
+    }
+    if (this.cheerTimer > 0) {
+      const lift = Math.sin(Math.PI * Math.min(1, 1.25 * (1 - this.cheerTimer / CHEER_TIME)));
+      // Always the paw the chase camera can see: a snowboarder rides with the right one in front
+      this.reach(state.gear === 'snowboard' ? 'LeftArm' : 'RightArm', -2.9, 0.35, lift);
+      this.nudge('Head', -lift * 0.2, 0, 0);
+      this.nudge('Antlers', 0, 0, Math.sin(this.animTime * 26) * 0.1 * lift);
+    }
+
     // Spring-damper physical scarf streaming in wind + carving centrifugal G-force + jump inertia
     const windLat = weather ? clamp(weather.wind.x * 0.04, -0.35, 0.35) : 0;
-    const targetScarfPitch = 0.36 + airSpeedFactor * 0.98 + (inAir ? 0.32 : 0) + state.compression * 0.42 + scarfFlutter * 0.28;
+    const targetScarfPitch = 0.36 + airSpeedFactor * 0.98 + (inAir ? 0.32 : 0) + squat * 0.7 + scarfFlutter * 0.28;
     const targetScarfRoll = clamp(-this.smoothedLean * 0.48 - state.lateralSkid * 0.065 + windLat, -0.95, 0.95);
     const targetScarfYaw = scarfFlutter * 1.15 - state.yawRate * 0.14;
     const kScarf = 64;
@@ -1891,6 +1941,25 @@ export class RudolfController {
     if (!node || !rest) return;
     node.position.set(rest.position.x + px, rest.position.y + py, rest.position.z + pz);
     node.rotation.set(rest.rotation.x + rx, rest.rotation.y + ry, rest.rotation.z + rz, order);
+  }
+
+  /** Adds a rotation to the pose set this frame. */
+  private nudge(key: keyof RigParts, rx: number, ry: number, rz: number): void {
+    const node = this.parts[key];
+    if (!node) return;
+    node.rotation.x += rx;
+    node.rotation.y += ry;
+    node.rotation.z += rz;
+  }
+
+  /** Blends a paw towards a forward swing and a sideways spread measured from its rest pose. */
+  private reach(key: 'LeftArm' | 'RightArm', swing: number, spread: number, weight: number): void {
+    const node = this.parts[key];
+    const rest = this.restPose.get(key);
+    if (!node || !rest) return;
+    const w = clamp(weight, 0, 1);
+    node.rotation.x = lerp(node.rotation.x, rest.rotation.x + swing, w);
+    node.rotation.z = lerp(node.rotation.z, rest.rotation.z + (key === 'RightArm' ? spread : -spread), w);
   }
 
   /**

@@ -76,6 +76,59 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+const PENTATONIC = [0, 2, 4, 7, 9];
+
+/** Step 0 is C5. A gift streak climbs this scale for two octaves, so any run of pickups stays in tune. */
+export function giftNoteHz(step: number): number {
+  const s = clamp(Math.round(step), 0, 10);
+  return 523.25 * 2 ** (PENTATONIC[s % 5] / 12 + Math.floor(s / 5));
+}
+
+/** Noise bands under the gear: `hiss` is the base running over snow, `edge` the steel biting into it. */
+export interface SnowSound {
+  hissHz: number;
+  hissQ: number;
+  hissGain: number;
+  edgeHz: number;
+  edgeQ: number;
+  edgeGain: number;
+}
+
+/** Packed snow hisses and sharpens with the edge, powder stays a low soft whoosh, ice chatters metallically. */
+export function snowSound(
+  r: Pick<RiderState, 'speed' | 'edgeAngle' | 'lateralSkid' | 'snowType'>, time: number,
+): SnowSound {
+  const pace = clamp(r.speed / 28, 0, 1.2);
+  const edge = clamp(Math.abs(r.edgeAngle) / 0.95, 0, 1.1);
+  const skid = clamp(Math.abs(r.lateralSkid) / 8.5, 0, 1.2);
+  const moving = clamp((r.speed - 0.6) / 1.5, 0, 1);
+  if (r.snowType === 'powder') {
+    return {
+      hissHz: 420 + pace * 380 + edge * 160, hissQ: 0.5, hissGain: moving * (0.03 + pace * 0.15 + edge * pace * 0.07),
+      edgeHz: 1100, edgeQ: 0.8, edgeGain: moving * skid * 0.05,
+    };
+  }
+  if (r.snowType === 'ice') {
+    const chatter = 0.65 + 0.35 * Math.sin(time * (56 + pace * 34));
+    return {
+      hissHz: 2100 + pace * 900, hissQ: 1.1, hissGain: moving * (0.008 + pace * 0.05),
+      edgeHz: 2900 + edge * 800 + skid * 700, edgeQ: 7, edgeGain: moving * clamp(edge * pace * 0.13 + skid * 0.2, 0, 0.26) * chatter,
+    };
+  }
+  return {
+    hissHz: 1050 + pace * 950 + edge * 850, hissQ: 0.7 + edge * 0.4, hissGain: moving * (0.02 + pace * 0.12 + edge * pace * 0.06),
+    edgeHz: 1800 + edge * 600 + skid * 750, edgeQ: 3.2, edgeGain: moving * clamp(skid * 0.16 + edge * pace * 0.045, 0, 0.24),
+  };
+}
+
+/** Wind past the ears: weather, plus a rush that opens up with speed and once more in the air. */
+export function windSound(weatherWind: number, speed: number, airTime: number): { hz: number; gain: number } {
+  const blow = clamp((weatherWind + speed * 0.35) / 22, 0.08, 1);
+  const rush = clamp((speed - 13) / 22, 0, 1);
+  const air = clamp(airTime / 0.6, 0, 1) * clamp(speed / 16, 0, 1);
+  return { hz: 650 + blow * 1550 + rush * 500 + air * 800, gain: 0.04 + blow * 0.18 + rush * 0.07 + air * 0.06 };
+}
+
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -148,8 +201,9 @@ export class AudioEngine {
       this.startLoFiScheduler();
     }
 
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+    // iOS also parks the context as "interrupted" after a call or an app switch, and refuses until that is over.
+    if (this.ctx.state !== 'running') {
+      this.ctx.resume().catch(() => {});
     }
 
     this.unlocked = true;
@@ -157,6 +211,11 @@ export class AudioEngine {
 
   public isUnlocked(): boolean {
     return this.unlocked;
+  }
+
+  /** False until a gesture has really started the context, however often `unlock` was called before it. */
+  public isRunning(): boolean {
+    return this.ctx?.state === 'running';
   }
 
   public isMuted(): boolean {
@@ -243,19 +302,16 @@ export class AudioEngine {
   public playDeliveryChime(): void {
     if (!this.ctx || this.ctx.currentTime - this.lastDeliveryChime < 0.09) return;
     this.lastDeliveryChime = this.ctx.currentTime;
-    this.playGiftPickup(1.4, false);
+    this.playGiftPickup(3);
   }
 
   /**
-   * Sparkling winter bell chime on gift pickup; pitch rises with combo!
+   * Sparkling winter bell chime on gift pickup; each gift of a streak rings one pentatonic step higher.
    */
-  public playGiftPickup(combo: number, golden = false): void {
+  public playGiftPickup(streak: number, golden = false): void {
     if (!this.ctx || !this.sfxBus || this.muted) return;
     const now = this.ctx.currentTime;
-    const semitoneBoost = Math.min(12, Math.max(0, Math.round((combo - 1) * 4)));
-    const baseFreq = 659.25 * Math.pow(2, semitoneBoost / 12); // E5 upwards
-
-    const freqs = golden ? [baseFreq, baseFreq * 1.25, baseFreq * 1.5, baseFreq * 2.0] : [baseFreq, baseFreq * 1.5];
+    const freqs = (golden ? [0, 2, 3, 5] : [0, 3]).map((up) => giftNoteHz(Math.min(streak - 1, 7) + up));
     freqs.forEach((freq, idx) => {
       if (!this.ctx || !this.sfxBus) return;
       const start = now + idx * 0.045;
@@ -317,6 +373,87 @@ export class AudioEngine {
     this.townNote(140, 740, 0, 0.34, 0.16);
     this.townNote(988, 784, 0.13, 0.25, 0.1);
     this.townNote(1318, 1175, 0.25, 0.4, 0.08);
+  }
+
+  /** Electric whoosh and a two-note chime for a close call, panned to the side it went by on (-1 left .. 1 right). */
+  public playNearMiss(pan: number): void {
+    if (!this.ctx || !this.sfxBus || !this.noiseBuffer || this.muted) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    let out: AudioNode = this.sfxBus;
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(pan * 0.7, now);
+      panner.connect(this.sfxBus);
+      out = panner;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.Q.value = 1.8;
+    band.frequency.setValueAtTime(700, now);
+    band.frequency.exponentialRampToValueAtTime(3600, now + 0.09);
+    band.frequency.exponentialRampToValueAtTime(600, now + 0.32);
+    const air = ctx.createGain();
+    air.gain.setValueAtTime(0.001, now);
+    air.gain.linearRampToValueAtTime(0.3, now + 0.08);
+    air.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    src.connect(band).connect(air).connect(out);
+    src.start(now);
+    src.stop(now + 0.36);
+
+    const tone = (type: OscillatorType, from: number, to: number, delay: number, duration: number, level: number) => {
+      const t = now + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(from, t);
+      osc.frequency.exponentialRampToValueAtTime(to, t + duration * 0.4);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(level, t + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+      osc.connect(gain).connect(out);
+      osc.start(t);
+      osc.stop(t + duration + 0.02);
+    };
+    tone('sawtooth', 2600, 520, 0, 0.12, 0.05);
+    tone('triangle', giftNoteHz(7), giftNoteHz(7), 0.05, 0.3, 0.1);
+    tone('triangle', giftNoteHz(9), giftNoteHz(9), 0.11, 0.42, 0.1);
+  }
+
+  /** Low-end thump and a snow puff on touchdown. `strength` is 0..1. */
+  public playLanding(strength: number): void {
+    if (!this.ctx || !this.sfxBus || !this.pinkNoiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const s = clamp(strength, 0, 1);
+
+    const thump = this.ctx.createOscillator();
+    const thumpGain = this.ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(96 - s * 14, now);
+    thump.frequency.exponentialRampToValueAtTime(34, now + 0.16 + s * 0.08);
+    thumpGain.gain.setValueAtTime(0.001, now);
+    thumpGain.gain.linearRampToValueAtTime(0.08 + s * 0.34, now + 0.008);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2 + s * 0.16);
+    thump.connect(thumpGain).connect(this.sfxBus);
+    thump.start(now);
+    thump.stop(now + 0.4);
+
+    const puff = this.ctx.createBufferSource();
+    puff.buffer = this.pinkNoiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(900 + s * 900, now);
+    lp.frequency.exponentialRampToValueAtTime(240, now + 0.3);
+    const puffGain = this.ctx.createGain();
+    puffGain.gain.setValueAtTime(0.001, now);
+    puffGain.gain.linearRampToValueAtTime(0.06 + s * 0.16, now + 0.015);
+    puffGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    puff.connect(lp).connect(puffGain).connect(this.sfxBus);
+    puff.start(now);
+    puff.stop(now + 0.36);
   }
 
   public playJump(): void {
@@ -1139,17 +1276,12 @@ export class AudioEngine {
         context.weather.wind.y,
         context.weather.wind.z
       );
-      const riderSpeed = context.rider && context.mode === 'RIDING' ? context.rider.speed : 0;
-      const normalizedWind = clamp((windMag + riderSpeed * 0.35) / 22, 0.08, 1.0);
+      const riding = context.mode === 'RIDING' ? context.rider : undefined;
+      const { hz, gain } = context.isInsideChalet
+        ? { hz: 350, gain: 0.03 + clamp(windMag / 22, 0.08, 1) * 0.065 }
+        : windSound(windMag, riding?.speed ?? 0, riding?.airborneTime ?? 0);
 
-      const cutoff = context.isInsideChalet
-        ? 350
-        : 650 + normalizedWind * 1550;
-      const gain = context.isInsideChalet
-        ? 0.03 + normalizedWind * 0.065
-        : 0.04 + normalizedWind * 0.18;
-
-      this.windFilter.frequency.setTargetAtTime(cutoff, now, 0.18);
+      this.windFilter.frequency.setTargetAtTime(hz, now, 0.18);
       this.windGain.gain.setTargetAtTime(gain, now, 0.18);
     }
 
@@ -1179,31 +1311,21 @@ export class AudioEngine {
         (context.mode === 'RIDING' || context.mode === 'FINISH') &&
         rider.mode === 'ground';
 
-      // Reuse the looping edge noise as a resonant metal scrape.
-      this.edgeScrapeFilter.Q.setTargetAtTime(onSnow && rider?.grinding ? 15 : 3.2, now, 0.025);
       if (onSnow && rider?.grinding) {
+        // Reuse the looping edge noise as a resonant metal scrape.
+        this.edgeScrapeFilter.Q.setTargetAtTime(15, now, 0.025);
         this.snowHissGain.gain.setTargetAtTime(0, now, 0.03);
         this.edgeScrapeFilter.frequency.setTargetAtTime(1050 + rider.speed * 38, now, 0.04);
         this.edgeScrapeGain.gain.setTargetAtTime(0.19 + 0.035 * Math.sin(now * 52), now, 0.02);
       } else if (onSnow && rider) {
-        const speedNorm = clamp(rider.speed / 28, 0, 1.2);
-        const skidNorm = clamp(Math.abs(rider.lateralSkid) / 8.5, 0, 1.2);
-        const isIce = rider.snowType === 'ice';
-        const isPowder = rider.snowType === 'powder';
-
-        const hissFreq = isPowder ? 760 + speedNorm * 650 : 1050 + speedNorm * 1100;
-        const hissGain = rider.speed > 0.6 ? clamp(0.02 + speedNorm * 0.14, 0, 0.2) : 0;
-
-        const scrapeFreq = isIce ? 2750 + skidNorm * 950 : 1850 + skidNorm * 850;
-        const scrapeGain =
-          rider.speed > 1.0
-            ? clamp(skidNorm * (isIce ? 0.24 : 0.16), 0, 0.26)
-            : 0;
-
-        this.snowHissFilter.frequency.setTargetAtTime(hissFreq, now, 0.06);
-        this.snowHissGain.gain.setTargetAtTime(hissGain, now, 0.06);
-        this.edgeScrapeFilter.frequency.setTargetAtTime(scrapeFreq, now, 0.05);
-        this.edgeScrapeGain.gain.setTargetAtTime(scrapeGain, now, 0.05);
+        const sound = snowSound(rider, now);
+        this.snowHissFilter.frequency.setTargetAtTime(sound.hissHz, now, 0.06);
+        this.snowHissFilter.Q.setTargetAtTime(sound.hissQ, now, 0.06);
+        this.snowHissGain.gain.setTargetAtTime(sound.hissGain, now, 0.06);
+        this.edgeScrapeFilter.frequency.setTargetAtTime(sound.edgeHz, now, 0.05);
+        this.edgeScrapeFilter.Q.setTargetAtTime(sound.edgeQ, now, 0.05);
+        // Quick enough to let the ice chatter through
+        this.edgeScrapeGain.gain.setTargetAtTime(sound.edgeGain, now, 0.02);
       } else {
         this.snowHissGain.gain.setTargetAtTime(0, now, 0.06);
         this.edgeScrapeGain.gain.setTargetAtTime(0, now, 0.06);

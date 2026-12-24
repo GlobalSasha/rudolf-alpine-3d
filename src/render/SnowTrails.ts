@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { GearType, RiderState, Vec3, WeatherState } from '../core/Contracts';
+import type { GearType, RiderState, SnowType, Vec3, WeatherState } from '../core/Contracts';
 
 // ============================================================================
 // Procedural feathery alpine snow-cloud sprite texture (128x128, soft wisps)
@@ -147,14 +147,18 @@ void main() {
   float forwardScatter = pow(max(dot(viewDir, normalize(uSunDir)), 0.0), 3.0) * 0.25 * uSunIntensity;
 
   vec3 warmLit = mix(vec3(0.95, 0.98, 1.0), uSunColor * 1.08, 0.26) * (0.88 + 0.22 * uSunIntensity);
-  vec3 coolUnder = mix(uShadowColor, vec3(0.68, 0.80, 0.95), 0.45);
+  vec3 coolUnder = mix(uShadowColor, vec3(0.62, 0.77, 0.96), 0.55);
   vec3 cloudCol = mix(coolUnder, warmLit, smoothstep(0.15, 0.88, litFactor));
 
   // Dense core spray has slightly richer blue shadow contrast; fine spindrift mist is airy & bright
-  cloudCol = mix(warmLit * 0.96, cloudCol, 0.45 + 0.55 * vDensity);
+  cloudCol = mix(warmLit * 0.96, cloudCol, 0.6 + 0.4 * vDensity);
   cloudCol *= (0.90 + 0.14 * tex.r) + forwardScatter;
 
-  gl_FragColor = vec4(cloudCol, alpha);
+  // Colours above are picked as seen on screen. Go through linear light so that the direct phone path and the
+  // desktop HDR pipeline show the same blue-shaded puff instead of a white one lost against the snow.
+  gl_FragColor = vec4(pow(cloudCol, vec3(2.2)) * 1.12, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -194,6 +198,36 @@ interface ChipParticle {
 
 const MAX_PLUMES = 1600;
 const MAX_CHIPS = 420;
+
+/**
+ * How each snow leaves the edge: powder billows up in big slow puffs, groomed snow throws a flat fast sheet of
+ * crystals, ice only sheds fine glitter. Big puffs come in smaller numbers, so none costs a phone more fill.
+ */
+const SPRAY: Record<SnowType, {
+  drive: number; plumes: number; chips: number; out: number; up: number;
+  size: number; swell: number; life: number; alpha: number; chip: number; icy: number;
+}> = {
+  packed: {
+    drive: 1.1, plumes: 1, chips: 1.8, out: 1.15, up: 0.9, size: 1, swell: 0.75, life: 0.9, alpha: 1.5, chip: 0.5, icy: 0.5,
+  },
+  powder: {
+    drive: 1.35, plumes: 0.75, chips: 0.5, out: 0.95, up: 1.5, size: 1.45, swell: 1.1, life: 1.3, alpha: 1.1, chip: 0.75, icy: 0,
+  },
+  ice: {
+    drive: 0.8, plumes: 0.35, chips: 2.4, out: 1.35, up: 0.7, size: 0.6, swell: 0.7, life: 0.65, alpha: 0.9, chip: 0.32, icy: 1,
+  },
+};
+
+/** Spray at full force, 0..2.2, from the harder of three things: an edge at speed, a skid or the brakes. */
+export function sprayPower(r: Pick<RiderState, 'speed' | 'edgeAngle' | 'lateralSkid' | 'brake' | 'grinding'>, snow: SnowType): number {
+  const pace = THREE.MathUtils.clamp(r.speed / 18, 0.15, 1.55);
+  const drive = Math.max(
+    Math.abs(r.edgeAngle) * pace * 0.95,
+    r.grinding ? 0.68 : Math.abs(r.lateralSkid) / 4.8,
+    r.brake * pace * 1.65,
+  );
+  return THREE.MathUtils.clamp(drive * SPRAY[snow].drive, 0, 2.2);
+}
 
 export class SnowSpraySystem {
   public readonly group: THREE.Group;
@@ -286,10 +320,13 @@ export class SnowSpraySystem {
 
     // --- Layer B: Ballistic Faceted Snow Clumps & Sparkling Ice Chips ---
     const chipGeo = new THREE.DodecahedronGeometry(0.065, 0);
+    // Lit from within, or the shaded side of a crystal reads as a pebble against the snow
     const chipMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.42,
-      metalness: 0.08,
+      emissive: 0xa9cdf5,
+      emissiveIntensity: 0.5,
+      roughness: 0.3,
+      metalness: 0.05,
     });
     this.chipMesh = new THREE.InstancedMesh(chipGeo, chipMat, MAX_CHIPS);
     this.chipMesh.name = 'SnowIceChips';
@@ -409,9 +446,9 @@ export class SnowSpraySystem {
 
     const absSkid = Math.abs(rider.lateralSkid);
     const absEdge = Math.abs(rider.edgeAngle);
-    const brake = rider.brake;
-    const isPowder = rider.offPiste || rider.snowType === 'powder';
-    const isIce = rider.snowType === 'ice';
+    const snow = rider.offPiste ? 'powder' : rider.snowType;
+    const look = SPRAY[snow];
+    const isPowder = snow === 'powder';
     const isBoard = rider.gear === 'snowboard';
     const isSled = rider.gear === 'sled';
     const isSaucer = rider.gear === 'saucer';
@@ -428,22 +465,11 @@ export class SnowSpraySystem {
       spraySign = isBoard ? -1 : 1;
     }
 
-    // Combined carving + skidding + braking intensity (fires cleanly on BOTH rail carves AND hard skids!)
-    const speedNorm = THREE.MathUtils.clamp(speed / 18.0, 0.15, 1.55);
-    const carveDrive = absEdge * speedNorm * 0.95;
-    const skidDrive = rider.grinding ? 0.68 : absSkid / 4.8;
-    const brakeDrive = brake * speedNorm * 1.65;
-    const powderMult = isPowder ? 1.55 : isIce ? 0.62 : 1.0;
-
-    const intensity = THREE.MathUtils.clamp(
-      Math.max(carveDrive, skidDrive, brakeDrive) * powderMult,
-      0,
-      2.2,
-    );
+    const intensity = sprayPower(rider, snow);
 
     // 1. Directional Edge Carve Plume & Rolling Aerodynamic Snow Vortex (вихрь при закантовке!)
     if (intensity > 0.14) {
-      const rate = (isBoard ? 245 : isSaucer ? 210 : isSled ? 195 : 215) * intensity * (1 + highSpeedCarve * 0.45);
+      const rate = (isBoard ? 245 : isSaucer ? 210 : isSled ? 195 : 215) * look.plumes * intensity * (1 + highSpeedCarve * 0.45);
       const fCount = rate * dt;
       let count = Math.floor(fCount);
       if (Math.random() < fCount - count) count++;
@@ -476,19 +502,21 @@ export class SnowSpraySystem {
 
         // Fan-shaped high-speed rooster-tail sheet + billowing vortex curl back behind the carving arc!
         const speedBoost = 1.0 + highSpeedCarve * 0.55;
-        const fanOut = (2.3 + Math.random() * 4.8) * Math.min(1.9, 0.55 + intensity * 0.72) * speedBoost * spraySign;
-        const fanUp = (1.55 + Math.random() * 3.6) * Math.min(1.9, 0.55 + intensity * 0.72) * speedBoost * (isPowder ? 1.25 : 1.0);
-        const carryFwd = speed * (0.16 + Math.random() * 0.26);
+        // One draw decides both throw and loft, which lines the puffs up into a sheet from the edge to its crest
+        const reach = Math.random() ** 0.8;
+        const fanOut = (0.9 + reach * 6.2) * Math.min(1.9, 0.55 + intensity * 0.72) * speedBoost * look.out * spraySign;
+        const fanUp = (0.7 + reach * 4.1 + Math.random() * 0.8) * Math.min(1.9, 0.55 + intensity * 0.72) * speedBoost * look.up;
+        const carryFwd = speed * (0.3 + Math.random() * 0.32);
 
         const vx = rightX * fanOut + n.x * fanUp + h.x * carryFwd + (Math.random() - 0.5) * 0.95;
         const vy = rightY * fanOut + n.y * fanUp + h.y * carryFwd + (Math.random() - 0.15) * 0.65;
         const vz = rightZ * fanOut + n.z * fanUp + h.z * carryFwd + (Math.random() - 0.5) * 0.95;
 
         const isDenseCore = Math.random() < 0.52;
-        const startSize = (isDenseCore ? 0.26 : 0.38) * (0.78 + Math.random() * 0.58) * (isPowder ? 1.32 : 1.0);
-        const endSize = startSize * (2.8 + Math.random() * 2.4 + highSpeedCarve * 1.4);
-        const life = (0.56 + Math.random() * 0.64 + highSpeedCarve * 0.28) * (isPowder ? 1.25 : 1.0);
-        const peakAlpha = THREE.MathUtils.clamp((isDenseCore ? 0.60 : 0.38) * (0.68 + intensity * 0.36), 0.20, 0.82);
+        const startSize = (isDenseCore ? 0.26 : 0.38) * (0.78 + Math.random() * 0.58) * look.size;
+        const endSize = startSize * (2.8 + Math.random() * 2.4 + highSpeedCarve * 1.4) * look.swell;
+        const life = (0.56 + Math.random() * 0.64 + highSpeedCarve * 0.28) * look.life;
+        const peakAlpha = THREE.MathUtils.clamp((isDenseCore ? 0.60 : 0.38) * (0.68 + intensity * 0.36) * look.alpha, 0.20, 0.95);
         const vortexStr = highSpeedCarve > 0.18 ? (1.4 + Math.random() * 2.4) * Math.min(1.6, highSpeedCarve) : 0.35;
 
         this.spawnPlume(
@@ -506,7 +534,7 @@ export class SnowSpraySystem {
       }
 
       // 2. Ballistic Sparkling Ice Chips & Snow Clumps off the steel edge!
-      const chipRate = (isIce ? 120 : 72) * intensity * (1 + highSpeedCarve * 0.45);
+      const chipRate = 72 * look.chips * intensity * (1 + highSpeedCarve * 0.45);
       const cFloat = chipRate * dt;
       let cCount = Math.floor(cFloat);
       if (Math.random() < cFloat - cCount) cCount++;
@@ -519,8 +547,8 @@ export class SnowSpraySystem {
         const py = rider.position.y + rightY * lat + h.y * along + n.y * 0.08;
         const pz = rider.position.z + rightZ * lat + h.z * along + n.z * 0.08;
 
-        const outSpd = (3.2 + Math.random() * 5.2) * Math.min(1.6, 0.6 + intensity * 0.65) * spraySign;
-        const upSpd = (2.4 + Math.random() * 3.8) * Math.min(1.5, 0.6 + intensity * 0.55);
+        const outSpd = (3.2 + Math.random() * 5.2) * Math.min(1.6, 0.6 + intensity * 0.65) * look.out * spraySign;
+        const upSpd = (2.4 + Math.random() * 3.8) * Math.min(1.5, 0.6 + intensity * 0.55) * look.up;
         const fwdSpd = speed * (0.28 + Math.random() * 0.24);
 
         this.spawnChip(
@@ -528,9 +556,9 @@ export class SnowSpraySystem {
           rightX * outSpd + n.x * upSpd + h.x * fwdSpd + (Math.random() - 0.5) * 1.1,
           rightY * outSpd + n.y * upSpd + h.y * fwdSpd,
           rightZ * outSpd + n.z * upSpd + h.z * fwdSpd + (Math.random() - 0.5) * 1.1,
-          (0.55 + Math.random() * 0.95) * (isIce ? 0.85 : 1.05),
+          (0.55 + Math.random() * 0.95) * look.chip,
           0.42 + Math.random() * 0.42,
-          isIce || Math.random() < 0.35,
+          Math.random() < look.icy,
         );
       }
     }
@@ -577,25 +605,32 @@ export class SnowSpraySystem {
   }
 
   /**
-   * Radial billowing snow cloud + snow chunks on jump landing or wipeout impact!
+   * Radial billowing snow cloud + snow chunks on jump landing or wipeout impact! Part of the rider's `velocity`
+   * carries over, otherwise the chase camera would be through the ring before it has opened.
    */
-  public emitLandingBurst(position: Vec3, normal: Vec3, intensity = 1.0): void {
-    const plumeCount = Math.min(46, Math.max(16, Math.round(28 * intensity)));
+  public emitLandingBurst(position: Vec3, normal: Vec3, intensity = 1.0, velocity?: Vec3, snow: SnowType = 'packed'): void {
+    const look = SPRAY[snow];
+    const carryX = (velocity?.x ?? 0) * 0.45;
+    const carryZ = (velocity?.z ?? 0) * 0.45;
+    const travel = velocity && Math.atan2(velocity.z, velocity.x);
+    const plumeCount = Math.min(46, Math.max(8, Math.round(28 * intensity)));
     for (let i = 0; i < plumeCount; i++) {
       const ang = (i / plumeCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      // Billows to both sides. Snow thrown up along the line of travel would hang between Rudolf and the camera.
+      const side = travel === undefined ? 1 : Math.abs(Math.sin(ang - travel));
       const radSpd = (2.2 + Math.random() * 4.4) * intensity;
-      const upSpd = (1.6 + Math.random() * 3.2) * intensity;
+      const upSpd = (1.6 + Math.random() * 3.2) * intensity * (0.2 + 0.8 * side);
 
       this.spawnPlume(
         position.x + Math.cos(ang) * 0.35 + normal.x * 0.14,
         position.y + normal.y * 0.14,
         position.z + Math.sin(ang) * 0.35 + normal.z * 0.14,
-        Math.cos(ang) * radSpd + normal.x * upSpd,
-        normal.y * upSpd + 0.55,
-        Math.sin(ang) * radSpd + normal.z * upSpd,
-        0.38 + Math.random() * 0.28,
-        1.65 + Math.random() * 1.35 * intensity,
-        0.55 + Math.random() * 0.55,
+        Math.cos(ang) * radSpd + normal.x * upSpd + carryX,
+        normal.y * upSpd * look.up + 0.55,
+        Math.sin(ang) * radSpd + normal.z * upSpd + carryZ,
+        (0.38 + Math.random() * 0.28) * look.size,
+        (1.65 + Math.random() * 1.35 * intensity) * look.size * (0.55 + 0.45 * side),
+        (0.55 + Math.random() * 0.55) * look.life,
         THREE.MathUtils.clamp(0.42 + intensity * 0.20, 0.35, 0.72),
         2.6,
         0.42,
@@ -612,12 +647,12 @@ export class SnowSpraySystem {
         position.x + Math.cos(ang) * 0.25,
         position.y + 0.15,
         position.z + Math.sin(ang) * 0.25,
-        Math.cos(ang) * spd,
+        Math.cos(ang) * spd + carryX,
         up,
-        Math.sin(ang) * spd,
-        0.65 + Math.random() * 0.9,
+        Math.sin(ang) * spd + carryZ,
+        (0.65 + Math.random() * 0.9) * look.chip,
         0.5 + Math.random() * 0.45,
-        Math.random() < 0.3,
+        Math.random() < look.icy,
       );
     }
   }
@@ -740,7 +775,7 @@ export class SnowSpraySystem {
       // Smooth billowy expansion + crisp fade-in and graceful cubic dissolve
       const growT = 1.0 - Math.pow(1.0 - t, 2.2);
       const size = THREE.MathUtils.lerp(p.startSize, p.endSize, growT);
-      const fadeIn = THREE.MathUtils.smoothstep(t, 0.0, 0.09);
+      const fadeIn = THREE.MathUtils.smoothstep(t, 0.0, 0.05);
       const fadeOut = Math.pow(1.0 - THREE.MathUtils.smoothstep(t, 0.22, 1.0), 1.65);
 
       const i3 = i * 3;
@@ -856,9 +891,8 @@ export class SnowTrails {
   private readonly ribbons: [RibbonStrip, RibbonStrip];
   private readonly ribbonMaterial: THREE.MeshStandardMaterial;
   private lastGear: GearType = 'ski';
-  private wasAirborne = false;
+  private lastLandingSeq = 0;
   private wasWipeout = false;
-  private lastLandingCooldown = 0;
 
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpHeading = new THREE.Vector3();
@@ -960,8 +994,6 @@ export class SnowTrails {
     sunDir?: THREE.Vector3,
     sampleGroundY?: (x: number, z: number) => number,
   ): void {
-    this.lastLandingCooldown = Math.max(0, this.lastLandingCooldown - dt);
-
     if (riderState.gear !== this.lastGear) {
       this.lastGear = riderState.gear;
       this.breakAllRibbons();
@@ -969,13 +1001,15 @@ export class SnowTrails {
 
     const onGround = riderState.mode === 'ground' && !riderState.inLoop;
 
-    // Big snow explosion on jump landing
-    if (onGround && this.wasAirborne && this.lastLandingCooldown <= 0) {
-      const impact = THREE.MathUtils.clamp(0.75 + riderState.compression * 1.15, 0.75, 1.9);
-      this.spray.emitLandingBurst(riderState.position, riderState.surfaceNormal, impact);
-      this.lastLandingCooldown = 0.28;
+    // Snow burst on touchdown, from a light puff after a hop to an explosion under a mega kicker
+    const landing = riderState.lastLanding;
+    if (landing && landing.seq !== this.lastLandingSeq) {
+      this.lastLandingSeq = landing.seq;
+      if (!landing.rail && landing.airTime > 0.18) {
+        const force = THREE.MathUtils.clamp(landing.impact / 5.5, 0.4, 1.9);
+        this.spray.emitLandingBurst(landing, riderState.surfaceNormal, force, riderState.velocity, riderState.snowType);
+      }
     }
-    this.wasAirborne = riderState.mode === 'air';
 
     // Snow-bomb burst when wiping out!
     if (riderState.mode === 'wipeout' && !this.wasWipeout) {
@@ -1247,7 +1281,7 @@ export class SnowTrails {
       ribbon.hasPrev = false;
       ribbon.geometry.setDrawRange(0, 0);
     }
-    this.wasAirborne = false;
+    this.lastLandingSeq = 0;
     this.wasWipeout = false;
     this.spray.reset();
   }

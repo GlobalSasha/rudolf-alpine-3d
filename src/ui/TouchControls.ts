@@ -1,4 +1,5 @@
 import type { GameMode, InteractablePrompt } from '../core/Contracts';
+import { isTouchDevice } from '../core/Device';
 import { stickToAxes, type InputManager, type TouchButton } from '../core/Input';
 
 type TouchInput = Pick<InputManager, 'setTouchAxes' | 'setTouchButton' | 'resetTouch'>;
@@ -11,7 +12,7 @@ const BUTTON_LABELS: Record<TouchButton, string> = {
   jump: 'Прыжок',
 };
 
-/** On-screen stick and buttons, shown only for coarse (touch) pointers. */
+/** On-screen stick and buttons, shown only on touch devices. Also owns the `touch-ui` class the styles rely on. */
 export class TouchControls {
   private readonly input: TouchInput;
   private readonly rootEl: HTMLElement;
@@ -19,6 +20,7 @@ export class TouchControls {
   private readonly knobEl: HTMLElement;
   private readonly buttons = new Map<TouchButton, HTMLButtonElement>();
   private readonly coarse = window.matchMedia('(pointer: coarse)');
+  private touch = false;
 
   private stickPointer: number | null = null;
   private mode: GameMode = 'CHALET';
@@ -67,7 +69,9 @@ export class TouchControls {
       el.addEventListener('pointercancel', release);
       el.addEventListener('lostpointercapture', release);
     });
-    this.coarse.addEventListener('change', this.render);
+    this.coarse.addEventListener('change', this.detect);
+    window.addEventListener('resize', this.detect);
+    this.detect();
   }
 
   /** Called every frame while walking, so it only touches the DOM on change. */
@@ -79,10 +83,17 @@ export class TouchControls {
   }
 
   public dispose(): void {
-    this.coarse.removeEventListener('change', this.render);
+    this.coarse.removeEventListener('change', this.detect);
+    window.removeEventListener('resize', this.detect);
     this.input.resetTouch();
     this.rootEl.remove();
   }
+
+  private readonly detect = (): void => {
+    this.touch = isTouchDevice();
+    document.documentElement.classList.toggle('touch-ui', this.touch);
+    this.render();
+  };
 
   private readonly render = (): void => {
     const walking = this.mode === 'CHALET' || this.mode === 'YARD';
@@ -91,7 +102,7 @@ export class TouchControls {
       this.mode === 'RIDING' ||
       this.mode === 'WIPEOUT' ||
       this.mode === 'RECOVERY';
-    const visible = this.coarse.matches && this.started && (walking || riding);
+    const visible = this.touch && this.started && (walking || riding);
     const shown: TouchButton[] = !visible
       ? []
       : riding

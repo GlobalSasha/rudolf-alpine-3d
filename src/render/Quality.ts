@@ -154,39 +154,53 @@ export function getRenderTuning(preset: ResolvedQuality, coarsePointer: boolean)
     };
   }
 
-  // Mobile / tablet (touch) tuning: crisp hardware MSAA + cool thermals
-  if (preset === 'ultra' || preset === 'high') {
+  // Mobile / tablet (touch) tuning: sharp Retina / Full HD+ hardware MSAA + rich snow detail,
+  // with live FPS watchdog stepping down gracefully on older or thermal-throttled phones.
+  if (preset === 'ultra') {
     return {
       directRender: true,
-      maxPixelRatio: 1.65,
+      maxPixelRatio: 2.25,
+      targetFps: 60,
+      mobileSnowShader: false,
+      snowParticles: 6500,
+      snowDeformation: true,
+      iceReflections: true,
+      godRays: false,
+      secondaryPhysics: true,
+    };
+  }
+  if (preset === 'high') {
+    return {
+      directRender: true,
+      maxPixelRatio: 2.0,
       targetFps: 60,
       mobileSnowShader: true,
-      snowParticles: 3200,
-      snowDeformation: false,
+      snowParticles: 4500,
+      snowDeformation: true,
       iceReflections: false,
       godRays: false,
-      secondaryPhysics: false,
+      secondaryPhysics: true,
     };
   }
   if (preset === 'medium') {
     return {
       directRender: true,
-      maxPixelRatio: 1.5,
-      targetFps: 48,
+      maxPixelRatio: 1.75,
+      targetFps: 60,
       mobileSnowShader: true,
-      snowParticles: 2200,
+      snowParticles: 2800,
       snowDeformation: false,
       iceReflections: false,
       godRays: false,
-      secondaryPhysics: false,
+      secondaryPhysics: true,
     };
   }
   return {
     directRender: true,
-    maxPixelRatio: 1.25,
-    targetFps: 36,
+    maxPixelRatio: 1.35,
+    targetFps: 45,
     mobileSnowShader: true,
-    snowParticles: 1200,
+    snowParticles: 1400,
     snowDeformation: false,
     iceReflections: false,
     godRays: false,

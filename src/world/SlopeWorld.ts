@@ -23,6 +23,7 @@ import { AlpineMountainRange } from '../render/AlpineMountains';
 import { applyPBRTexturesToModel, getPBRTextureSet } from '../render/PBRTextures';
 import { AlpineResortProps } from './AlpineProps';
 import { SlopeGrinchAmbush, type SlopeAmbushEvent } from '../gameplay/SnowballFight';
+import type { MovingObstacle } from '../gameplay/RideMoments';
 import { PenguinSkiSquad, type PenguinSquadEvent } from './PenguinSkiSquad';
 import { IceReflectionLayer } from '../render/IceReflection';
 
@@ -2797,6 +2798,19 @@ export class SlopeWorld {
     }
   }
 
+  /** Gold sparks off the edge nearest to whatever Rudolf has just brushed past, carried along with him. */
+  public sparkNearMiss(at: Vec3, side: -1 | 1, velocity: Vec3): void {
+    for (let i = 0; i < 9; i++) {
+      this.spawnBurst(
+        this.burstGoldMat, at.x, at.y - 0.3 + Math.random() * 0.6, at.z,
+        velocity.x * 0.8 + side * (1 + Math.random() * 3),
+        velocity.y * 0.8 + 1.5 + Math.random() * 3,
+        velocity.z * (0.75 + Math.random() * 0.2),
+        0.3 + Math.random() * 0.2,
+      );
+    }
+  }
+
   public collectGift(id: string): void {
     const visual = this.giftVisuals.get(id);
     if (!visual || visual.collected) return;
@@ -3077,6 +3091,14 @@ export class SlopeWorld {
     return this.penguinSquad.update(dt, elapsedTime, rider);
   }
 
+  /** Penguins on the piste, with the distance at which they bump into Rudolf. */
+  public getMovers(): MovingObstacle[] {
+    const squad = this.penguinSquad;
+    if (!squad?.group.visible) return [];
+    const hull = squad.getMode() === 'bobsled' ? { radius: 1.35, halfLength: 1.3 } : { radius: 1.5, halfLength: 0 };
+    return squad.getMemberPositions().map((p, i) => ({ ...p, ...hull, id: `penguin-${i}` }));
+  }
+
   public getPenguinSquad(): PenguinSkiSquad | null {
     return this.penguinSquad;
   }
@@ -3196,9 +3218,14 @@ export class SlopeWorld {
         if (visual.popTimer > 0) {
           visual.popTimer = Math.max(0, visual.popTimer - safeDt);
           const t = 1.0 - visual.popTimer / 0.26;
-          const scale = t < 0.45 ? 1.0 + t * 1.4 : Math.max(0.001, (1.0 - t) * 2.4);
-          visual.root.scale.setScalar(scale);
-          visual.root.position.y += safeDt * 4.2;
+          visual.root.scale.setScalar(Math.max(0.001, 1 - t * t));
+          // Drawn in ever harder, so that it keeps up with a fast rider instead of hanging in front of the camera
+          if (riderPos) {
+            const pull = 1 - Math.exp(-(12 + 60 * t) * safeDt);
+            visual.root.position.x += (riderPos.x - visual.root.position.x) * pull;
+            visual.root.position.y += (riderPos.y + 0.7 - visual.root.position.y) * pull;
+            visual.root.position.z += (riderPos.z - visual.root.position.z) * pull;
+          }
           visual.root.rotation.y += safeDt * 12.0;
           if (visual.popTimer <= 0) {
             visual.root.visible = false;

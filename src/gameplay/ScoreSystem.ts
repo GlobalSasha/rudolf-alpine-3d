@@ -32,6 +32,8 @@ export interface ScoreSnapshot {
   comboTimer: number;
   comboDuration: number;
   bestCombo: number;
+  /** Gifts picked up in a row within the combo window */
+  giftStreak: number;
   timeSeconds: number;
   maxSpeedKmh: number;
   wipeouts: number;
@@ -60,6 +62,7 @@ export class ScoreSystem {
   private combo = 1.0;
   private comboTimer = 0;
   private bestCombo = 1.0;
+  private giftStreak = 0;
   private timeSeconds = 0;
   private maxSpeedKmh = 0;
   private wipeouts = 0;
@@ -90,6 +93,7 @@ export class ScoreSystem {
     this.combo = 1.0;
     this.comboTimer = 0;
     this.bestCombo = 1.0;
+    this.giftStreak = 0;
     this.timeSeconds = 0;
     this.maxSpeedKmh = 0;
     this.wipeouts = 0;
@@ -145,17 +149,19 @@ export class ScoreSystem {
       this.comboTimer = Math.max(0, this.comboTimer - dt);
       if (this.comboTimer === 0) {
         this.combo = 1.0;
+        this.giftStreak = 0;
       }
     }
   }
 
   /**
    * Records a gift pickup, increases combo (+0.25x within 4.5s up to 5.0x),
-   * and returns the awarded points and active multiplier.
+   * and returns the awarded points, active multiplier and gift streak.
    */
   public collectGift(gift: Pick<GiftItem, 'points' | 'golden'>): {
     awardedPoints: number;
     newCombo: number;
+    giftStreak: number;
   } {
     if (this.comboTimer > 0) {
       this.combo = Math.min(COMBO_MAX, Math.round((this.combo + COMBO_STEP) * 100) / 100);
@@ -173,8 +179,21 @@ export class ScoreSystem {
     this.score += awardedPoints;
     this.giftPoints += awardedPoints;
     this.giftsCollected += 1;
+    this.giftStreak += 1;
 
-    return { awardedPoints, newCombo: this.combo };
+    return { awardedPoints, newCombo: this.combo, giftStreak: this.giftStreak };
+  }
+
+  /** Kicks the multiplier up for a stomp or a near miss and reopens the combo window. */
+  public boostCombo(steps = 1): void {
+    this.combo = Math.min(COMBO_MAX, this.combo + COMBO_STEP * steps);
+    this.comboTimer = COMBO_WINDOW_SECONDS;
+    this.bestCombo = Math.max(this.bestCombo, this.combo);
+  }
+
+  /** A clean carve between gifts keeps a running combo alive a little longer. */
+  public sustainCombo(seconds: number): void {
+    if (this.comboTimer > 0) this.comboTimer = Math.min(COMBO_WINDOW_SECONDS, this.comboTimer + seconds);
   }
 
   /**
@@ -188,6 +207,7 @@ export class ScoreSystem {
 
   public onWipeout(): void {
     this.wipeouts += 1;
+    this.giftStreak = 0;
     this.combo = 1.0;
     this.comboTimer = 0;
   }
@@ -201,6 +221,7 @@ export class ScoreSystem {
       comboTimer: this.comboTimer,
       comboDuration: COMBO_WINDOW_SECONDS,
       bestCombo: this.bestCombo,
+      giftStreak: this.giftStreak,
       timeSeconds: this.timeSeconds,
       maxSpeedKmh: this.maxSpeedKmh,
       wipeouts: this.wipeouts,

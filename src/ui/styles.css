@@ -38,6 +38,11 @@ body,
   font-family: var(--alpine-font);
   color: var(--alpine-text);
   -webkit-font-smoothing: antialiased;
+  /* No pull-to-refresh, long-press callout or double-tap zoom while steering */
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #game-canvas {
@@ -567,9 +572,9 @@ body,
 /* ==================== GLASS PILLS & TOP BAR ==================== */
 .alpine-hud-top {
   position: absolute;
-  top: 18px;
-  left: 20px;
-  right: 20px;
+  top: calc(18px + env(safe-area-inset-top));
+  left: calc(20px + env(safe-area-inset-left));
+  right: calc(20px + env(safe-area-inset-right));
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -687,6 +692,32 @@ body,
 .alpine-icon-btn.muted {
   color: var(--alpine-text-muted);
   opacity: 0.78;
+}
+
+html:not(.touch-ui) .alpine-fullscreen-btn {
+  display: none;
+}
+
+.alpine-fullscreen-btn.active {
+  color: var(--alpine-amber-bright);
+}
+
+.ny-menu-screen > .alpine-fullscreen-btn {
+  position: absolute;
+  z-index: 2;
+  top: calc(12px + env(safe-area-inset-top));
+  right: calc(12px + env(safe-area-inset-right));
+  width: 44px;
+  height: 44px;
+}
+
+.alpine-key-hint {
+  opacity: 0.78;
+  font-size: 0.82em;
+}
+
+.touch-ui .alpine-key-hint {
+  display: none;
 }
 
 /* ==================== INTERACTION PROMPT ==================== */
@@ -810,7 +841,7 @@ body,
 /* Track progress curvy piste map top center */
 .alpine-progress-wrap {
   position: absolute;
-  top: 16px;
+  top: calc(16px + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -1049,7 +1080,7 @@ body,
 /* Upcoming Hazard Radar pill */
 .alpine-hazard-pill {
   position: absolute;
-  top: 106px;
+  top: calc(106px + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   display: inline-flex;
@@ -1092,8 +1123,12 @@ body,
   top: 23%;
   left: 50%;
   transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  text-align: center;
+  line-height: 1.25;
   padding: 11px 24px;
-  border-radius: 999px;
+  border-radius: 26px;
   background: linear-gradient(135deg, rgba(245, 184, 72, 0.26) 0%, rgba(56, 189, 248, 0.26) 100%);
   border: 1.5px solid rgba(255, 222, 138, 0.75);
   backdrop-filter: blur(16px);
@@ -1108,7 +1143,6 @@ body,
   text-transform: uppercase;
   color: #fff8e6;
   text-shadow: 0 2px 14px rgba(242, 179, 90, 0.65), 0 0 24px rgba(56, 189, 248, 0.45);
-  white-space: nowrap;
   pointer-events: none;
   transition: opacity 0.28s ease, transform 0.28s ease;
 }
@@ -1120,6 +1154,66 @@ body,
 .alpine-trick-popup.fade-out {
   opacity: 0;
   transform: translate(-50%, -14px) scale(0.96);
+}
+
+/* Speed streaks: painted once, then only opacity and transform change. They fan out from where Rudolf is heading,
+   a little above the middle, and stretch with the screen so that a narrow phone gets them along every edge too. */
+.alpine-speedlines {
+  position: absolute;
+  top: -18%;
+  left: -12%;
+  width: 124%;
+  height: 124%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.alpine-speedlines.active {
+  will-change: opacity, transform;
+  animation: alpineSpeedLines 0.32s steps(1) infinite;
+}
+
+@keyframes alpineSpeedLines {
+  25% { transform: scale(-1, 1); }
+  50% { transform: scale(-1, -1); }
+  75% { transform: scale(1, -1); }
+}
+
+/* Near-miss callout: floats up beside Rudolf on the side the obstacle went by */
+.alpine-callout {
+  position: absolute;
+  top: 46%;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(24, 16, 4, 0.72);
+  border: 1.5px solid #ffcf5a;
+  color: #ffe6a6;
+  font-size: 17px;
+  font-weight: 900;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.alpine-callout.left { right: 56%; }
+.alpine-callout.right { left: 56%; }
+.alpine-callout.pop { animation: alpineCallout 1s var(--ease-out) forwards; }
+
+@keyframes alpineCallout {
+  0% { opacity: 0; transform: translateY(10px) scale(0.8); }
+  14% { opacity: 1; transform: translateY(0) scale(1.06); }
+  24% { transform: none; }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-34px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alpine-speedlines { display: none; }
+  .alpine-callout.pop { animation-name: alpineCalloutFade; }
+}
+
+@keyframes alpineCalloutFade {
+  15%, 75% { opacity: 1; }
 }
 
 @keyframes alpineHazardPulse {
@@ -1661,7 +1755,7 @@ body,
 
 .gs-traits-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 9px 14px;
 }
 
@@ -1675,6 +1769,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 4px;
   font-size: 12px;
   color: #2f517d;
   font-weight: 800;
@@ -2568,7 +2663,7 @@ body,
   max-width: 92vw;
   text-align: center;
   position: absolute;
-  top: 78px;
+  top: calc(78px + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   padding: 9px 16px;
@@ -2582,6 +2677,11 @@ body,
   opacity: 0;
   transition: opacity 0.24s ease, transform 0.24s ease;
   pointer-events: none;
+}
+
+/* On the slope the toast waits below the progress map, the hazard pill and the trick popup */
+[data-role='ride-hud']:not(.alpine-hidden) ~ .alpine-toast {
+  top: calc(23% + 58px);
 }
 
 .alpine-toast.visible {
@@ -2615,9 +2715,6 @@ body,
   .alpine-gear-grid,
   .alpine-track-grid {
     grid-template-columns: 1fr;
-  }
-  .alpine-progress-wrap {
-    display: none;
   }
 }
 
@@ -2805,35 +2902,40 @@ body,
   background: rgba(242, 179, 90, 0.45);
 }
 
-@media (pointer: coarse) {
-  .alpine-controls-hint,
-  .alpine-ride-hints {
-    display: none;
-  }
+.touch-ui :is(.alpine-controls-hint, .alpine-ride-hints, .ny-menu-footer, .alpine-prompt .alpine-keycap) {
+  display: none;
+}
 
-  .alpine-speedo {
-    top: calc(68px + env(safe-area-inset-top));
-    bottom: auto;
-    right: calc(20px + env(safe-area-inset-right));
-    min-width: 0;
-    padding: 8px 12px;
-  }
+.touch-ui .alpine-speedo {
+  top: calc(68px + env(safe-area-inset-top));
+  bottom: auto;
+  right: calc(20px + env(safe-area-inset-right));
+  min-width: 0;
+  padding: 8px 12px;
+}
 
-  .alpine-speedo-num {
-    font-size: 28px;
-  }
+.touch-ui .alpine-speedo-num {
+  font-size: 28px;
+}
 
-  .alpine-prompt,
-  .alpine-ride-bottom {
-    bottom: calc(166px + env(safe-area-inset-bottom));
-    white-space: nowrap;
-  }
+.touch-ui :is(.alpine-prompt, .alpine-ride-bottom) {
+  bottom: calc(166px + env(safe-area-inset-bottom));
+}
+
+.touch-ui .alpine-prompt {
+  white-space: nowrap;
+}
+
+.touch-ui .alpine-ride-bottom {
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  text-align: center;
 }
 
 /* ==================== FIRST-VISIT HINT ==================== */
 .alpine-hint {
   position: absolute;
-  top: calc(132px + env(safe-area-inset-top));
+  top: calc(148px + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   width: max-content;
@@ -2908,12 +3010,6 @@ body,
   .ny-menu-screen :is(.ny-menu-btn, .ny-settings-summary, .ny-seg-btn) { transition: none; }
 }
 
-@media (pointer: coarse) {
-  .alpine-prompt .alpine-keycap {
-    display: none;
-  }
-}
-
 /* Keep run controls visible while only the leaderboard entries scroll. */
 @media (max-width: 640px), (max-height: 620px) {
   .alpine-modal-backdrop:not([data-role="gear-modal"]) { padding: 10px; }
@@ -2970,15 +3066,237 @@ body,
 
 @media (max-height: 500px) {
   .alpine-hint {
-    top: calc(104px + env(safe-area-inset-top));
-    max-width: min(470px, calc(100vw - 32px));
+    top: calc(144px + env(safe-area-inset-top));
+    max-width: min(580px, calc(100vw - 32px));
+    padding: 6px 8px 6px 14px;
+  }
+
+  /* Below the progress map and the hazard pill, in the slot the hint has just left */
+  .alpine-trick-popup {
+    top: calc(144px + env(safe-area-inset-top));
+    max-width: 42vw;
+    font-size: 16px;
+    padding: 7px 18px;
+  }
+
+  /* No row left above Rudolf, but the column between the combo and the stick is free */
+  [data-role='ride-hud']:not(.alpine-hidden) ~ .alpine-toast {
+    top: calc(142px + env(safe-area-inset-top));
+    left: calc(20px + env(safe-area-inset-left));
+    max-width: 25vw;
+    border-radius: 14px;
+    text-align: left;
+    transform: none;
+  }
+
+  .touch-ui :is(.alpine-prompt, .alpine-ride-bottom) {
+    bottom: calc(18px + env(safe-area-inset-bottom));
   }
 }
 
-@media (pointer: coarse) and (max-height: 500px) {
-  .alpine-prompt,
-  .alpine-ride-bottom {
-    bottom: calc(18px + env(safe-area-inset-bottom));
+/* Small phones on their side: the middle belongs to the map, so its neighbours shrink */
+@media (max-width: 660px) and (orientation: landscape) {
+  .alpine-ride-weather,
+  .alpine-speedo-meta {
+    display: none;
+  }
+
+  .alpine-progress-wrap {
+    width: 220px;
+    min-width: 0;
+  }
+}
+
+/* With its toolbars Safari leaves a notched iPhone 325 to 352px: the rows close up so that the hint fits in between */
+@media (max-height: 360px) {
+  .alpine-stick {
+    width: 104px;
+    height: 104px;
+  }
+
+  .alpine-touch-btn {
+    height: 48px;
+  }
+
+  .touch-ui .alpine-speedo {
+    top: calc(62px + env(safe-area-inset-top));
+  }
+
+  .alpine-hazard-pill {
+    top: calc(100px + env(safe-area-inset-top));
+  }
+
+  .alpine-hint {
+    top: calc(134px + env(safe-area-inset-top));
+    padding-block: 2px;
+  }
+}
+
+/* Phone held upright: every HUD block gets its own row, nothing leaves the screen */
+@media (max-width: 560px) and (orientation: portrait) {
+  .alpine-hud-top {
+    top: calc(10px + env(safe-area-inset-top));
+    left: calc(12px + env(safe-area-inset-left));
+    right: calc(12px + env(safe-area-inset-right));
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* Chalet: name and buttons share the first row, the weather switch takes the second */
+  [data-role='chalet-hud'] .alpine-hud-top {
+    align-items: center;
+  }
+
+  [data-role='chalet-hud'] .alpine-top-right {
+    display: contents;
+  }
+
+  .alpine-location-block {
+    flex: 1;
+    align-items: flex-start;
+    min-width: 0;
+  }
+
+  .alpine-weather-group {
+    order: 1;
+    flex: 1 1 100%;
+  }
+
+  .alpine-weather-btn {
+    flex: 1;
+    padding-block: 8px;
+  }
+
+  /* Slope: score and buttons / progress map / combo and speed / hazard / hint */
+  .alpine-score-card {
+    gap: 14px;
+    padding: 6px 13px;
+  }
+
+  .alpine-metric-value {
+    font-size: 17px;
+  }
+
+  .alpine-ride-weather {
+    display: none;
+  }
+
+  .alpine-progress-wrap {
+    top: calc(68px + env(safe-area-inset-top));
+    left: calc(12px + env(safe-area-inset-left));
+    right: calc(12px + env(safe-area-inset-right));
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    transform: none;
+    padding: 6px 13px 3px;
+  }
+
+  .alpine-track-map-wrap {
+    height: 40px;
+  }
+
+  .alpine-combo-badge {
+    position: absolute;
+    top: 130px;
+    left: 0;
+  }
+
+  .touch-ui .alpine-speedo {
+    top: calc(140px + env(safe-area-inset-top));
+    right: calc(12px + env(safe-area-inset-right));
+    padding: 6px 12px;
+    gap: 3px;
+  }
+
+  .alpine-hazard-pill {
+    top: calc(212px + env(safe-area-inset-top));
+    white-space: nowrap;
+  }
+
+  .alpine-hint {
+    top: calc(254px + env(safe-area-inset-top));
+    max-width: calc(100vw - 24px);
+  }
+
+  [data-role='chalet-hud']:not(.alpine-hidden) ~ .alpine-hint {
+    top: calc(112px + env(safe-area-inset-top));
+  }
+
+  .alpine-toast {
+    top: calc(196px + env(safe-area-inset-top));
+    border-radius: 16px;
+  }
+
+  [data-role='ride-hud']:not(.alpine-hidden) ~ .alpine-toast {
+    top: calc(338px + env(safe-area-inset-top));
+  }
+
+  .alpine-trick-popup {
+    top: calc(254px + env(safe-area-inset-top));
+    padding: 9px 18px;
+    font-size: 16px;
+  }
+
+  .alpine-callout {
+    font-size: 15px;
+    padding: 5px 11px;
+  }
+
+  /* Gear card: use the width, keep the arrows off the text */
+  .gs-gear-slider {
+    padding-inline: 5%;
+  }
+
+  .gs-gear-slide {
+    flex-basis: 94%;
+  }
+
+  .gs-gear-step .gs-slider-arrow {
+    top: 24%;
+  }
+
+  .gs-trait-head {
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 560px) and (max-height: 720px) and (orientation: portrait) {
+  .gs-gear-slide {
+    grid-template-rows: minmax(110px, 38%) minmax(0, 1fr);
+  }
+
+  .gs-gear-card-desc {
+    display: none;
+  }
+}
+
+@media (max-width: 359px) {
+  .alpine-stick {
+    width: 108px;
+    height: 108px;
+  }
+
+  .alpine-touch-buttons {
+    width: 154px;
+  }
+
+  .alpine-touch-btn {
+    width: 72px;
+  }
+
+  .gs-stepper {
+    gap: 4px;
+  }
+
+  .gs-step-pill {
+    padding: 4px 9px 4px 5px;
+    font-size: 11px;
+  }
+
+  .gs-gear-details {
+    gap: 5px;
+    padding-block: 8px;
   }
 }
 
@@ -3092,6 +3410,11 @@ body,
   .delivery-card footer { gap: 6px; }
   .delivery-card button { padding: 0 3px; }
   .delivery-map { gap: 4px; }
+}
+@media (max-width: 560px) and (orientation: portrait) {
+  .delivery-body { grid-template-columns: 1fr; }
+  .delivery-card { font-size: 13px; }
+  .delivery-card footer { grid-template-columns: 1fr 1fr; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .delivery-draw { stroke-dasharray: 1; animation: delivery-draw 1.45s ease-out both; }

@@ -24,6 +24,8 @@ import {
 import { countTrophies, getMedal, getMedalThresholds, type Medal } from '../gameplay/Medals';
 import { CHALET_TRACKS } from '../audio/AudioEngine';
 import type { InputManager } from '../core/Input';
+import { canGoFullscreen, isTouchDevice, toggleFullscreen } from '../core/Device';
+import { paintSpeedLines } from './SpeedLines';
 import { TouchControls } from './TouchControls';
 import { MenuBackdrop } from './MenuBackdrop';
 import { LOOP_ICON, TrackMiniMap, renderRunReplaySvg } from './TrackMiniMap';
@@ -216,6 +218,15 @@ function renderRunActions(paused: boolean): string {
       ${paused ? '<button type="button" class="alpine-btn alpine-btn-primary" data-action="resume-run">Продолжить спуск</button>' : ''}
     </div>`;
 }
+
+/** Shown on touch devices only, and only where the browser can do it. */
+const FULLSCREEN_BUTTON = `
+  <button type="button" class="alpine-icon-btn alpine-fullscreen-btn alpine-hidden" data-action="toggle-fullscreen" aria-label="На весь экран">
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>
+  </button>`;
+
+/** Desktop shortcut next to a button label. The styles hide it on touch devices. */
+const keyHint = (keys: string) => ` <span class="alpine-key-hint">[${keys}]</span>`;
 
 const RIDING_HINT_SECONDS = 8;
 
@@ -422,6 +433,7 @@ export class UIManager {
   private lastComboDisplayed = 1.0;
   private toastTimeout: number | null = null;
   private trickTimeout: number | null = null;
+  private speedLinesShown = 0;
 
   // DOM references
   private welcomeEl!: HTMLElement;
@@ -461,6 +473,8 @@ export class UIManager {
   private alertBannerEl!: HTMLElement;
   private hazardPillEl!: HTMLElement;
   private trickPopupEl!: HTMLElement;
+  private calloutEl!: HTMLElement;
+  private speedLinesEl!: HTMLCanvasElement;
 
   private countdownEl!: HTMLElement;
   private countdownNumEl!: HTMLElement;
@@ -807,7 +821,9 @@ export class UIManager {
       this.alertBannerEl.textContent = 'Падение! Рудольф поднимается…';
       this.alertBannerEl.classList.remove('alpine-hidden');
     } else if (rider.offPiste) {
-      this.alertBannerEl.textContent = 'Вне трассы — вернитесь на склон или нажмите [R]';
+      this.alertBannerEl.textContent = isTouchDevice()
+        ? 'Вне трассы — вернитесь на склон или нажмите «На трассу»'
+        : 'Вне трассы — вернитесь на склон или нажмите [R]';
       this.alertBannerEl.classList.remove('alpine-hidden');
     } else {
       this.alertBannerEl.classList.add('alpine-hidden');
@@ -897,6 +913,23 @@ export class UIManager {
     }, 1520);
   }
 
+  /** Small callout that floats up beside Rudolf, on the side of whatever he has just missed. */
+  public showCallout(text: string, side: 'left' | 'right'): void {
+    this.calloutEl.textContent = text;
+    this.calloutEl.className = `alpine-callout ${side}`;
+    void this.calloutEl.offsetWidth;
+    this.calloutEl.classList.add('pop');
+  }
+
+  /** 0..1. Skips changes too small to see, so cruising at a steady speed leaves the DOM alone. */
+  public setSpeedLines(strength: number): void {
+    const next = strength < 0.02 ? 0 : Math.min(1, strength);
+    if (next === this.speedLinesShown || (next > 0 && Math.abs(next - this.speedLinesShown) < 0.02)) return;
+    this.speedLinesShown = next;
+    this.speedLinesEl.style.opacity = next.toFixed(2);
+    this.speedLinesEl.classList.toggle('active', next > 0);
+  }
+
   public showToast(message: string, durationMs = 2400): void {
     this.toastEl.textContent = message;
     this.toastEl.classList.add('visible');
@@ -919,6 +952,7 @@ export class UIManager {
     this.touchControls?.dispose();
     this.touchControls = null;
     window.removeEventListener('keydown', this.handleMenuKeydown, true);
+    document.removeEventListener('fullscreenchange', this.syncFullscreenButtons);
     this.menuBackdrop?.dispose();
     this.menuBackdrop = null;
     this.gearPreview3D?.dispose();
@@ -948,6 +982,7 @@ export class UIManager {
           <div class="ny-menu-scrim"></div>
         </div>
         <canvas class="ny-menu-canvas" data-role="menu-canvas" aria-hidden="true"></canvas>
+        ${FULLSCREEN_BUTTON}
 
         <div class="ny-menu-layout">
           <div class="ny-menu-column">
@@ -1077,6 +1112,7 @@ export class UIManager {
             </div>
             <button type="button" class="alpine-icon-btn" data-action="next-chalet-track" title="Сменить мелодию" aria-label="Сменить мелодию">♪</button>
             <button type="button" class="alpine-icon-btn" data-action="toggle-mute" title="Выключить звук (M)">🔊</button>
+            ${FULLSCREEN_BUTTON}
           </div>
         </div>
 
@@ -1088,6 +1124,7 @@ export class UIManager {
 
       <!-- Downhill Riding HUD -->
       <div class="alpine-hidden" data-role="ride-hud">
+        <canvas class="alpine-speedlines" data-role="speed-lines" aria-hidden="true"></canvas>
         <div class="alpine-hud-top">
           <div class="alpine-ride-stats">
             <div class="alpine-score-card">
@@ -1109,10 +1146,11 @@ export class UIManager {
           </div>
 
           <div class="alpine-top-right alpine-hud-interactive">
-            <div class="alpine-glass-pill">
+            <div class="alpine-glass-pill alpine-ride-weather">
               <span class="alpine-location-name" data-role="ride-weather">Снег</span>
             </div>
             <button type="button" class="alpine-icon-btn" data-action="toggle-mute" title="Выключить звук (M)">🔊</button>
+            ${FULLSCREEN_BUTTON}
           </div>
         </div>
 
@@ -1130,6 +1168,7 @@ export class UIManager {
         <div class="alpine-hazard-pill alpine-hidden" data-role="hazard-pill"></div>
 
         <div class="alpine-trick-popup alpine-hidden" data-role="trick-popup"></div>
+        <div class="alpine-callout" data-role="callout" role="status"></div>
 
         <div class="alpine-speedo">
           <div class="alpine-speedo-row">
@@ -1276,9 +1315,9 @@ export class UIManager {
             <div class="gs-summary" data-role="selection-summary">⛷ Лыжи Alpine ACE · Точный карвинг</div>
             <div class="gs-footer-actions">
               <button type="button" class="alpine-btn alpine-btn-secondary" data-action="close-gear" data-role="footer-close-gear">Назад во двор</button>
-              <button type="button" class="alpine-btn alpine-btn-secondary alpine-hidden" data-action="back-to-gear" data-role="footer-back-gear">← Снаряжение <span style="opacity:.72;font-size:.82em">[Backspace]</span></button>
-              <button type="button" class="alpine-btn alpine-btn-primary" data-action="next-to-tracks" data-role="footer-next-tracks">Выбрать трассу → <span style="opacity:.78;font-size:.82em">[Enter / Пробел]</span></button>
-              <button type="button" class="alpine-btn alpine-btn-primary alpine-hidden" data-action="start-run" data-role="footer-start-run">На старт! <span style="opacity:.78;font-size:.82em">[Enter / Пробел]</span></button>
+              <button type="button" class="alpine-btn alpine-btn-secondary alpine-hidden" data-action="back-to-gear" data-role="footer-back-gear">← Снаряжение${keyHint('Backspace')}</button>
+              <button type="button" class="alpine-btn alpine-btn-primary" data-action="next-to-tracks" data-role="footer-next-tracks">Выбрать трассу →${keyHint('Enter / Пробел')}</button>
+              <button type="button" class="alpine-btn alpine-btn-primary alpine-hidden" data-action="start-run" data-role="footer-start-run">На старт!${keyHint('Enter / Пробел')}</button>
             </div>
           </div>
         </div>
@@ -1371,6 +1410,9 @@ export class UIManager {
     this.alertBannerEl = this.q('[data-role="alert-banner"]');
     this.hazardPillEl = this.q('[data-role="hazard-pill"]');
     this.trickPopupEl = this.q('[data-role="trick-popup"]');
+    this.calloutEl = this.q('[data-role="callout"]');
+    this.speedLinesEl = this.q<HTMLCanvasElement>('[data-role="speed-lines"]');
+    paintSpeedLines(this.speedLinesEl);
 
     this.hintEl = this.q('[data-role="hint"]');
     this.hintTextEl = this.q('[data-role="hint-text"]');
@@ -1558,6 +1600,14 @@ export class UIManager {
       });
     });
 
+    if (canGoFullscreen()) {
+      this.root.querySelectorAll('[data-action="toggle-fullscreen"]').forEach((btn) => {
+        btn.classList.remove('alpine-hidden');
+        btn.addEventListener('click', () => toggleFullscreen());
+      });
+      document.addEventListener('fullscreenchange', this.syncFullscreenButtons);
+    }
+
     this.stepGearTabEl.addEventListener('click', () => this.setGearStep('gear'));
     this.stepTracksTabEl.addEventListener('click', () => this.setGearStep('tracks'));
     this.footerNextTracksBtnEl.addEventListener('click', () => this.setGearStep('tracks'));
@@ -1661,6 +1711,14 @@ export class UIManager {
     this.setWeather(this.currentWeather);
   }
 
+  private readonly syncFullscreenButtons = (): void => {
+    const on = document.fullscreenElement !== null;
+    this.root.querySelectorAll('[data-action="toggle-fullscreen"]').forEach((btn) => {
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-label', on ? 'Выйти из полноэкранного режима' : 'На весь экран');
+    });
+  };
+
   private bindSettingsPanels(): void {
     const all = <T extends HTMLElement>(selector: string) =>
       Array.from(this.root.querySelectorAll<T>(selector));
@@ -1734,7 +1792,7 @@ export class UIManager {
     this.footerStartBtnEl.disabled = loading;
     this.footerStartBtnEl.innerHTML = loading
       ? 'Загрузка трассы…'
-      : 'На старт! <span style="opacity:.78;font-size:.82em">[Enter / Пробел]</span>';
+      : 'На старт!' + keyHint('Enter / Пробел');
   }
 
   private triggerStartRunFromUI(): void {
@@ -2289,9 +2347,7 @@ export class UIManager {
 
     this.shownHint = context;
     const copy = HINT_COPY[context];
-    this.hintTextEl.textContent = window.matchMedia('(pointer: coarse)').matches
-      ? copy.touch
-      : copy.keyboard;
+    this.hintTextEl.textContent = isTouchDevice() ? copy.touch : copy.keyboard;
     this.hintEl.classList.remove('alpine-hidden');
   }
 
