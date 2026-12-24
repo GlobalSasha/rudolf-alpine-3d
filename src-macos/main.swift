@@ -3,6 +3,9 @@ import WebKit
 
 private final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
     private let webRoot: URL
+    private let ioQueue = DispatchQueue(label: "rudolf.bundle.io", qos: .userInitiated, attributes: .concurrent)
+    private let lock = NSLock()
+    private var stoppedTasks = Set<ObjectIdentifier>()
 
     init(webRoot: URL) {
         self.webRoot = webRoot.standardizedFileURL
@@ -14,43 +17,67 @@ private final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
             return
         }
 
+        let taskId = ObjectIdentifier(urlSchemeTask)
         var relPath = url.path
         while relPath.hasPrefix("/") { relPath.removeFirst() }
         if relPath.isEmpty { relPath = "index.html" }
 
         let fileURL = webRoot.appendingPathComponent(relPath).standardizedFileURL
-        guard fileURL.path.hasPrefix(webRoot.path),
-              let data = try? Data(contentsOf: fileURL) else {
-            let notFound = HTTPURLResponse(
-                url: url,
-                statusCode: 404,
-                httpVersion: "HTTP/1.1",
-                headerFields: ["Content-Type": "text/plain; charset=utf-8"]
-            )!
-            urlSchemeTask.didReceive(notFound)
-            urlSchemeTask.didReceive(Data("Not Found".utf8))
-            urlSchemeTask.didFinish()
-            return
-        }
+        let rootPath = webRoot.path
 
-        let mime = Self.mimeType(for: fileURL.pathExtension.lowercased())
-        let response = HTTPURLResponse(
-            url: url,
-            statusCode: 200,
-            httpVersion: "HTTP/1.1",
-            headerFields: [
-                "Content-Type": mime,
-                "Content-Length": "\(data.count)",
-                "Access-Control-Allow-Origin": "*",
-                "Cache-Control": "no-cache"
-            ]
-        )!
-        urlSchemeTask.didReceive(response)
-        urlSchemeTask.didReceive(data)
-        urlSchemeTask.didFinish()
+        ioQueue.async { [weak self] in
+            guard let self else { return }
+            let isStopped = { () -> Bool in
+                self.lock.lock()
+                defer { self.lock.unlock() }
+                return self.stoppedTasks.contains(taskId)
+            }
+            if isStopped() { return }
+
+            guard fileURL.path.hasPrefix(rootPath),
+                  let data = try? Data(contentsOf: fileURL) else {
+                DispatchQueue.main.async {
+                    if isStopped() { return }
+                    let notFound = HTTPURLResponse(
+                        url: url,
+                        statusCode: 404,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Type": "text/plain; charset=utf-8"]
+                    )!
+                    urlSchemeTask.didReceive(notFound)
+                    urlSchemeTask.didReceive(Data("Not Found".utf8))
+                    urlSchemeTask.didFinish()
+                }
+                return
+            }
+
+            let mime = Self.mimeType(for: fileURL.pathExtension.lowercased())
+            let response = HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: [
+                    "Content-Type": mime,
+                    "Content-Length": "\(data.count)",
+                    "Access-Control-Allow-Origin": "*",
+                    "Cache-Control": "public, max-age=3600"
+                ]
+            )!
+            DispatchQueue.main.async {
+                if isStopped() { return }
+                urlSchemeTask.didReceive(response)
+                urlSchemeTask.didReceive(data)
+                urlSchemeTask.didFinish()
+            }
+        }
     }
 
-    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
+        let taskId = ObjectIdentifier(urlSchemeTask)
+        lock.lock()
+        stoppedTasks.insert(taskId)
+        lock.unlock()
+    }
 
     private static func mimeType(for ext: String) -> String {
         switch ext {

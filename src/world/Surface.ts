@@ -188,24 +188,25 @@ export class TrackSurface implements SurfaceSampler {
   private populate(random: () => number) {
     const { id, giftCount, length, jumps } = this.track;
     if (this.track.theme === 'magic_town') {
-      // Hand-placed lines keep the landing, the loop and the clock arch clear.
+      // Hand-placed flowing gift lines follow the zigzagging castle-to-square streets cleanly.
       const line = (count: number, start: number, end: number, offset: (t: number, w: number) => number, golden = false) => {
         for (let i = 0; i < count; i++) {
-          const t = i / (count - 1), z = start + (end - start) * t;
+          const t = count > 1 ? i / (count - 1) : 0.5;
+          const z = start + (end - start) * t;
           const row = this.section(z), x = row.center + offset(t, row.width);
           this.gifts.push({ id: id + '-gift-' + (this.gifts.length + 1), x, z,
             y: heightAt(row, x) + 0.85, golden, collected: false, points: golden ? 300 : 100 });
         }
       };
-      line(6, 25, 151, t => 9 * t * t);
-      line(5, 183, 281, () => 9, true);
-      line(4, 313, 380, t => 7 - 14 * t);
-      line(10, 404, 660, t => -6 - 7 * Math.sin(Math.PI * t));
-      line(8, 705, 968, (t, w) => 0.76 * w * Math.sin(3 * Math.PI * t), true);
-      line(4, 994, 1070, t => -6 * t);
-      line(3, 1146, 1205, t => 6 * (1 - t));
-      line(14, 1310, 1660, t => 5 * Math.sin(4 * Math.PI * t));
-      line(10, 1690, 1920, t => 4 * Math.sin(3 * Math.PI * t));
+      line(6, 30, 130, t => Math.sin(t * Math.PI) * 3.5);
+      line(9, 165, 365, (t, w) => -w * 0.34 * Math.sin(t * Math.PI));
+      line(5, 395, 575, (t, w) => w * 0.34 * Math.sin(t * Math.PI), true);
+      line(8, 605, 745, t => -5 * Math.sin(t * Math.PI));
+      line(10, 765, 910, (t, w) => w * 0.38 * Math.sin(t * Math.PI * 2));
+      line(4, 955, 1155, (t, w) => -w * 0.32 * Math.sin(t * Math.PI), true);
+      line(4, 1218, 1260, () => 0, true);
+      line(10, 1295, 1525, (t, w) => w * 0.32 * Math.sin(t * Math.PI * 2));
+      line(8, 1565, 1765, t => 6.5 * Math.sin(t * Math.PI * 2));
       return;
     }
     const spacing = length / (giftCount + 1);

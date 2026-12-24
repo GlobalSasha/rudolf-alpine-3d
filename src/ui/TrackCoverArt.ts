@@ -69,74 +69,81 @@ export function trackCover(track: TrackDefinition): string {
   }
 
   function townScene() {
-    c.fillStyle = fade(0, 145, '#10113e', '#343982', '#b880a6');
+    // Deep indigo twilight with warm peach-gold alpenglow sunset behind castle spires
+    c.fillStyle = fade(0, 148, '#141c44', '#394c88', '#e6a07e');
     c.fillRect(0, 0, 560, 240);
-    const aurora = fade(0, 80, '#ac6dff00', '#45f6bf94', '#34eabd00');
-    for (let x = 0; x < 560; x++) {
-      const y = 12 * Math.sin(x / 56) + 10 * Math.cos(x / 28);
-      c.globalAlpha = 0.6 + rnd() * 0.4;
-      c.save();
-      c.translate(x, y - 10);
-      c.fillStyle = aurora;
-      c.fillRect(0, 0, 1, 80);
-      c.restore();
+    glow(410, 82, 130, '#ffb46899');
+    for (let i = 0; i < 110; i++) dot(rnd() * 560, rnd() * 92, rnd() ** 3 + 0.25, '#fffde8');
+    // Distant alpine mountains
+    for (let x = -25; x < 610; x += 78) {
+      const y = 58 + rnd() * 36;
+      poly('#2e3c6b', x - 110, 148, x, y, x + 102, 148);
+      poly('#8db5ea', x - 110, 148, x, y, x + 32, y + 30, x + 4, y + 12, x - 18, y + 38, x - 9, y + 18);
     }
-    c.globalAlpha = 1;
-    for (let i = 0; i < 145; i++) dot(rnd()*560, rnd()*108, rnd()**3 + 0.25, '#fffde8');
-    glow(312, 34, 42, '#ffe6ad99');
-    dot(312, 34, 11, '#fff7cf');
-    for (let x = -25; x < 610; x += 74) {
-      const y = 49 + rnd()*41;
-      poly('#343771', x-105,139, x,y, x+96,138);
-      poly('#a3c8fd', x-105,139, x,y, x+34,y+32, x+5,y+13, x-17,y+40, x-9,y+19);
+    // Fairytale Mountain Castle crowning the summit (center-top)
+    function spire(x: number, baseY: number, w: number, h: number) {
+      poly('#3c4466', x - w * 0.5, baseY, x - w * 0.5, baseY - h * 0.55, x + w * 0.5, baseY - h * 0.55, x + w * 0.5, baseY);
+      poly('#222a49', x - w * 0.62, baseY - h * 0.54, x, baseY - h, x + w * 0.62, baseY - h * 0.54);
+      glow(x, baseY - h * 0.34, w * 0.9, '#ffaa44aa');
+      c.fillStyle = '#ffe588';
+      c.fillRect(x - w * 0.14, baseY - h * 0.44, w * 0.28, h * 0.22);
     }
-    poly(fade(115, 240, '#8eafea', '#ecfbff', '#71a2e9'), 0,112, 560,115, 560,240, 0,240);
-    for (const x of [0, 7, 45, 54]) {
-      line('#5673bc91', 2, 'M290 128 C444 162 89 175 '+(131+x)+' 251');
-    }
+    spire(242, 114, 15, 58);
+    spire(260, 112, 18, 72);
+    spire(282, 112, 24, 92);
+    spire(306, 113, 17, 68);
+    spire(324, 115, 14, 52);
+    poly('#595670', 238, 118, 238, 84, 326, 84, 326, 118);
+    glow(282, 102, 58, '#ff9c3888');
+
+    // Snow-covered mountainside + warm glowing zigzagging street ribbon
+    poly(fade(112, 240, '#8baee8', '#e6f6ff', '#6c9be0'), 0, 112, 560, 114, 560, 240, 0, 240);
+    const zigzag = 'M282 114 C165 130 398 148 188 172 C108 184 368 196 280 238';
+    c.shadowColor = '#ffaa3b';
+    c.shadowBlur = 14;
+    line('#ffb24c', 11, zigzag);
+    line('#fff3c4', 4, zigzag);
+    c.shadowBlur = 0;
+
     function cottage(x: number, y: number, w: number) {
       c.save();
       c.translate(x, y);
       c.scale(w, w);
-      poly('#26214c', -1,0, -1,-1.15, 0,-2.36, 1,-1.15, 1,0);
-      poly('#703b59', -0.85,0, -0.85,-1.18, 0,-2.12, 0.85,-1.18, 0.85,0);
-      poly('#a5c9ff', -1.23,-1.10, 0,-2.62, 1.23,-1.10, 0.9,-1.05, 0,-2.17, -0.92,-1.02);
-      poly('#fffaff', -1.23,-1.10, 0,-2.62, 1.23,-1.10, 0,-2.43);
-      for (const [a,b] of [[-0.5,-0.6],[0,-0.6],[0.5,-0.6],[0,-1.41]]) {
-        glow(a,b,0.54,'#ff912baf');
-        c.fillStyle='#ffde75';
-        c.fillRect(a-0.14,b-0.24,0.28,0.48);
-        c.fillStyle='#fff9bc';
-        c.fillRect(a-0.12,b-0.21,0.24,0.23);
+      poly('#2a284c', -1, 0, -1, -1.15, 0, -2.32, 1, -1.15, 1, 0);
+      poly('#784458', -0.85, 0, -0.85, -1.18, 0, -2.08, 0.85, -1.18, 0.85, 0);
+      poly('#eef6ff', -1.2, -1.08, 0, -2.55, 1.2, -1.08, 0, -2.25);
+      for (const [a, b] of [[-0.48, -0.6], [0, -0.6], [0.48, -0.6], [0, -1.38]]) {
+        glow(a, b, 0.56, '#ff9830b5');
+        c.fillStyle = '#ffe17a';
+        c.fillRect(a - 0.14, b - 0.24, 0.28, 0.46);
       }
       c.restore();
     }
-    for (let x = -5; x < 570; x += 20) cottage(x, 132 + rnd()*9, 10 + rnd()*8);
-    // Golden wheel to the west and a luminous ribbon loop to the east.
-    c.lineJoin = 'round';
-    line('#231952', 6, 'M117 149 L158 76 195 149');
-    line('#ffbf56', 2, 'M117 149 L158 76 195 149');
-    c.shadowColor='#ff993c'; c.shadowBlur=6;
-    for (let i = 0; i < 16; i++) {
-      c.save(); c.translate(158,76); c.rotate(i*Math.PI/8);
-      line('#ffd766', 1.6, 'M0 0 L0 -45 17.22 -41.57');
-      dot(0,-45,4.4,i%2 ? '#ff7b71' : '#ffeb8c');
-      dot(0,-45,2.4,'#fffada');
-      c.restore();
+    // Cascading terraced houses flanking the zigzags
+    for (let x = 25; x < 540; x += 24) cottage(x, 128 + rnd() * 14, 9 + rnd() * 6);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 4; i++) cottage(280 + side * (118 + 38 * i), 165 + 15 * i, 15 + 6 * i);
     }
-    dot(158,76,6,'#fff4a8');
-    const loop = 'M303 150 C427 151 474 56 407 52 C348 47 341 137 488 146';
-    c.shadowColor='#36ddff'; c.shadowBlur=10;
-    line('#173d82', 12, loop); line('#25ecff', 8, loop); line('#fcffff', 3, loop);
-    c.shadowBlur=0;
-    for (const side of [-1,1]) {
-      for (let i = 0; i < 5; i++) cottage(280 + side*(125 + 39*i), 160+14*i, 17+8*i);
+
+    // Blazing Christmas Tree at the bottom Celebration Square
+    const tx = 280, ty = 228;
+    glow(tx, ty - 28, 48, '#ffd268aa');
+    for (let t = 0; t < 4; t++) {
+      const tw = 26 - t * 5;
+      const topY = ty - 22 - t * 11;
+      poly('#14694f', tx - tw, topY + 20, tx, topY, tx + tw, topY + 20);
     }
-    line('#38245c', 1.7, 'M0 40 Q121 162 237 78');
-    for (let i = 0; i < 17; i++) {
-      const t = i/16, x = 242*t-5*t*t, y = 44+244*t-206*t*t;
-      glow(x,y,10,'#ffc554bd');
-      dot(x,y,2.9,i%3 ? '#ffed91' : '#ff6f72');
+    for (let i = 0; i < 14; i++) {
+      dot(tx + (rnd() - 0.5) * 26, ty - 10 - rnd() * 34, 2.2, i % 3 ? '#ffeb8c' : '#ff5f74');
+    }
+    dot(tx, ty - 58, 5, '#fff6b0');
+
+    // Overhead festive string of lights
+    line('#38245c', 1.6, 'M0 32 Q128 118 242 54');
+    for (let i = 0; i < 15; i++) {
+      const t = i / 14, x = 242 * t, y = 32 + 135 * t - 113 * t * t;
+      glow(x, y, 9, '#ffc554b5');
+      dot(x, y, 2.6, i % 3 ? '#ffed91' : '#ff6f72');
     }
   }
 

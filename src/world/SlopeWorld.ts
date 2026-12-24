@@ -182,10 +182,10 @@ export function planTrackFeatures(
   };
 
   if (track.theme === 'magic_town') {
-    for (const z of [1360, 1490, 1620]) place('turbo_gate', z, 0, 3.4, 5);
-    for (const z of [1720, 1740, 1760]) place('slalom_gate', z, z === 1740 ? -0.18 : 0.18, 2, 2.5);
-    place('snowman', 1800, -0.75, 0.55, 0.55);
-    place('snowman', 1820, 0.75, 0.55, 0.55);
+    for (const z of [320, 680, 1080, 1480]) place('turbo_gate', z, 0, 3.4, 5);
+    for (const z of [1585, 1610, 1635]) place('slalom_gate', z, z === 1610 ? -0.18 : 0.18, 2, 2.5);
+    place('snowman', 1670, -0.68, 0.55, 0.55);
+    place('snowman', 1695, 0.68, 0.55, 0.55);
     return features;
   }
   const patterns = ['turbo', 'slalom', 'snowmen'] as const;
@@ -216,12 +216,27 @@ export function planTrackFeatures(
 export function planRails(surface: SurfaceSampler, track: TrackDefinition, gifts: GiftItem[], features: TrackFeature[]) {
   const rails: SlopeRail[] = [];
   if (track.theme === 'magic_town') {
-    return [65, 209, 328].map((zStart, i): SlopeRail => {
-      const x = -8;
-      const elevations = [surface.sampleSurface(x, zStart - APPROACH).height];
-      for (let d = 0; d <= 24; d += 2) elevations.push(surface.sampleSurface(x, zStart + d).height + 0.87);
-      return { id: track.id + '-rail-' + i, style: 'down_rail', zStart, zEnd: zStart + 24,
-        x, dxDz: 0, height: 0.87, elevations };
+    return [145, 480, 1320].map((zStart, i): SlopeRail => {
+      const a = surface.sampleSurface(0, zStart);
+      const b = surface.sampleSurface(0, zStart + 24);
+      const lane = i % 2 === 0 ? -0.36 : 0.36;
+      const xStart = a.centerX + lane * a.trackHalfWidth;
+      const xEnd = b.centerX + lane * b.trackHalfWidth;
+      const dxDz = (xEnd - xStart) / 24;
+      const elevations = [surface.sampleSurface(xStart - dxDz * APPROACH, zStart - APPROACH).height];
+      for (let d = 0; d <= 24; d += 2) {
+        elevations.push(surface.sampleSurface(xStart + dxDz * d, zStart + d).height + 0.87);
+      }
+      return {
+        id: track.id + '-rail-' + i,
+        style: 'down_rail',
+        zStart,
+        zEnd: zStart + 24,
+        x: xStart,
+        dxDz,
+        height: 0.87,
+        elevations,
+      };
     });
   }
   const styles = ['box', 'down_rail', 'rainbow'] as const;
@@ -1321,11 +1336,11 @@ export class SlopeWorld {
     const zMax = this.track.length + 115;
     const lengthSpan = zMax - zMin;
 
-    // Adaptive terrain resolution: fast ~15k-vert grid on integrated Windows/mobile GPUs (~3x faster load & raster)
+    // Adaptive terrain resolution: ~15k verts on fast Windows/mobile, ~24k verts on desktop/Mac (2x faster build & upload, crisp normal relief)
     const segZ = this.fastTerrain
       ? Math.min(340, Math.max(200, Math.round(lengthSpan / 4.2)))
-      : Math.min(680, Math.max(360, Math.round(lengthSpan / 1.95)));
-    const segX = this.fastTerrain ? 44 : 72;
+      : Math.min(440, Math.max(280, Math.round(lengthSpan / 3.4)));
+    const segX = this.fastTerrain ? 44 : 56;
     const halfSpanX = 115;
 
     const vertCount = (segX + 1) * (segZ + 1);
@@ -3244,6 +3259,16 @@ export class SlopeWorld {
 
   public setFastTerrain(enabled: boolean): void {
     this.fastTerrain = enabled;
+  }
+
+  /** Temporarily unhide distance-culled town & reflection meshes for one-shot GPU shader compilation. */
+  public prepareForCompile(): () => void {
+    const restoreIce = this.iceReflections?.prepareForCompile();
+    const restoreTown = this.town?.prepareForCompile?.();
+    return () => {
+      restoreIce?.();
+      restoreTown?.();
+    };
   }
 
   public dispose(): void {

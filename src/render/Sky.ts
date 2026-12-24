@@ -92,22 +92,38 @@ float hgPhase(float cosTheta, float g) {
 // to the viewing direction so the field stays still as the rider moves.
 vec3 twilightSky(vec3 dir) {
   float elevation = max(0.0, dir.y);
-  vec3 sky = mix(uHorizonColor, uTopColor, smoothstep(0.0, 0.53, elevation));
+  // Deep alpine indigo dusk fading into warm peach-gold alpenglow sunset horizon
+  vec3 zenith = uTopColor;
+  vec3 midBlue = mix(uTopColor, uHorizonColor, 0.58);
+  vec3 sky = mix(midBlue, zenith, smoothstep(0.12, 0.62, elevation));
+  float horizonBand = pow(1.0 - elevation, 4.2);
+  float warmGlowAz = pow(max(0.0, dot(normalize(vec3(dir.x, 0.0, dir.z) + vec3(1e-5)), normalize(vec3(0.55, 0.0, 0.83)))), 1.8);
+  vec3 alpenglow = mix(vec3(0.58, 0.52, 0.74), vec3(1.0, 0.68, 0.42), 0.35 + 0.65 * warmGlowAz);
+  sky = mix(sky, alpenglow, horizonBand * (0.58 + 0.34 * warmGlowAz));
+
+  // Soft sunlit twilight clouds catching warm rose-gold horizon light
+  if (elevation > 0.03) {
+    vec2 cloudUv = dir.xz / (elevation + 0.22) * 0.42 + vec2(uCloudTime * 0.008, -uCloudTime * 0.004);
+    float cMask = smoothstep(0.46, 0.78, skyFbm3(cloudUv)) * smoothstep(0.03, 0.16, elevation) * (1.0 - smoothstep(0.48, 0.82, elevation));
+    vec3 cloudCol = mix(vec3(0.24, 0.28, 0.48), vec3(0.98, 0.72, 0.56), 0.28 + 0.72 * warmGlowAz * (1.0 - elevation));
+    sky = mix(sky, cloudCol, cMask * 0.55);
+  }
+
   float azimuth = atan(dir.x, dir.z);
   float phase = azimuth * 4.0 + uTime * 0.12;
-  float edge = 0.17 + 0.065 * sin(phase) + 0.032 * sin(phase * 2.0 + uTime * 0.09);
+  float edge = 0.22 + 0.055 * sin(phase) + 0.025 * sin(phase * 2.0 + uTime * 0.09);
   float d = elevation - edge;
   float rays = 0.46 + 0.54 * skyNoise(vec2(azimuth * 90.0 + uTime * 0.48, d * 1.7));
-  float ribbon = smoothstep(-0.035, 0.015, d) * exp(-max(d, 0.0) * 11.0);
-  sky += mix(vec3(0.01, 0.29, 0.23), vec3(0.15, 0.04, 0.35),
-             smoothstep(0.0, 0.15, d)) * ribbon * rays;
+  float ribbon = smoothstep(-0.035, 0.015, d) * exp(-max(d, 0.0) * 12.0);
+  sky += mix(vec3(0.02, 0.24, 0.22), vec3(0.16, 0.07, 0.30),
+             smoothstep(0.0, 0.15, d)) * ribbon * rays * 0.62;
   vec2 grid = vec2(azimuth, asin(clamp(dir.y, -1.0, 1.0))) * 65.0;
   vec2 cell = floor(grid);
   float seed = skyHash(cell);
   vec2 offset = vec2(skyHash(cell + 17.0), skyHash(cell + 32.0));
   float r = length(fract(grid) - mix(vec2(0.18), vec2(0.82), offset));
   float star = (1.0 - smoothstep(0.015, 0.115, r)) * step(0.83, seed);
-  return sky + star * smoothstep(0.01, 0.13, elevation) * (1.25 + 0.5 * sin(uTime + 40.0 * seed));
+  return sky + star * smoothstep(0.08, 0.24, elevation) * (1.15 + 0.45 * sin(uTime + 40.0 * seed));
 }
 
 vec3 daylightSky(vec3 dir) {

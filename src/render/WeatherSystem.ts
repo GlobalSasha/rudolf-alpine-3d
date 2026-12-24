@@ -247,12 +247,12 @@ export class WeatherSystem {
     this.target = cloneWeatherState(WEATHER_PRESETS[kind]);
     if (this.twilight) {
       // Preserve wind and snowfall choices while keeping the night palette.
-      this.target.skyTopHex = 0x101440;
-      this.target.skyHorizonHex = 0x536bb4;
-      this.target.sunColorHex = 0xb8daff;
-      this.target.ambientColorHex = 0x95baff;
-      this.target.sunIntensity = 0.72;
-      this.target.fogDensity = Math.max(0.0038, this.target.fogDensity);
+      this.target.skyTopHex = 0x16224a;
+      this.target.skyHorizonHex = 0x7b8ec6;
+      this.target.sunColorHex = 0xffd7a8;
+      this.target.ambientColorHex = 0xa8c2eb;
+      this.target.sunIntensity = 0.78;
+      this.target.fogDensity = Math.max(0.0022, Math.min(this.target.fogDensity, 0.0028));
     }
     if (immediate) {
       Object.assign(this.current, cloneWeatherState(this.target));

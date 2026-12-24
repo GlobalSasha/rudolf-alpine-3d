@@ -17,7 +17,7 @@ const TABLE: Record<TrackId, [number, number, number]> = {
   le_tunnel: [5800, 13600, 23300],
   mausefalle: [6900, 16100, 27700],
   bellevarde: [7300, 17100, 29400],
-  starspire: [6300, 14700, 25200],
+  starspire: [6300, 14600, 25100],
   aiguille_midi: [8000, 18700, 32000],
 };
 

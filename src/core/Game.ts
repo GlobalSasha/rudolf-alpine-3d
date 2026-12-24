@@ -356,6 +356,7 @@ export class Game {
     ]);
     // Silently warm slope GLB models in background while player is in the menu/chalet
     window.setTimeout(() => SlopeWorld.preloadAssets(), 400);
+    this.postFX.invalidateSceneCache();
 
     this.rudolf.setGear(null);
     const entrySpawn = this.chaletWorld.getChaletEntrySpawn();
@@ -554,8 +555,10 @@ export class Game {
     this.activeTrack = TRACKS[trackId] ?? TRACKS.sunnegga;
     this.activeGear = gear;
     this.ui.setRunLoading(true);
-    // Let the browser paint "Загрузка трассы…" before synchronous mesh build starts
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    // Let WebKit / Chromium actually paint "Загрузка трассы…" before synchronous mesh build starts
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
 
     try {
       // Clean up previous slope world if any
@@ -588,8 +591,16 @@ export class Game {
       this.activeSlopeWorld.setIceReflectionsEnabled(this.iceReflectionsEnabled);
       await this.activeSlopeWorld.build();
       this.scene.add(this.activeSlopeWorld.group);
+      this.postFX.invalidateSceneCache();
       this.snowDeform.clear();
       this.snowDeform.bindUniforms(this.snowUniforms);
+      // Pre-compile all slope/town/ice shaders up front so zero mid-ride Metal/D3D11 hitches occur
+      const restoreCompile = this.activeSlopeWorld.prepareForCompile();
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } finally {
+        restoreCompile();
+      }
       this.slowFrameAccum = 0;
       this.slowFrameCount = 0;
     } finally {
@@ -658,6 +669,7 @@ export class Game {
     this.snowTrails.group.visible = false;
 
     this.chaletWorld.group.visible = true;
+    this.postFX.invalidateSceneCache();
     this.weather.setTwilight(false);
     this.weather.setChaletExclusion(true);
 

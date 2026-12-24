@@ -18,8 +18,17 @@ export class IceReflectionLayer {
 
   constructor(surface: SurfaceSampler, track: TrackDefinition) {
     this.group.name = 'UltraIceReflections';
-    if (track.theme === 'magic_town') {
-      this.addRinkReflector(surface, 530, 50, 128);
+    if (track.theme === 'magic_town' && track.iceZones.length > 0) {
+      const zone = track.iceZones[0]!;
+      const midZ = (zone.zStart + zone.zEnd) * 0.5;
+      const mid = surface.sampleSurface(0, midZ);
+      this.addRinkReflector(
+        surface,
+        midZ,
+        Math.max(36, mid.trackHalfWidth * 1.7),
+        Math.min(110, (zone.zEnd - zone.zStart) * 0.72),
+        mid.centerX,
+      );
     } else if (track.iceZones.length > 0) {
       // Mount crisp reflection patches on the widest glacier ice zones (skip tunnels)
       const tunnels = track.tunnels ?? [];
@@ -98,6 +107,18 @@ export class IceReflectionLayer {
     for (const r of this.reflectors) {
       r.mesh.visible = Math.abs(riderZ - r.centerZ) < r.halfSpanZ + 175;
     }
+  }
+
+  public prepareForCompile(): () => void {
+    const prev = this.reflectors.map((r) => r.mesh.visible);
+    if (this.enabled) {
+      for (const r of this.reflectors) r.mesh.visible = true;
+    }
+    return () => {
+      for (let i = 0; i < this.reflectors.length; i++) {
+        this.reflectors[i]!.mesh.visible = prev[i]!;
+      }
+    };
   }
 
   public getReflectorCount(): number {

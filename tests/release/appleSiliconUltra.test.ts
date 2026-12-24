@@ -77,9 +77,9 @@ describe('Apple Silicon Ultra profile & 3D snow deformation', () => {
     expect(layer.getReflectorCount()).toBe(1);
 
     layer.setEnabled(true);
-    layer.update(100); // far from rink at z=530
+    layer.update(100); // far from ice piazza at z=835
     expect(layer.group.children[0].visible).toBe(false);
-    layer.update(520); // right on the rink
+    layer.update(835); // right on the ice piazza
     expect(layer.group.children[0].visible).toBe(true);
     layer.setEnabled(false);
     expect(layer.group.children[0].visible).toBe(false);
