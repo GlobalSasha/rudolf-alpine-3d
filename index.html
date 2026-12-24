@@ -5,66 +5,395 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Rudolf's Alpine — 3D Ski & Snowboard</title>
     <meta name="description" content="Новогодняя 3D-игра: уютное шале, пухляк, прыжки и спуски по альпийским трассам на лыжах, сноуборде, санках и ледянке." />
-    <meta name="theme-color" content="#0b111b" />
+    <meta name="theme-color" content="#070d18" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Rudolf's Alpine — 3D Ski & Snowboard" />
     <meta property="og:description" content="Новогодняя 3D-игра о спусках по альпийским трассам прямо в браузере." />
     <meta property="og:url" content="https://globalsasha.github.io/rudolf-alpine-3d/" />
-    <meta property="og:image" content="https://globalsasha.github.io/rudolf-alpine-3d/assets/menu-bg.jpg" />
+    <meta property="og:image" content="https://globalsasha.github.io/rudolf-alpine-3d/assets/loading-art.jpg" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Rudolf's Alpine — 3D Ski & Snowboard" />
     <meta name="twitter:description" content="Новогодняя 3D-игра о спусках по альпийским трассам прямо в браузере." />
-    <meta name="twitter:image" content="https://globalsasha.github.io/rudolf-alpine-3d/assets/menu-bg.jpg" />
+    <meta name="twitter:image" content="https://globalsasha.github.io/rudolf-alpine-3d/assets/loading-art.jpg" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="preload" as="image" href="./assets/loading-art.jpg" fetchpriority="high" />
     <style>
       #loading-overlay {
         position: fixed;
         inset: 0;
         z-index: 100;
+        overflow: hidden;
         display: flex;
         flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 18px;
-        padding: 24px;
-        background: #0b111b;
+        justify-content: space-between;
+        padding: max(22px, env(safe-area-inset-top)) max(30px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(30px, env(safe-area-inset-left));
+        background: #070d18;
         color: #f7f4ee;
-        font: 700 16px/1.4 Manrope, -apple-system, sans-serif;
-        text-align: center;
-        transition: opacity 280ms ease;
+        font-family: 'Manrope', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
+        -webkit-font-smoothing: antialiased;
+        opacity: 1;
+        transform: scale(1);
+        transition: opacity 340ms cubic-bezier(0.23, 1, 0.32, 1), transform 340ms cubic-bezier(0.23, 1, 0.32, 1);
       }
-      #loading-overlay.loading-done { opacity: 0; pointer-events: none; }
-      .loading-track {
-        width: min(320px, 80vw);
-        height: 8px;
-        border-radius: 8px;
+      #loading-overlay.loading-exit-ui .aaa-header,
+      #loading-overlay.loading-exit-ui .aaa-footer {
+        opacity: 0;
+        transition: opacity 170ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      #loading-overlay.loading-done {
+        opacity: 0;
+        transform: scale(1.028);
+        pointer-events: none;
+      }
+
+      /* Full-bleed cinematic AAA key-art with GPU Ken Burns push */
+      .aaa-backdrop {
+        position: absolute;
+        inset: -3%;
+        z-index: 0;
+        pointer-events: none;
         overflow: hidden;
-        background: rgba(255, 255, 255, 0.14);
+      }
+      .aaa-art {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: 56% 42%;
+        transform-origin: 58% 42%;
+        animation: aaaKenBurns 13s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+        will-change: transform;
+      }
+      @keyframes aaaKenBurns {
+        from { transform: scale(1.0) translate3d(0, 0, 0); }
+        to { transform: scale(1.075) translate3d(-0.9%, -0.45%, 0); }
+      }
+
+      /* Layered alpine twilight vignette + bottom contrast scrim (keeps Rudolf & castle bright) */
+      .aaa-scrim {
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        pointer-events: none;
+        background:
+          radial-gradient(62% 52% at 14% 12%, rgba(7, 13, 28, 0.56) 0%, rgba(7, 13, 28, 0) 100%),
+          linear-gradient(180deg, rgba(6, 11, 22, 0.32) 0%, rgba(6, 11, 22, 0.0) 28%, rgba(6, 11, 22, 0.08) 54%, rgba(6, 11, 22, 0.78) 80%, rgba(5, 9, 19, 0.96) 100%);
+      }
+
+      /* Lightweight GPU-compositor parallax snowfall (zero main-thread JS) */
+      .aaa-snow {
+        position: absolute;
+        inset: -120px 0 0 0;
+        z-index: 2;
+        pointer-events: none;
+        opacity: 0.65;
+        will-change: transform;
+      }
+      .aaa-snow-far {
+        background-image:
+          radial-gradient(1.5px 1.5px at 12% 18%, rgba(255, 252, 245, 0.85), transparent),
+          radial-gradient(2px 2px at 28% 42%, rgba(255, 232, 188, 0.75), transparent),
+          radial-gradient(1.5px 1.5px at 46% 12%, rgba(215, 238, 255, 0.85), transparent),
+          radial-gradient(2px 2px at 67% 31%, rgba(255, 252, 245, 0.7), transparent),
+          radial-gradient(1.5px 1.5px at 84% 22%, rgba(255, 232, 188, 0.8), transparent),
+          radial-gradient(2px 2px at 19% 74%, rgba(215, 238, 255, 0.7), transparent),
+          radial-gradient(1.5px 1.5px at 58% 68%, rgba(255, 252, 245, 0.75), transparent),
+          radial-gradient(2px 2px at 91% 62%, rgba(255, 232, 188, 0.7), transparent);
+        background-size: 360px 360px;
+        animation: aaaSnowFall 9.5s linear infinite;
+      }
+      .aaa-snow-near {
+        opacity: 0.45;
+        background-image:
+          radial-gradient(2.5px 2.5px at 22% 26%, rgba(255, 252, 245, 0.9), transparent),
+          radial-gradient(3px 3px at 54% 48%, rgba(255, 224, 166, 0.7), transparent),
+          radial-gradient(2.2px 2.2px at 78% 16%, rgba(220, 240, 255, 0.85), transparent),
+          radial-gradient(2.8px 2.8px at 36% 82%, rgba(255, 252, 245, 0.8), transparent),
+          radial-gradient(2.4px 2.4px at 88% 76%, rgba(255, 224, 166, 0.75), transparent);
+        background-size: 480px 480px;
+        animation: aaaSnowFallNear 6.2s linear infinite;
+      }
+      @keyframes aaaSnowFall {
+        from { transform: translate3d(0, 0, 0); }
+        to { transform: translate3d(-44px, 360px, 0); }
+      }
+      @keyframes aaaSnowFallNear {
+        from { transform: translate3d(0, 0, 0); }
+        to { transform: translate3d(-80px, 480px, 0); }
+      }
+
+      /* Top-left AAA Studio / Title Emblem */
+      .aaa-header {
+        position: relative;
+        z-index: 3;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        animation: aaaRevealUp 520ms cubic-bezier(0.23, 1, 0.32, 1) both;
+      }
+      .aaa-brand {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .aaa-eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: rgba(255, 218, 152, 0.92);
+        text-shadow: 0 2px 10px rgba(4, 8, 18, 0.75);
+      }
+      .aaa-eyebrow svg {
+        width: 24px;
+        height: 13px;
+        flex: 0 0 auto;
+        color: #f2b35a;
+      }
+      .aaa-title {
+        margin: 0;
+        font-family: 'Pattaya', 'Cormorant Garamond', Georgia, serif;
+        font-size: clamp(28px, 4.2vw, 48px);
+        font-weight: 700;
+        line-height: 1.02;
+        letter-spacing: 0.015em;
+        color: #fbf7ef;
+        text-shadow: 0 4px 24px rgba(3, 8, 18, 0.82), 0 1px 2px rgba(3, 8, 18, 0.9);
+      }
+      .aaa-title span {
+        color: #ffd382;
+      }
+      .aaa-edition-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 224, 166, 0.24);
+        background: rgba(8, 15, 29, 0.54);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: rgba(247, 244, 238, 0.86);
+      }
+      .aaa-edition-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #ffd382;
+        box-shadow: 0 0 8px #f2b35a;
+      }
+
+      /* Bottom AAA Telemetry & Pro-Tips Bar */
+      .aaa-footer {
+        position: relative;
+        z-index: 3;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        width: 100%;
+        max-width: 1160px;
+        margin: 0 auto;
+        animation: aaaRevealUp 600ms cubic-bezier(0.23, 1, 0.32, 1) 80ms both;
+      }
+      @keyframes aaaRevealUp {
+        from { opacity: 0; transform: translate3d(0, 10px, 0); }
+        to { opacity: 1; transform: translate3d(0, 0, 0); }
+      }
+
+      .aaa-meta-row {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 24px;
+      }
+      .aaa-tip-block {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-width: 620px;
+        text-align: left;
+      }
+      .aaa-tip-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        width: fit-content;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #ffd382;
+      }
+      .aaa-tip-tag::before {
+        content: '';
+        width: 14px;
+        height: 2px;
+        border-radius: 2px;
+        background: #f2b35a;
+      }
+      .aaa-tip-text {
+        margin: 0;
+        font-size: clamp(13px, 1.45vw, 15px);
+        font-weight: 500;
+        line-height: 1.45;
+        color: rgba(244, 240, 232, 0.9);
+        text-shadow: 0 1px 8px rgba(4, 8, 18, 0.85);
+        transition: opacity 220ms ease;
+      }
+
+      .aaa-status-block {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 4px;
+        flex: 0 0 auto;
+      }
+      .aaa-status-line {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .aaa-spinner {
+        width: 16px;
+        height: 16px;
+        color: #ffd382;
+        animation: aaaSpin 2.4s linear infinite;
+        flex: 0 0 auto;
+      }
+      @keyframes aaaSpin {
+        to { transform: rotate(360deg); }
+      }
+      .loading-label {
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        color: rgba(240, 236, 228, 0.86);
+        white-space: nowrap;
+      }
+      .aaa-percent {
+        font-size: clamp(20px, 2.4vw, 28px);
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: -0.02em;
+        font-variant-numeric: tabular-nums;
+        color: #fff6e2;
+        text-shadow: 0 2px 14px rgba(242, 179, 90, 0.35);
+      }
+
+      /* Sleek AAA Golden Ski-Edge Progress Rail (GPU scaleX, zero width reflow) */
+      .loading-track {
+        position: relative;
+        width: 100%;
+        height: 4px;
+        border-radius: 999px;
+        overflow: hidden;
+        background: rgba(255, 245, 228, 0.14);
+        box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
       }
       .loading-fill {
-        width: var(--progress, 0%);
+        position: relative;
+        width: 100%;
         height: 100%;
-        background: #f2b35a;
-        transition: width 200ms ease;
+        border-radius: inherit;
+        transform-origin: left center;
+        transform: scaleX(var(--progress-scale, 0.02));
+        background: linear-gradient(90deg, #d98c32 0%, #f5be64 60%, #fff3cf 100%);
+        box-shadow: 0 0 14px rgba(255, 206, 114, 0.75);
+        transition: transform 140ms linear;
+        will-change: transform;
       }
-      .loading-error { display: none; flex-direction: column; align-items: center; gap: 14px; }
+      .loading-fill::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.65) 50%, transparent 100%);
+        transform: translateX(-100%);
+        animation: aaaShimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      @keyframes aaaShimmer {
+        to { transform: translateX(100%); }
+      }
+
+      /* Error fallback panel */
+      .loading-error {
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        margin: auto;
+        padding: 24px 28px;
+        border-radius: 18px;
+        border: 1px solid rgba(255, 212, 138, 0.28);
+        background: rgba(9, 15, 28, 0.88);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        text-align: center;
+      }
+      .loading-error span {
+        font-size: 16px;
+        font-weight: 700;
+      }
       .loading-error button {
-        padding: 12px 22px;
+        padding: 12px 24px;
         border: 0;
         border-radius: 12px;
-        background: #f2b35a;
+        background: linear-gradient(135deg, #f2b35a, #ffd48a);
         color: #19120a;
-        font: inherit;
+        font: 700 14px/1 inherit;
         cursor: pointer;
+        transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
       }
-      .loading-failed .loading-track, .loading-failed .loading-label { display: none; }
+      .loading-error button:active {
+        transform: scale(0.97);
+      }
+      .loading-failed .aaa-footer { display: none; }
       .loading-failed .loading-error { display: flex; }
+
+      /* Mobile landscape (Android APK primary) */
+      @media (max-height: 460px) {
+        #loading-overlay {
+          padding: max(12px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left));
+        }
+        .aaa-title { font-size: clamp(22px, 4.5vw, 30px); }
+        .aaa-eyebrow { font-size: 10px; }
+        .aaa-footer { gap: 9px; }
+        .aaa-tip-text { font-size: 12px; line-height: 1.35; }
+        .loading-label { font-size: 12px; }
+        .aaa-percent { font-size: 19px; }
+      }
+
+      /* Mobile portrait */
+      @media (max-width: 680px) and (orientation: portrait) {
+        .aaa-art { object-position: 70% 36%; }
+        .aaa-edition-badge { display: none; }
+        .aaa-meta-row {
+          flex-direction: column;
+          align-items: stretch;
+          gap: 12px;
+        }
+        .aaa-status-block {
+          flex-direction: row;
+          align-items: center;
+          justify-content: space-between;
+        }
+      }
+
       @media (prefers-reduced-motion: reduce) {
-        #loading-overlay, .loading-fill { transition: none; }
+        #loading-overlay, .loading-fill, .aaa-tip-text { transition: none; }
+        .aaa-art, .aaa-snow, .aaa-header, .aaa-footer, .aaa-spinner, .loading-fill::after {
+          animation: none;
+        }
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-B4BU4LQU.js"></script>
+    <script type="module" crossorigin src="./assets/index-D0qIUDzR.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/three-C0V3KJ0x.js">
     <link rel="stylesheet" crossorigin href="./assets/index-DdZY6ZOq.css">
   </head>
@@ -72,13 +401,54 @@
     <div id="app">
       <canvas id="game-canvas"></canvas>
       <div id="ui-root" inert></div>
+
       <div id="loading-overlay" role="progressbar" aria-label="Загрузка игры" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-        <span class="loading-label">Растапливаем камин…</span>
-        <div class="loading-track"><div class="loading-fill"></div></div>
+        <div class="aaa-backdrop" aria-hidden="true">
+          <img class="aaa-art" src="./assets/loading-art.jpg" alt="" decoding="async" fetchpriority="high" />
+        </div>
+        <div class="aaa-scrim" aria-hidden="true"></div>
+        <div class="aaa-snow aaa-snow-far" aria-hidden="true"></div>
+        <div class="aaa-snow aaa-snow-near" aria-hidden="true"></div>
+
+        <header class="aaa-header">
+          <div class="aaa-brand">
+            <div class="aaa-eyebrow">
+              <svg viewBox="0 0 32 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+                <path d="M1 15 11 2l10 13H1Zm16-6 5-6 9 12H21M7 8l4 2 3-3" />
+              </svg>
+              Зимнее 3D-приключение
+            </div>
+            <h1 class="aaa-title">Альпы <span>Рудольфа</span></h1>
+          </div>
+          <div class="aaa-edition-badge" aria-hidden="true">
+            <span class="aaa-edition-dot"></span>
+            14 трасс · 4 снаряда
+          </div>
+        </header>
+
         <div class="loading-error">
           <span>Не удалось запустить игру</span>
           <button type="button">Перезагрузить</button>
         </div>
+
+        <footer class="aaa-footer">
+          <div class="aaa-meta-row">
+            <div class="aaa-tip-block">
+              <span class="aaa-tip-tag">Совет на склоне</span>
+              <p class="aaa-tip-text" data-role="loading-tip">На зелёной трассе «Звёздный Альпбург» стартуйте с вершины горного замка и спускайтесь по живым зигзагам на Рождественскую площадь.</p>
+            </div>
+            <div class="aaa-status-block">
+              <div class="aaa-status-line">
+                <svg class="aaa-spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                  <path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93 4.93 19.07" />
+                </svg>
+                <span class="loading-label" data-role="loading-stage">Зажигаем огни альпийского шале…</span>
+              </div>
+              <span class="aaa-percent" data-role="loading-percent">0%</span>
+            </div>
+          </div>
+          <div class="loading-track"><div class="loading-fill"></div></div>
+        </footer>
       </div>
     </div>
   </body>
