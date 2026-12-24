@@ -341,8 +341,10 @@ export function createSnowMaterial(
     envMapIntensity: 0.9,
   });
 
+  const fastCompile = uniforms.uMobileFast.value > 0.5;
   material.userData.snowUniforms = uniforms;
-  material.customProgramCacheKey = () => 'rudolf-alpine-snow-v3-4k-alpine';
+  material.customProgramCacheKey = () =>
+    fastCompile ? 'rudolf-alpine-snow-v4-fast' : 'rudolf-alpine-snow-v4-full';
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
@@ -411,6 +413,7 @@ export function createSnowMaterial(
         '#include <common>',
         /* glsl */ `
         #include <common>
+        ${fastCompile ? '#define SNOW_FAST_PATH 1' : ''}
         uniform float uTime;
         uniform float uSparkle;
         uniform vec3 uSunDir;
@@ -494,7 +497,11 @@ export function createSnowMaterial(
         float crossNormalTilt = sin(crossPhase) - 0.36 * sin(2.0 * crossPhase);
 
         // Gentle natural wear variation so corduroy reads like a real skied Swiss/Austrian piste
+        #ifdef SNOW_FAST_PATH
+        float cordWear = mix(0.68, 1.0, snowNoise2(vec2(pisteLatM * 0.13, vSnowWorldPos.z * 0.052)));
+        #else
         float cordWear = mix(0.64, 1.0, snowFbm(vec2(pisteLatM * 0.13, vSnowWorldPos.z * 0.052)));
+        #endif
         float cordMask = smoothstep(0.24, 0.78, packedMask) * slopeFactor * cordWear;
 
         // Dual-scale rotated world-space UV sampling (zero tiling at 85 km/h)
@@ -530,9 +537,13 @@ export function createSnowMaterial(
         vec3 snowAlbedo = mix(coolShadow, warmSnow, sssWrap);
 
         // Broad wind-drift tonal relief + crisp groomed pass sheen
+        #ifdef SNOW_FAST_PATH
+        float driftShade = snowNoise2(vSnowWorldPos.xz * 0.13);
+        #else
         float driftShade = uMobileFast > 0.5
           ? snowNoise2(vSnowWorldPos.xz * 0.13)
           : snowFbm(vSnowWorldPos.xz * 0.13);
+        #endif
         snowAlbedo *= mix(0.92, 1.03, driftShade * (1.0 - packedMask * 0.45) + packedMask * 0.45);
 
         // Apply 4K Poly Haven snow_02 photographic micro-grain albedo + micro-cavity tint
@@ -565,6 +576,16 @@ export function createSnowMaterial(
         vec2 iceCrackGrad = vec2(0.0);
         vec2 iceFacetTilt = vec2(0.0);
         if (iceMask > 0.01) {
+          #ifdef SNOW_FAST_PATH
+          float iceNoiseA = snowNoise2(vSnowWorldPos.xz * 1.45);
+          float iceNoiseB = snowNoise2(vSnowWorldPos.xz * 3.1 + vec2(4.2, 7.1));
+          float c1 = 1.0 - smoothstep(0.0, 0.14, abs(iceNoiseA - 0.5));
+          iceCrack = clamp(c1 * 0.85, 0.0, 1.0);
+          iceCrackGrad = vec2(iceNoiseB - 0.5, iceNoiseA - 0.5) * c1 * 0.55;
+          iceFacetTilt = (vec2(iceNoiseA, iceNoiseB) - 0.5) * 0.12;
+          float iceCellRand = iceNoiseA;
+          float iceEdgeDist = abs(iceNoiseA - 0.5) * 2.0;
+          #else
           vec4 vIce1 = iceVoronoi(vSnowWorldPos.xz * 0.72);
           float c1 = 1.0 - smoothstep(0.012, 0.075, vIce1.x);
           if (uMobileFast > 0.5) {
@@ -579,6 +600,9 @@ export function createSnowMaterial(
             iceCrackGrad = vIce1.zw * c1 * 0.65 + dir2W * c2 * 0.40;
             iceFacetTilt = (vec2(vIce1.y, vIce2.y) - 0.5) * 0.16;
           }
+          float iceCellRand = vIce1.y;
+          float iceEdgeDist = vIce1.x;
+          #endif
 
           // Skied-over longitudinal scratch streaks on blue ice
           iceScrape = smoothstep(0.56, 0.92, snowNoise2(vec2(pisteLatM * 4.2, vSnowWorldPos.z * 0.24)));
@@ -587,14 +611,18 @@ export function createSnowMaterial(
           vec3 deepGlacier = vec3(0.46, 0.75, 0.94);
           vec3 brightGlacier = vec3(0.68, 0.88, 0.98);
           vec3 frostCrackColor = vec3(0.88, 0.96, 1.0);
-          vec3 iceColor = mix(deepGlacier, brightGlacier, clamp(0.35 + vIce1.y * 0.45 + (1.0 - vIce1.x) * 0.25, 0.0, 1.0));
+          vec3 iceColor = mix(deepGlacier, brightGlacier, clamp(0.35 + iceCellRand * 0.45 + (1.0 - iceEdgeDist) * 0.25, 0.0, 1.0));
           iceColor = mix(iceColor, frostCrackColor, clamp(iceCrack * 0.72 + iceScrape * 0.28, 0.0, 0.85));
           snowAlbedo = mix(snowAlbedo, iceColor, iceMask * 0.84);
         }
 
         // Sculpted piste-edge powder berm highlight & subtle bank shadow along groomer boundaries
         float bermBand = smoothstep(0.18, 0.52, pisteMask) * (1.0 - smoothstep(0.52, 0.88, pisteMask));
+        #ifdef SNOW_FAST_PATH
+        float bermWave = snowNoise2(vec2(pisteLatM * 0.45, vSnowWorldPos.z * 0.14));
+        #else
         float bermWave = snowFbm(vec2(pisteLatM * 0.45, vSnowWorldPos.z * 0.14));
+        #endif
         snowAlbedo *= mix(vec3(1.0), mix(vec3(0.92, 0.96, 1.02), vec3(1.04, 1.03, 1.01), bermWave), bermBand * 0.55 * (1.0 - iceMask));
 
         // Apply terrain snow ambient occlusion with cool glacial shadow preservation
@@ -660,8 +688,9 @@ export function createSnowMaterial(
         '#include <normal_fragment_maps>',
         /* glsl */ `
         #include <normal_fragment_maps>
-        // Procedural world-space macro drift + sastrugi normals (desktop full 3-tap FBM; mobile relies on 4K photo normals)
+        // Procedural world-space macro drift + sastrugi normals (desktop full 3-tap FBM; fast/Windows/mobile relies on 4K photo normals)
         vec3 worldGrad = vec3(0.0);
+        #ifndef SNOW_FAST_PATH
         if (uMobileFast < 0.5) {
           float eps = clamp(length(fwidth(vSnowWorldPos.xz)) * 0.75, 0.025, 0.35);
           float hC = snowHeightField(vSnowWorldPos.xz, pisteMask, iceMask);
@@ -672,6 +701,7 @@ export function createSnowMaterial(
           float distFade = 1.0 - smoothstep(26.0, 148.0, viewDist);
           worldGrad = vec3((hC - hX) / eps, 0.0, (hC - hZ) / eps) * bumpStrength * distFade;
         }
+        #endif
 
         // Crisp PistenBully corduroy normal ridges perpendicular to the local piste curve
         if (cordMask > 0.01 && (cordAA > 0.005 || crossAA > 0.005)) {
@@ -742,6 +772,7 @@ export function createSnowMaterial(
         }
 
         // Ultra 3D carved snow trench & pushed-up berm normal gradient
+        #ifndef SNOW_FAST_PATH
         if (deformEdge > 0.01 && (deformDepth > 0.01 || deformRim > 0.01)) {
           float dStep = 1.0 / 256.0;
           vec2 dL = texture2D(uDeformMap, deformUv - vec2(dStep, 0.0)).rg;
@@ -755,6 +786,7 @@ export function createSnowMaterial(
           vec2 deformGrad = vec2(hL - hR, hD - hU) * (3.8 * deformEdge * (1.0 - iceMask));
           worldGrad += vec3(deformGrad.x, 0.0, deformGrad.y);
         }
+        #endif
 
         vec3 nWorldPerturbed = normalize(nWorld + worldGrad);
         vec3 viewPerturb = (viewMatrix * vec4(worldGrad, 0.0)).xyz;

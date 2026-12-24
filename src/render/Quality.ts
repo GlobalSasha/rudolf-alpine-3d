@@ -8,11 +8,14 @@ export interface QualityProfile {
   shadowMapSize: 0 | 1024 | 2048 | 4096;
 }
 
+export type GpuTier = 'software' | 'integrated' | 'discrete' | 'apple_silicon';
+
 export interface DeviceCaps {
   coarsePointer: boolean;
   cores?: number;
   memoryGb?: number;
   appleSilicon?: boolean;
+  gpuTier?: GpuTier;
 }
 
 export type ResolvedQuality = Exclude<QualityPreset, 'auto'>;
@@ -41,35 +44,61 @@ export interface RenderTuning {
 export const QUALITY_PROFILES: Record<ResolvedQuality, QualityProfile> = {
   ultra: { gtao: true, bloom: true, maxPixelRatio: 2.0, shadowMapSize: 4096 },
   high: { gtao: true, bloom: true, maxPixelRatio: 1.5, shadowMapSize: 2048 },
-  medium: { gtao: false, bloom: true, maxPixelRatio: 1.25, shadowMapSize: 1024 },
+  medium: { gtao: false, bloom: false, maxPixelRatio: 1.0, shadowMapSize: 1024 },
   low: { gtao: false, bloom: false, maxPixelRatio: 1.0, shadowMapSize: 0 },
 };
 
+/** Classify WebGL renderer string into a performance tier (handles Windows integrated/WARP GPUs cleanly). */
+export function classifyGpuRenderer(rendererName: string, isMac = false): GpuTier {
+  const s = rendererName || '';
+  if (/SwiftShader|llvmpipe|WARP|Microsoft Basic Render|Software|Basic Render Driver/i.test(s)) {
+    return 'software';
+  }
+  if (isMac && /Apple M\d|Apple GPU/i.test(s)) {
+    return 'apple_silicon';
+  }
+  // High-throughput discrete desktop GPUs (NVIDIA RTX/GTX 16+, AMD RX 5xxx/6xxx/7xxx/9xxx, Arc A/B)
+  if (/(RTX|GTX\s*(16|20|30|40|50)|Radeon\s+RX\s*[56789]\d{2,3}|Radeon\s+Pro\s+W|Arc\s+[AB]\d)/i.test(s)) {
+    return 'discrete';
+  }
+  // Integrated laptop GPUs (Intel UHD/Iris/HD, AMD Radeon(TM) Graphics / Vega, older GTX/MX)
+  if (/(Intel|UHD|Iris|HD Graphics|Vega|Radeon\(TM\)\s+Graphics|MX\d{3}|Mali|Adreno|PowerVR)/i.test(s)) {
+    return 'integrated';
+  }
+  // Unknown Windows WebGL renderer: default conservatively to fast integrated directRender path
+  if (!isMac && s.length > 0) {
+    return 'integrated';
+  }
+  return 'discrete';
+}
+
+/** Inspect the active WebGL context to classify GPU tier cleanly across macOS, Windows, and Android. */
+export function detectGpuTier(renderer?: THREE.WebGLRenderer): GpuTier | undefined {
+  try {
+    if (typeof navigator === 'undefined' || !renderer) return undefined;
+    const isMac = /Macintosh|MacIntel|Mac OS X/i.test(navigator.userAgent || navigator.platform || '');
+    const gl = renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = dbg
+      ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '')
+      : String(gl.getParameter(gl.RENDERER) || '');
+    if (!name) return undefined;
+    return classifyGpuRenderer(name, isMac);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Detect Apple M-series GPU cleanly via WebGL debug renderer string on desktop macOS. */
 export function detectAppleSilicon(renderer?: THREE.WebGLRenderer): boolean {
-  try {
-    if (typeof navigator === 'undefined') return false;
-    const isMac = /Macintosh|MacIntel|Mac OS X/i.test(navigator.userAgent || navigator.platform || '');
-    if (!isMac) return false;
-    if (renderer) {
-      const gl = renderer.getContext();
-      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-      if (dbg) {
-        const name = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
-        if (/Apple M\d|Apple GPU/i.test(name)) return true;
-        if (/Intel|AMD|Radeon|NVIDIA/i.test(name)) return false;
-      }
-    }
-    return false;
-  } catch {
-    return false;
-  }
+  return detectGpuTier(renderer) === 'apple_silicon';
 }
 
 /**
  * Hardware-aware tuning layered on top of QualityProfile.
- * On Apple Silicon (M1/M2/M3/M4) Ultra unlocks Retina 2x, 120 Hz ProMotion,
- * 4096px tight shadows, 3D snow deformation, ice reflections, God Rays & rich physics.
+ * Desktop Medium uses directRender (native MSAA, zero EffectComposer/GTAO overhead) +
+ * fast 4K-photo snow shader so Windows laptops & integrated GPUs stay locked at 60 FPS
+ * and compile D3D11 ANGLE shaders almost instantaneously.
  */
 export function getRenderTuning(preset: ResolvedQuality, coarsePointer: boolean): RenderTuning {
   if (!coarsePointer) {
@@ -101,15 +130,15 @@ export function getRenderTuning(preset: ResolvedQuality, coarsePointer: boolean)
     }
     if (preset === 'medium') {
       return {
-        directRender: false,
-        maxPixelRatio: 1.25,
+        directRender: true,
+        maxPixelRatio: 1.0,
         targetFps: 0,
-        mobileSnowShader: false,
-        snowParticles: 3500,
+        mobileSnowShader: true,
+        snowParticles: 2400,
         snowDeformation: false,
         iceReflections: false,
         godRays: false,
-        secondaryPhysics: false,
+        secondaryPhysics: true,
       };
     }
     return {
@@ -117,7 +146,7 @@ export function getRenderTuning(preset: ResolvedQuality, coarsePointer: boolean)
       maxPixelRatio: 1.0,
       targetFps: 0,
       mobileSnowShader: true,
-      snowParticles: 1800,
+      snowParticles: 1200,
       snowDeformation: false,
       iceReflections: false,
       godRays: false,
@@ -165,12 +194,24 @@ export function getRenderTuning(preset: ResolvedQuality, coarsePointer: boolean)
   };
 }
 
+/** Step down one quality level (used by the live FPS watchdog on slow PCs). */
+export function stepDownQuality(preset: ResolvedQuality): ResolvedQuality {
+  if (preset === 'ultra') return 'high';
+  if (preset === 'high') return 'medium';
+  return 'low';
+}
+
 /** Unknown core or memory counts never downgrade. */
 export function resolveQuality(p: QualityPreset, caps: DeviceCaps): ResolvedQuality {
   if (p !== 'auto') return p;
-  if (!caps.coarsePointer && caps.appleSilicon) return 'ultra';
+  if (!caps.coarsePointer) {
+    if (caps.gpuTier === 'software') return 'low';
+    if (caps.gpuTier === 'apple_silicon' || caps.appleSilicon) return 'ultra';
+    if (caps.gpuTier === 'integrated') return 'medium';
+    const fewCores = caps.cores !== undefined && caps.cores <= 4;
+    return fewCores ? 'medium' : 'high';
+  }
   const fewCores = caps.cores !== undefined && caps.cores <= 4;
-  if (!caps.coarsePointer) return fewCores ? 'medium' : 'high';
   const lowMemory = caps.memoryGb !== undefined && caps.memoryGb <= 4;
   return fewCores || lowMemory ? 'low' : 'medium';
 }

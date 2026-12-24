@@ -20,12 +20,15 @@ import { SnowTrails } from '../render/SnowTrails';
 import { AlpineSky } from '../render/Sky';
 import { PostFXPipeline } from '../render/PostFX';
 import {
-  detectAppleSilicon,
+  detectGpuTier,
   getRenderTuning,
   QUALITY_PROFILES,
   resolveQuality,
+  stepDownQuality,
+  type GpuTier,
   type QualityProfile,
   type RenderTuning,
+  type ResolvedQuality,
 } from '../render/Quality';
 import { WeatherSystem } from '../render/WeatherSystem';
 import { ChaletWorld } from '../world/ChaletWorld';
@@ -81,7 +84,11 @@ export class Game {
   private readonly cameraCtrl: CameraController;
   private readonly snowTrails: SnowTrails;
   private readonly snowDeform = new SnowDeformationSystem();
-  private readonly isAppleSilicon: boolean;
+  private readonly gpuTier: GpuTier | undefined;
+  private autoQualityFloor: ResolvedQuality | null = null;
+  private slowFrameAccum = 0;
+  private slowFrameCount = 0;
+  private fastTerrainEnabled = false;
   private godRaysEnabled = false;
   private iceReflectionsEnabled = false;
   private readonly input: InputManager;
@@ -144,7 +151,7 @@ export class Game {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.isAppleSilicon = detectAppleSilicon(this.renderer);
+    this.gpuTier = detectGpuTier(this.renderer);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.shadowMap.enabled = true;
@@ -294,15 +301,22 @@ export class Game {
     this.handleVisibility();
   }
 
-  private resolvedQualityAndTuning(): { profile: QualityProfile; tuning: RenderTuning } {
+  private resolvedQualityAndTuning(): { preset: ResolvedQuality; profile: QualityProfile; tuning: RenderTuning } {
     const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
-    const preset = resolveQuality(this.settings.quality, {
+    let preset = resolveQuality(this.settings.quality, {
       coarsePointer,
       cores: navigator.hardwareConcurrency,
       memoryGb: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
-      appleSilicon: this.isAppleSilicon,
+      gpuTier: this.gpuTier,
     });
+    if (this.settings.quality === 'auto' && this.autoQualityFloor) {
+      const rank: Record<ResolvedQuality, number> = { low: 0, medium: 1, high: 2, ultra: 3 };
+      if (rank[this.autoQualityFloor] < rank[preset]) {
+        preset = this.autoQualityFloor;
+      }
+    }
     return {
+      preset,
       profile: QUALITY_PROFILES[preset],
       tuning: getRenderTuning(preset, coarsePointer),
     };
@@ -313,12 +327,16 @@ export class Game {
   }
 
   private applySettings(): void {
+    if (this.settings.quality !== 'auto') {
+      this.autoQualityFloor = null;
+    }
     const { profile, tuning } = this.resolvedQualityAndTuning();
     this.postFX.setDirectRender(tuning.directRender);
     this.postFX.applyQuality(profile, tuning.maxPixelRatio);
     this.weather.setShadowQuality(profile.shadowMapSize);
     this.weather.setSnowParticleBudget(tuning.snowParticles);
     this.snowUniforms.uMobileFast.value = tuning.mobileSnowShader ? 1.0 : 0.0;
+    this.fastTerrainEnabled = tuning.mobileSnowShader || tuning.directRender;
     this.snowDeform.setEnabled(tuning.snowDeformation);
     this.snowDeform.bindUniforms(this.snowUniforms);
     this.godRaysEnabled = tuning.godRays;
@@ -336,6 +354,8 @@ export class Game {
       this.chaletWorld.load(this.snowUniforms, progress),
       this.rudolf.loadModel('./assets/rudolf.glb?v=6'),
     ]);
+    // Silently warm slope GLB models in background while player is in the menu/chalet
+    window.setTimeout(() => SlopeWorld.preloadAssets(), 400);
 
     this.rudolf.setGear(null);
     const entrySpawn = this.chaletWorld.getChaletEntrySpawn();
@@ -533,38 +553,48 @@ export class Game {
   private async startSlopeRun(trackId: TrackId, gear: GearType): Promise<void> {
     this.activeTrack = TRACKS[trackId] ?? TRACKS.sunnegga;
     this.activeGear = gear;
+    this.ui.setRunLoading(true);
+    // Let the browser paint "Загрузка трассы…" before synchronous mesh build starts
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
-    // Clean up previous slope world if any
-    if (this.activeSlopeWorld) {
-      this.scene.remove(this.activeSlopeWorld.group);
-      this.activeSlopeWorld.dispose();
-      this.activeSlopeWorld = null;
+    try {
+      // Clean up previous slope world if any
+      if (this.activeSlopeWorld) {
+        this.scene.remove(this.activeSlopeWorld.group);
+        this.activeSlopeWorld.dispose();
+        this.activeSlopeWorld = null;
+      }
+
+      // Hide chalet while skiing the mountain
+      this.chaletWorld.group.visible = false;
+      this.weather.setTwilight(this.activeTrack.twilight === true);
+      this.weather.setChaletExclusion(false);
+      this.weather.setWeather(this.activeTrack.defaultWeather, true);
+      this.ui.setWeather(this.activeTrack.defaultWeather);
+
+      // Build mathematical surface + deterministic gifts & obstacles
+      this.activeSurface = new TrackSurface(this.activeTrack);
+      this.activeGifts = this.activeSurface.getGifts();
+      const obstacles = this.activeSurface.getAllObstacles();
+
+      this.activeSlopeWorld = new SlopeWorld(
+        this.activeSurface,
+        this.activeTrack,
+        this.activeGifts,
+        obstacles,
+        this.snowUniforms,
+      );
+      this.activeSlopeWorld.setFastTerrain(this.fastTerrainEnabled);
+      this.activeSlopeWorld.setIceReflectionsEnabled(this.iceReflectionsEnabled);
+      await this.activeSlopeWorld.build();
+      this.scene.add(this.activeSlopeWorld.group);
+      this.snowDeform.clear();
+      this.snowDeform.bindUniforms(this.snowUniforms);
+      this.slowFrameAccum = 0;
+      this.slowFrameCount = 0;
+    } finally {
+      this.ui.setRunLoading(false);
     }
-
-    // Hide chalet while skiing the mountain
-    this.chaletWorld.group.visible = false;
-    this.weather.setTwilight(this.activeTrack.twilight === true);
-    this.weather.setChaletExclusion(false);
-    this.weather.setWeather(this.activeTrack.defaultWeather, true);
-    this.ui.setWeather(this.activeTrack.defaultWeather);
-
-    // Build mathematical surface + deterministic gifts & obstacles
-    this.activeSurface = new TrackSurface(this.activeTrack);
-    this.activeGifts = this.activeSurface.getGifts();
-    const obstacles = this.activeSurface.getAllObstacles();
-
-    this.activeSlopeWorld = new SlopeWorld(
-      this.activeSurface,
-      this.activeTrack,
-      this.activeGifts,
-      obstacles,
-      this.snowUniforms,
-    );
-    this.activeSlopeWorld.setIceReflectionsEnabled(this.iceReflectionsEnabled);
-    await this.activeSlopeWorld.build();
-    this.scene.add(this.activeSlopeWorld.group);
-    this.snowDeform.clear();
-    this.snowDeform.bindUniforms(this.snowUniforms);
 
     // Initialize physics rider state
     this.physicsSurface = this.activeSlopeWorld.createPhysicsSurface();
@@ -678,6 +708,31 @@ export class Game {
     const rawDt = elapsedMs / 1000;
     this.lastFrameTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+
+    // Live FPS watchdog in Auto quality: automatically step down on slow Windows GPUs (< 26 FPS for ~2.2s)
+    if (
+      this.settings.quality === 'auto' &&
+      this.mode === 'RIDING' &&
+      !this.paused &&
+      elapsedMs < 400
+    ) {
+      this.slowFrameAccum += elapsedMs;
+      this.slowFrameCount++;
+      if (this.slowFrameAccum >= 2200 && this.slowFrameCount >= 18) {
+        const avgMs = this.slowFrameAccum / this.slowFrameCount;
+        this.slowFrameAccum = 0;
+        this.slowFrameCount = 0;
+        const current = this.resolvedQualityAndTuning().preset;
+        if (avgMs > 38 && current !== 'low') {
+          this.autoQualityFloor = stepDownQuality(current);
+          this.applySettings();
+          this.ui.showToast('Автооптимизация графики для плавного FPS', 2600);
+        }
+      }
+    } else {
+      this.slowFrameAccum = 0;
+      this.slowFrameCount = 0;
+    }
 
     this.update(dt, rawDt);
     // Avoid redundant/dual WebGL rendering while paused or while the Gear & Track 3D studio modal is open

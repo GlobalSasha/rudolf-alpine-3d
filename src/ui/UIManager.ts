@@ -477,6 +477,7 @@ export class UIManager {
   private gearDotsEl!: HTMLElement;
   private gearCounterEl!: HTMLElement;
   private gearScrollTimer: number | null = null;
+  private ignoreGearScrollUntil = 0;
   private footerCloseBtnEl!: HTMLButtonElement;
   private footerBackGearBtnEl!: HTMLButtonElement;
   private footerNextTracksBtnEl!: HTMLButtonElement;
@@ -492,6 +493,7 @@ export class UIManager {
   private slideCounterEl!: HTMLElement;
   private visibleTrackIds: TrackId[] = [];
   private sliderScrollTimer: number | null = null;
+  private ignoreTrackScrollUntil = 0;
 
   private finishCinematic = false;
   private totalFrame = 0;
@@ -590,6 +592,10 @@ export class UIManager {
     this.syncMenuSaveState();
     this.syncVisibility();
     this.menuBackdrop?.start();
+    const primaryBtn = this.savedSession ? this.continueBtnEl : this.newGameBtnEl;
+    if (primaryBtn && !primaryBtn.disabled) {
+      requestAnimationFrame(() => primaryBtn.focus());
+    }
   }
 
   public hideMainMenu(instant = false): void {
@@ -622,7 +628,10 @@ export class UIManager {
     if (mode !== previousMode && (previousMode === 'CHALET' || previousMode === 'YARD')) {
       this.toastEl.classList.remove('visible');
     }
-    if (mode !== 'GEAR_SELECT') this.pausedGearOrigin = null;
+    if (mode !== 'GEAR_SELECT') {
+      this.pausedGearOrigin = null;
+      this.clearSliderScrollTimers();
+    }
     this.currentMode = mode;
     if (mode !== 'RIDING') {
       this.paused = false;
@@ -926,6 +935,7 @@ export class UIManager {
     if (this.clearConfirmTimeout !== null) {
       window.clearTimeout(this.clearConfirmTimeout);
     }
+    this.clearSliderScrollTimers();
     this.root.innerHTML = '';
   }
 
@@ -1002,9 +1012,9 @@ export class UIManager {
             </nav>
 
             <footer class="ny-menu-footer">
-              <span>↑↓ навигация</span>
+              <span>↑↓ выбор</span>
               <span>·</span>
-              <span>Enter — выбрать</span>
+              <span>Enter / Пробел — открыть</span>
               <span>·</span>
               <span>F11 — полный экран</span>
             </footer>
@@ -1266,9 +1276,9 @@ export class UIManager {
             <div class="gs-summary" data-role="selection-summary">⛷ Лыжи Alpine ACE · Точный карвинг</div>
             <div class="gs-footer-actions">
               <button type="button" class="alpine-btn alpine-btn-secondary" data-action="close-gear" data-role="footer-close-gear">Назад во двор</button>
-              <button type="button" class="alpine-btn alpine-btn-secondary alpine-hidden" data-action="back-to-gear" data-role="footer-back-gear">← Снаряжение</button>
-              <button type="button" class="alpine-btn alpine-btn-primary" data-action="next-to-tracks" data-role="footer-next-tracks">Выбрать трассу →</button>
-              <button type="button" class="alpine-btn alpine-btn-primary alpine-hidden" data-action="start-run" data-role="footer-start-run">На старт!</button>
+              <button type="button" class="alpine-btn alpine-btn-secondary alpine-hidden" data-action="back-to-gear" data-role="footer-back-gear">← Снаряжение <span style="opacity:.72;font-size:.82em">[Backspace]</span></button>
+              <button type="button" class="alpine-btn alpine-btn-primary" data-action="next-to-tracks" data-role="footer-next-tracks">Выбрать трассу → <span style="opacity:.78;font-size:.82em">[Enter / Пробел]</span></button>
+              <button type="button" class="alpine-btn alpine-btn-primary alpine-hidden" data-action="start-run" data-role="footer-start-run">На старт! <span style="opacity:.78;font-size:.82em">[Enter / Пробел]</span></button>
             </div>
           </div>
         </div>
@@ -1599,7 +1609,7 @@ export class UIManager {
     });
 
     this.q('[data-action="start-run"]').addEventListener('click', () => {
-      this.callbacks.onStartRun(this.selectedTrackId, this.selectedGear);
+      this.triggerStartRunFromUI();
     });
 
     this.q('[data-role="finish-skip"]').addEventListener('click', () => this.callbacks.onSkipFinish());
@@ -1717,6 +1727,21 @@ export class UIManager {
     }
   }
 
+  private runLoading = false;
+
+  public setRunLoading(loading: boolean): void {
+    this.runLoading = loading;
+    this.footerStartBtnEl.disabled = loading;
+    this.footerStartBtnEl.innerHTML = loading
+      ? 'Загрузка трассы…'
+      : 'На старт! <span style="opacity:.78;font-size:.82em">[Enter / Пробел]</span>';
+  }
+
+  private triggerStartRunFromUI(): void {
+    if (this.runLoading) return;
+    this.callbacks.onStartRun(this.selectedTrackId, this.selectedGear);
+  }
+
   private readonly handleMenuKeydown = (ev: KeyboardEvent): void => {
     if (this.finishCinematic && (ev.code === 'Space' || ev.key === 'Enter')) {
       ev.preventDefault();
@@ -1725,22 +1750,32 @@ export class UIManager {
       return;
     }
     if (this.started && this.currentMode === 'GEAR_SELECT') {
-      if (ev.key === 'Escape' && this.pausedGearOrigin) {
-        // Consume Escape before the game input handler resumes the run.
-        ev.preventDefault();
-        ev.stopImmediatePropagation();
-        this.closeGearSelect();
-      } else if (ev.key === 'ArrowLeft') {
+      if (ev.key === 'Escape') {
+        if (this.pausedGearOrigin) {
+          // Consume Escape before the game input handler resumes the run.
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          this.closeGearSelect();
+        }
+      } else if (ev.key === 'ArrowLeft' || ev.code === 'KeyA') {
         ev.preventDefault();
         if (this.gearStep === 'gear') this.stepGearSlide(-1);
         else this.stepTrackSlide(-1);
-      } else if (ev.key === 'ArrowRight') {
+      } else if (ev.key === 'ArrowRight' || ev.code === 'KeyD') {
         ev.preventDefault();
         if (this.gearStep === 'gear') this.stepGearSlide(1);
         else this.stepTrackSlide(1);
-      } else if (ev.key === 'Enter' && this.gearStep === 'gear') {
+      } else if (ev.key === 'Backspace' && this.gearStep === 'tracks') {
         ev.preventDefault();
-        this.setGearStep('tracks');
+        this.setGearStep('gear');
+      } else if ((ev.key === 'Enter' || ev.code === 'Space') && !ev.repeat) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        if (this.gearStep === 'gear') {
+          this.setGearStep('tracks');
+        } else {
+          this.triggerStartRunFromUI();
+        }
       }
       return;
     }
@@ -1757,16 +1792,31 @@ export class UIManager {
     const focused = document.activeElement;
     if (focused instanceof HTMLInputElement && focused.type === 'range') return;
 
-    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-      const items = Array.from(
-        this.welcomeEl.querySelectorAll<HTMLElement>('[data-menu-item]:not([disabled])'),
+    const getMenuItems = () =>
+      Array.from(this.welcomeEl.querySelectorAll<HTMLElement>('[data-menu-item]:not([disabled])')).filter(
+        (el) => !el.classList.contains('alpine-hidden'),
       );
+
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.code === 'KeyS' || ev.code === 'KeyW') {
+      const items = getMenuItems();
       if (items.length === 0) return;
       ev.preventDefault();
       const idx = items.indexOf(document.activeElement as HTMLElement);
-      const step = ev.key === 'ArrowDown' ? 1 : -1;
+      const step = ev.key === 'ArrowDown' || ev.code === 'KeyS' ? 1 : -1;
       const next = idx === -1 ? 0 : (idx + step + items.length) % items.length;
       items[next].focus();
+    } else if ((ev.key === 'Enter' || ev.code === 'Space') && !ev.repeat) {
+      const items = getMenuItems();
+      if (items.length === 0) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && this.welcomeEl.contains(active) && active.matches('button, summary')) {
+        ev.preventDefault();
+        active.click();
+      } else {
+        ev.preventDefault();
+        items[0].focus();
+        items[0].click();
+      }
     }
   };
 
@@ -1871,7 +1921,19 @@ export class UIManager {
       .join('');
   }
 
+  private clearSliderScrollTimers(): void {
+    if (this.gearScrollTimer !== null) {
+      window.clearTimeout(this.gearScrollTimer);
+      this.gearScrollTimer = null;
+    }
+    if (this.sliderScrollTimer !== null) {
+      window.clearTimeout(this.sliderScrollTimer);
+      this.sliderScrollTimer = null;
+    }
+  }
+
   private setGearStep(step: 'gear' | 'tracks'): void {
+    this.clearSliderScrollTimers();
     this.gearStep = step;
     this.syncGearStepUI(true);
     if (step === 'tracks') {
@@ -1934,11 +1996,14 @@ export class UIManager {
   private scrollSelectedGearIntoView(behavior: ScrollBehavior): void {
     const slide = this.gearSliderEl.querySelector<HTMLElement>(`[data-gear-slide="${this.selectedGear}"]`);
     if (!slide) return;
+    this.ignoreGearScrollUntil = performance.now() + (behavior === 'smooth' ? 480 : 120);
     const targetLeft = slide.offsetLeft - (this.gearSliderEl.clientWidth - slide.offsetWidth) / 2;
     this.gearSliderEl.scrollTo({ left: Math.max(0, targetLeft), behavior });
   }
 
   private syncSelectedGearFromScroll(): void {
+    if (this.currentMode !== 'GEAR_SELECT' || this.gearStep !== 'gear') return;
+    if (performance.now() < this.ignoreGearScrollUntil || this.gearSliderEl.clientWidth === 0) return;
     const slides = Array.from(this.gearSliderEl.querySelectorAll<HTMLElement>('[data-gear-slide]'));
     if (slides.length === 0) return;
     const viewCenter = this.gearSliderEl.scrollLeft + this.gearSliderEl.clientWidth / 2;
@@ -2101,11 +2166,14 @@ export class UIManager {
   private scrollSelectedCardIntoView(behavior: ScrollBehavior): void {
     const card = this.trackGridEl.querySelector<HTMLElement>(`[data-track-id="${this.selectedTrackId}"]`);
     if (!card) return;
+    this.ignoreTrackScrollUntil = performance.now() + (behavior === 'smooth' ? 480 : 120);
     const targetLeft = card.offsetLeft - (this.trackGridEl.clientWidth - card.offsetWidth) / 2;
     this.trackGridEl.scrollTo({ left: Math.max(0, targetLeft), behavior });
   }
 
   private syncSelectedFromSliderScroll(): void {
+    if (this.currentMode !== 'GEAR_SELECT' || this.gearStep !== 'tracks') return;
+    if (performance.now() < this.ignoreTrackScrollUntil || this.trackGridEl.clientWidth === 0) return;
     const cards = Array.from(this.trackGridEl.querySelectorAll<HTMLElement>('[data-track-id]'));
     if (cards.length === 0) return;
     const viewCenter = this.trackGridEl.scrollLeft + this.trackGridEl.clientWidth / 2;

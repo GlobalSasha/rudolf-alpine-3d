@@ -348,7 +348,45 @@ export class SlopeWorld {
   private grinchAmbush: SlopeGrinchAmbush | null = null;
   private iceReflections: IceReflectionLayer | null = null;
   private iceReflectionsEnabled = false;
+  private fastTerrain = false;
   private built = false;
+
+  // Shared in-memory GLB template cache so tracks never re-fetch or re-parse 20 MB of models
+  private static readonly sharedLoader = new GLTFLoader();
+  private static readonly glbSceneCache = new Map<string, Promise<THREE.Group | null>>();
+
+  public static preloadAssets(): void {
+    void SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=8', 'tree');
+    void SlopeWorld.loadCachedGltf('./assets/props.glb?v=6', 'props');
+    void SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=3');
+  }
+
+  private static loadCachedGltf(
+    url: string,
+    pbrKind?: 'tree' | 'props',
+  ): Promise<THREE.Group | null> {
+    const existing = SlopeWorld.glbSceneCache.get(url);
+    if (existing) return existing;
+    const promise = SlopeWorld.sharedLoader
+      .loadAsync(url)
+      .then((gltf) => {
+        if (pbrKind) applyPBRTexturesToModel(gltf.scene, pbrKind);
+        gltf.scene.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            if (obj.geometry) obj.geometry.userData.__sharedGlbTemplate = true;
+            if (Array.isArray(obj.material)) {
+              obj.material.forEach((m) => { m.userData.__sharedGlbTemplate = true; });
+            } else if (obj.material) {
+              obj.material.userData.__sharedGlbTemplate = true;
+            }
+          }
+        });
+        return gltf.scene;
+      })
+      .catch(() => null);
+    SlopeWorld.glbSceneCache.set(url, promise);
+    return promise;
+  }
 
   // Physical 3D tree impact wobble state (zero idle per-frame cost)
   private readonly treeSpeciesGroups: TreeSpeciesGroup[] = [];
@@ -479,21 +517,13 @@ export class SlopeWorld {
     // 2. Towering Matterhorn-inspired Alpine mountain range surrounding the valley
     this.buildMountainRange();
 
-    // 3. Load optional GLB assets in parallel (gracefully fall back to procedural meshes if absent)
+    // 3. Load optional GLB assets from shared cache (zero repeat fetch/parse on track switches!)
     const town = this.track.theme === 'magic_town';
-    const [spruceGltf, propsGltf, wildlifeGltf] = await Promise.all([
-      town ? null : this.tryLoadGltf('./assets/spruce.glb?v=8'),
-      this.tryLoadGltf('./assets/props.glb?v=6'),
-      town ? null : this.tryLoadGltf('./assets/wildlife.glb?v=3'),
+    const [spruceRoot, propsRoot, wildlifeRoot] = await Promise.all([
+      town ? null : SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=8', 'tree'),
+      SlopeWorld.loadCachedGltf('./assets/props.glb?v=6', 'props'),
+      town ? null : SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=3'),
     ]);
-
-    const spruceRoot = spruceGltf?.scene ?? null;
-    const propsRoot = propsGltf?.scene ?? null;
-    const wildlifeRoot = wildlifeGltf?.scene ?? null;
-
-    // Upgrade GLB models with full paired Albedo + Normal + Roughness PBR textures before instancing
-    if (spruceRoot) applyPBRTexturesToModel(spruceRoot, 'tree');
-    if (propsRoot) applyPBRTexturesToModel(propsRoot, 'props');
 
     // 4. Instanced forest + rocks + slalom gates + mountain/ice tunnels + wildlife spectators + piste markers + jump kickers + living resort props + finish arch
     if (town) {
@@ -1291,9 +1321,11 @@ export class SlopeWorld {
     const zMax = this.track.length + 115;
     const lengthSpan = zMax - zMin;
 
-    // Ultra-crisp high-resolution terrain grid (~1.9m longitudinal step, 72 lateral columns) for sculpted snowdrifts, berms & exact ski contact
-    const segZ = Math.min(680, Math.max(360, Math.round(lengthSpan / 1.95)));
-    const segX = 72;
+    // Adaptive terrain resolution: fast ~15k-vert grid on integrated Windows/mobile GPUs (~3x faster load & raster)
+    const segZ = this.fastTerrain
+      ? Math.min(340, Math.max(200, Math.round(lengthSpan / 4.2)))
+      : Math.min(680, Math.max(360, Math.round(lengthSpan / 1.95)));
+    const segX = this.fastTerrain ? 44 : 72;
     const halfSpanX = 115;
 
     const vertCount = (segX + 1) * (segZ + 1);
@@ -3210,6 +3242,10 @@ export class SlopeWorld {
     this.iceReflections?.setEnabled(enabled);
   }
 
+  public setFastTerrain(enabled: boolean): void {
+    this.fastTerrain = enabled;
+  }
+
   public dispose(): void {
     this.iceReflections?.dispose();
     this.iceReflections = null;
@@ -3252,14 +3288,22 @@ export class SlopeWorld {
 
     this.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
-        if (obj.geometry && !this.disposableGeos.includes(obj.geometry)) {
+        if (
+          obj.geometry &&
+          !obj.geometry.userData?.__sharedGlbTemplate &&
+          !this.disposableGeos.includes(obj.geometry)
+        ) {
           obj.geometry.dispose();
         }
         if (Array.isArray(obj.material)) {
           obj.material.forEach((m) => {
-            if (!this.disposableMats.includes(m)) m.dispose();
+            if (!m.userData?.__sharedGlbTemplate && !this.disposableMats.includes(m)) m.dispose();
           });
-        } else if (obj.material && !this.disposableMats.includes(obj.material)) {
+        } else if (
+          obj.material &&
+          !obj.material.userData?.__sharedGlbTemplate &&
+          !this.disposableMats.includes(obj.material)
+        ) {
           obj.material.dispose();
         }
       }
