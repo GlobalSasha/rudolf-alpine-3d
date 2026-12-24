@@ -876,6 +876,34 @@ export class AudioEngine {
   }
 
   /**
+   * Cheerful comedic double-chirp when the skiing penguin squad swoops onto the slope.
+   */
+  public playPenguinChirp(): void {
+    if (!this.ctx || !this.sfxBus || this.muted) return;
+    const now = this.ctx.currentTime;
+    const chirps = [
+      { offset: 0, startHz: 460, peakHz: 780, endHz: 520, dur: 0.11 },
+      { offset: 0.13, startHz: 520, peakHz: 910, endHz: 600, dur: 0.12 },
+    ];
+    for (const c of chirps) {
+      const t0 = now + c.offset;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(c.startHz, t0);
+      osc.frequency.exponentialRampToValueAtTime(c.peakHz, t0 + c.dur * 0.45);
+      osc.frequency.exponentialRampToValueAtTime(c.endHz, t0 + c.dur);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.16, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + c.dur);
+      osc.connect(gain);
+      gain.connect(this.sfxBus);
+      osc.start(t0);
+      osc.stop(t0 + c.dur + 0.02);
+    }
+  }
+
+  /**
    * Festive distant booming pop + sparkling shimmer crackle for finish line fireworks.
    */
   public playFireworkPop(): void {

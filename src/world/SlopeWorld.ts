@@ -23,6 +23,7 @@ import { AlpineMountainRange } from '../render/AlpineMountains';
 import { applyPBRTexturesToModel, getPBRTextureSet } from '../render/PBRTextures';
 import { AlpineResortProps } from './AlpineProps';
 import { SlopeGrinchAmbush, type SlopeAmbushEvent } from '../gameplay/SnowballFight';
+import { PenguinSkiSquad, type PenguinSquadEvent } from './PenguinSkiSquad';
 import { IceReflectionLayer } from '../render/IceReflection';
 
 interface GiftVisual {
@@ -361,6 +362,7 @@ export class SlopeWorld {
   private resortProps: AlpineResortProps | null = null;
   private town?: MagicTownWorld;
   private grinchAmbush: SlopeGrinchAmbush | null = null;
+  private penguinSquad: PenguinSkiSquad | null = null;
   private iceReflections: IceReflectionLayer | null = null;
   private iceReflectionsEnabled = false;
   private fastTerrain = false;
@@ -563,6 +565,10 @@ export class SlopeWorld {
     this.buildArcadeFeatures();
     this.buildRails();
     this.buildFinishArch(propsRoot);
+
+    // Random roving squad of 3–4 skiing penguins in scarves & hats across every track
+    this.penguinSquad = new PenguinSkiSquad(this.surface, this.track);
+    this.group.add(this.penguinSquad.group);
 
     // Ultra planar ice reflections (active only on Ultra / Apple Silicon profile)
     this.iceReflections = new IceReflectionLayer(this.surface, this.track);
@@ -3059,6 +3065,19 @@ export class SlopeWorld {
     return this.grinchAmbush.update(dt, elapsedTime, rider);
   }
 
+  public updatePenguinSquad(
+    dt: number,
+    elapsedTime: number,
+    rider: RiderState,
+  ): PenguinSquadEvent | null {
+    if (!this.penguinSquad) return null;
+    return this.penguinSquad.update(dt, elapsedTime, rider);
+  }
+
+  public getPenguinSquad(): PenguinSkiSquad | null {
+    return this.penguinSquad;
+  }
+
   public update(
     dt: number,
     elapsedTime: number,
@@ -3265,9 +3284,12 @@ export class SlopeWorld {
   public prepareForCompile(): () => void {
     const restoreIce = this.iceReflections?.prepareForCompile();
     const restoreTown = this.town?.prepareForCompile?.();
+    const prevPenguins = this.penguinSquad?.group.visible ?? false;
+    if (this.penguinSquad) this.penguinSquad.group.visible = true;
     return () => {
       restoreIce?.();
       restoreTown?.();
+      if (this.penguinSquad) this.penguinSquad.group.visible = prevPenguins;
     };
   }
 
@@ -3292,6 +3314,11 @@ export class SlopeWorld {
       this.group.remove(this.grinchAmbush.group);
       this.grinchAmbush.dispose();
       this.grinchAmbush = null;
+    }
+    if (this.penguinSquad) {
+      this.group.remove(this.penguinSquad.group);
+      this.penguinSquad.dispose();
+      this.penguinSquad = null;
     }
 
     for (const bp of this.burstParticles) {

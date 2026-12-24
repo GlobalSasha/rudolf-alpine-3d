@@ -1278,6 +1278,22 @@ export class Game {
         this.audio.playTreeImpact();
       }
     }
+    const penguinEv = this.activeSlopeWorld.updatePenguinSquad(dt, this.elapsedTime, this.riderState);
+    if (penguinEv) {
+      if (penguinEv.kind === 'entered') {
+        this.audio.playPenguinChirp();
+        this.ui.showToast('Осторожно: пингвины на лыжах!', 2200);
+      } else if (penguinEv.kind === 'bumped') {
+        if (this.riderState.mode === 'ground') bounceSkater(this.riderState);
+        this.audio.playPenguinChirp();
+        this.audio.playSkaterBoing();
+        this.ui.showTrickPopup('Пингвин подрезал! Оп-ля!');
+      } else if (penguinEv.kind === 'dodged') {
+        this.score.addBonusPoints(200);
+        this.audio.playGiftPickup(1.4, true);
+        this.ui.showTrickPopup('Увернулся от пингвинов! +200');
+      }
+    }
     this.activeSlopeWorld.updateFenceStretch(this.riderState.fenceStretch, dt);
     this.snowTrails.update(
       dt,
