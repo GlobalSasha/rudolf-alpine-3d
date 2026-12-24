@@ -537,16 +537,17 @@ export class SlopeWorld {
 
     // 3. Load optional GLB assets from shared cache (zero repeat fetch/parse on track switches!)
     const town = this.track.theme === 'magic_town';
-    const [spruceRoot, propsRoot, wildlifeRoot, penguinsRoot] = await Promise.all([
-      town ? null : SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=8', 'tree'),
+    const [spruceRoot, propsRoot, wildlifeRoot, penguinsRoot, townGlb] = await Promise.all([
+      SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=8', 'tree'),
       SlopeWorld.loadCachedGltf('./assets/props.glb?v=6', 'props'),
       town ? null : SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=3'),
       SlopeWorld.loadCachedGltf('./assets/penguins.glb?v=2'),
+      town ? SlopeWorld.loadCachedGltf('./assets/magic_town.glb?v=1') : null,
     ]);
 
     // 4. Instanced forest + rocks + slalom gates + mountain/ice tunnels + wildlife spectators + piste markers + jump kickers + living resort props + finish arch
     if (town) {
-      this.town = new MagicTownWorld(this.track, this.surface);
+      this.town = new MagicTownWorld(this.track, this.surface, townGlb, spruceRoot);
       this.group.add(this.town.root);
     } else {
       this.buildObstaclesAndForest(spruceRoot, propsRoot);

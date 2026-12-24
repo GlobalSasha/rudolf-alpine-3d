@@ -45,9 +45,23 @@ interface Part {
   pivot?: THREE.Object3D;
 }
 
+interface GlbSubMesh {
+  geo: THREE.BufferGeometry;
+  mat: THREE.Material;
+  local: THREE.Matrix4;
+  tintable: boolean;
+}
+
+interface GlbInstanceItem {
+  local: THREE.Matrix4;
+  tint?: number;
+  pivot?: THREE.Object3D;
+}
+
 interface Batch {
   mesh: THREE.InstancedMesh;
   start: number;
+  span: number;
   moving: { index: number; local: THREE.Matrix4; pivot: THREE.Object3D }[];
 }
 
@@ -57,20 +71,30 @@ interface LocalFrame {
   q: THREE.Quaternion;
 }
 
+const HOUSE_ASSETS = [
+  'House_Fachwerk',
+  'House_TurretManor',
+  'House_SteppedGable',
+  'House_BayMansard',
+] as const;
+
+const SPRUCE_ASSETS = ['Spruce_Tall', 'Spruce_Wide', 'Fir_Silver', 'Pine_Swiss'] as const;
+
 /**
  * «Звёздный Альпбург» — High-altitude fairytale mountain castle cascading through
  * intimate, richly detailed winding Alpine streets, breathtaking cliffside overlooks,
  * a broken stone bridge jump over horse-drawn carriages, a bustling Christmas market
  * with animated pretzel/mulled-wine vendors, a 31m Golden Loop-the-Loop, a clockwork
  * archway jump, and a wide unobstructed Grand Christmas Celebration Square.
- * Built from batched InstancedMeshes with zero PointLights for smooth 60–120 FPS.
+ * Uses GPU-instanced sculpted Blender GLB architecture & Alpine conifers (zero PointLights)
+ * for high visual detail at 60–120 FPS.
  */
 export class MagicTownWorld {
   readonly root = new THREE.Group();
   private readonly boxGeo = new THREE.BoxGeometry();
   private readonly globe = new THREE.SphereGeometry(1, 8, 6);
   private readonly coneGeo = new THREE.ConeGeometry(1, 1, 10);
-  private readonly solid = new THREE.MeshLambertMaterial();
+  private readonly solid = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.06 });
   private readonly light = new THREE.MeshBasicMaterial({ toneMapped: false });
   private readonly haze = new THREE.MeshBasicMaterial({
     transparent: true,
@@ -78,6 +102,8 @@ export class MagicTownWorld {
     depthWrite: false,
   });
   private readonly blocks = new Map<number, Map<Shape, Part[]>>();
+  private readonly glbLibrary = new Map<string, GlbSubMesh[]>();
+  private readonly glbBlocks = new Map<number, Map<GlbSubMesh, GlbInstanceItem[]>>();
   private readonly batches: Batch[] = [];
   private readonly matrix = new THREE.Matrix4();
   private readonly transform = new THREE.Object3D();
@@ -95,12 +121,28 @@ export class MagicTownWorld {
   constructor(
     private readonly track: TrackDefinition,
     private readonly surface: SurfaceSampler,
+    townGlb: THREE.Group | null = null,
+    spruceGlb: THREE.Group | null = null,
   ) {
     this.root.name = 'Звёздный Альпбург';
-    const iz = track.iceZones[0] ?? { zStart: 705, zEnd: 855 };
+    const iz = track.iceZones[0] ?? { zStart: 735, zEnd: 845 };
     this.iceZoneStart = iz.zStart;
     this.iceZoneEnd = iz.zEnd;
     this.iceCenterZ = (iz.zStart + iz.zEnd) * 0.5;
+
+    this.registerGlbTemplates(townGlb, [
+      ...HOUSE_ASSETS,
+      'Castle_Tower',
+      'Market_Pretzel',
+      'Market_Gluhwein',
+      'Vendor_Pretzel',
+      'Vendor_Gluhwein',
+      'Villager_Cheer',
+      'Horse_Carriage',
+      'Grand_ChristmasTree',
+      'Street_Lamp',
+    ]);
+    this.registerGlbTemplates(spruceGlb, [...SPRUCE_ASSETS]);
 
     this.buildSummitCastle();
     this.buildZigzagStreets();
@@ -116,6 +158,67 @@ export class MagicTownWorld {
     this.buildChristmasSquare();
     this.compile();
     this.update(0, { x: 0, y: 0, z: 0 });
+  }
+
+  private registerGlbTemplates(root: THREE.Group | null, names: string[]): void {
+    if (!root) return;
+    root.updateMatrixWorld(true);
+    for (const name of names) {
+      const node = root.getObjectByName(name);
+      if (!node) continue;
+      const invNode = node.matrixWorld.clone().invert();
+      const subs: GlbSubMesh[] = [];
+      node.traverse((child) => {
+        if (!(child instanceof THREE.Mesh) || !child.geometry || !child.material) return;
+        const mat = Array.isArray(child.material) ? child.material[0] : child.material;
+        if (!mat) return;
+        const local = invNode.clone().multiply(child.matrixWorld);
+        const tintable = mat.name === 'WallTint' || mat.name === 'CoatTint';
+        subs.push({ geo: child.geometry, mat, local, tintable });
+      });
+      if (subs.length > 0) this.glbLibrary.set(name, subs);
+    }
+  }
+
+  private placeGlb(
+    assetName: string,
+    position: THREE.Vector3,
+    yaw: number,
+    scale: THREE.Vector3 | number = 1,
+    tintHex?: number,
+  ): boolean {
+    const subs = this.glbLibrary.get(assetName);
+    if (!subs || subs.length === 0) return false;
+
+    const sc = typeof scale === 'number' ? pt(scale, scale, scale) : scale;
+    let pos = position;
+    let rot = new THREE.Quaternion().setFromAxisAngle(pt(0, 1, 0), yaw);
+    if (this.frame && !this.parent) {
+      pos = position.clone().applyQuaternion(this.frame.q).add(this.frame.origin);
+      rot = this.frame.q.clone().multiply(rot);
+    }
+
+    const obj = this.transform;
+    obj.position.copy(pos);
+    obj.quaternion.copy(rot);
+    obj.scale.copy(sc);
+    obj.updateMatrix();
+    const assetMat = obj.matrix.clone();
+
+    const worldZ = this.parent?.position.z ?? pos.z;
+    const start = 450 * Math.floor(worldZ / 450);
+    if (!this.glbBlocks.has(start)) this.glbBlocks.set(start, new Map());
+    const block = this.glbBlocks.get(start)!;
+
+    for (const sub of subs) {
+      if (!block.has(sub)) block.set(sub, []);
+      block.get(sub)!.push({
+        local: assetMat.clone().multiply(sub.local),
+        tint: sub.tintable ? tintHex : undefined,
+        pivot: this.parent,
+      });
+    }
+    return true;
   }
 
   private sampleCenter(z: number) {
@@ -314,10 +417,39 @@ export class MagicTownWorld {
         if (moving.length) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.frustumCulled = false;
         this.root.add(mesh);
-        this.batches.push({ mesh, start, moving });
+        this.batches.push({ mesh, start, span: 220, moving });
       }
     }
     this.blocks.clear();
+
+    // Compile all GPU-instanced sculpted Blender GLB assets (houses, towers, stalls, vendors, trees, carriages)
+    for (const [start, block] of this.glbBlocks) {
+      for (const [sub, items] of block) {
+        const mesh = new THREE.InstancedMesh(sub.geo, sub.mat, items.length);
+        const moving: Batch['moving'] = [];
+        let hasTint = false;
+        items.forEach(({ local, tint, pivot }, index) => {
+          if (pivot) {
+            moving.push({ index, local, pivot });
+            mesh.setMatrixAt(index, this.matrix.multiplyMatrices(pivot.matrix, local));
+          } else {
+            mesh.setMatrixAt(index, local);
+          }
+          if (sub.tintable) {
+            hasTint = true;
+            mesh.setColorAt(index, color.setHex(tint ?? 0xf2e8dc));
+          }
+        });
+        if (hasTint && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        if (moving.length) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.castShadow = sub.mat.name !== 'WindowGold' && sub.mat.name !== 'WindowIvory';
+        mesh.receiveShadow = true;
+        mesh.frustumCulled = false;
+        this.root.add(mesh);
+        this.batches.push({ mesh, start, span: 450, moving });
+      }
+    }
+    this.glbBlocks.clear();
   }
 
   /** Temporarily unhide every instanced batch so WebGL/Metal compiles all shaders up front. */
@@ -339,8 +471,8 @@ export class MagicTownWorld {
       actor.animate(this.time);
       actor.pivot.updateMatrix();
     }
-    for (const { mesh, start, moving } of this.batches) {
-      mesh.visible = start + 220 > rider.z - 90 && start < rider.z + 520;
+    for (const { mesh, start, span, moving } of this.batches) {
+      mesh.visible = start + span > rider.z - 90 && start < rider.z + 520;
       if (!mesh.visible || !moving.length) continue;
       for (const part of moving) {
         mesh.setMatrixAt(part.index, this.matrix.multiplyMatrices(part.pivot.matrix, part.local));
@@ -374,6 +506,7 @@ export class MagicTownWorld {
   // ---------------------------------------------------------------------------
 
   private buildVillagerParts(coat: number, hat: number, armsUp = false, holdingGift = false) {
+    if (this.placeGlb('Villager_Cheer', pt(0, 0, 0), 0, 1.0, coat)) return;
     this.box(TIMBER, -0.15, 0.24, 0, 0.16, 0.48, 0.22);
     this.box(TIMBER, 0.15, 0.24, 0, 0.16, 0.48, 0.22);
     this.cone(coat, 0, 0.92, 0, 0.42, 0.96);
@@ -398,6 +531,7 @@ export class MagicTownWorld {
 
   /** Cozy market vendor standing behind pretzel / Glühwein counter waving a pretzel or ladle! */
   private buildVendorParts(coat: number, hat: number, sellsPretzels: boolean) {
+    if (this.placeGlb(sellsPretzels ? 'Vendor_Pretzel' : 'Vendor_Gluhwein', pt(0, 0, 0), 0, 1.0)) return;
     // Torso + warm white shopkeeper apron
     this.cone(coat, 0, 0.96, 0, 0.46, 1.08);
     this.box(SNOW, 0, 0.88, 0.26, 0.5, 0.86, 0.18);
@@ -426,6 +560,7 @@ export class MagicTownWorld {
 
   /** Sculpted horse-drawn winter Alpine carriage / sleigh (faces +X along cross-street!) */
   private buildHorseCarriageParts(horseColor: number, coachColor: number) {
+    if (this.placeGlb('Horse_Carriage', pt(0, 0, 0), 0, 1.0)) return;
     // 1. Twin trotting horses leading the carriage along +X
     for (const hz of [-0.72, 0.72]) {
       // Horse torso, chest, arched neck & sculpted head
@@ -489,6 +624,23 @@ export class MagicTownWorld {
 
   private snowPine(x: number, z: number, scale = 1, festive = false, yOverride?: number) {
     const y = yOverride ?? this.height(x, z);
+    const assetIdx = Math.abs(Math.round(x * 7 + z * 13)) % SPRUCE_ASSETS.length;
+    const assetName = SPRUCE_ASSETS[assetIdx]!;
+    const yaw = ((x * 0.37 + z * 0.19) % TAU);
+    if (this.placeGlb(assetName, pt(x, y - 0.15, z), yaw, scale * 1.12)) {
+      if (festive) {
+        // Tuck shimmering holiday bulbs snugly onto sculpted Alpine spruce boughs
+        for (let t = 0; t < 4; t++) {
+          const r = (1.85 - t * 0.38) * scale;
+          const ty = y + (2.4 + t * 1.95) * scale;
+          for (let b = 0; b < 5; b++) {
+            const a = (b * TAU) / 5 + t * 0.65;
+            this.ball(LIGHTS[(b + t) % 4], x + Math.cos(a) * r, ty, z + Math.sin(a) * r, 0.16 * scale);
+          }
+        }
+      }
+      return;
+    }
     this.box(TIMBER, x, y + 1.2 * scale, z, 0.75 * scale, 2.8 * scale, 0.75 * scale);
     for (let t = 0; t < 4; t++) {
       const r = (3.1 - t * 0.58) * scale;
@@ -511,7 +663,8 @@ export class MagicTownWorld {
     }
   }
 
-  private lampAt(p: THREE.Vector3, candyCane = false) {
+  private lampAt(p: THREE.Vector3, candyCane = false, faceYaw = 0) {
+    if (!candyCane && this.placeGlb('Street_Lamp', p, faceYaw, 1.05)) return;
     this.box(DARK_STONE, p.x, p.y + 0.45, p.z, 0.62, 1.0, 0.62);
     this.box(candyCane ? RED : SLATE, p.x, p.y + 2.4, p.z, 0.24, 4.6, 0.24);
     if (candyCane) {
@@ -555,6 +708,9 @@ export class MagicTownWorld {
     spireH: number,
     roofCol = SLATE,
   ) {
+    const sx = radius / 3.35;
+    const sy = (shaftH + spireH) / 34.5;
+    if (this.placeGlb('Castle_Tower', pt(lx, ly, lz), (lx + lz) * 0.25, pt(sx, sy, sx))) return;
     this.box(DARK_STONE, lx, ly - 9, lz, radius * 2.1, 20, radius * 2.1);
     this.box(WARM_STONE, lx, ly + shaftH * 0.5, lz, radius * 1.85, shaftH, radius * 1.85);
     this.box(DARK_STONE, lx, ly + shaftH + 0.6, lz, radius * 2.15, 1.3, radius * 2.15);
@@ -672,6 +828,37 @@ export class MagicTownWorld {
     tier: number,
     whimsical = false,
   ) {
+    const houseAsset = HOUSE_ASSETS[(idx + (whimsical ? 1 : 0)) % HOUSE_ASSETS.length]!;
+    const tint = FACADE_PALETTE[(idx + tier * 2) % FACADE_PALETTE.length]!;
+    const faceStreetYaw = yaw - side * Math.PI * 0.5;
+    const scaleX = 1.02 + (idx % 3) * 0.10;
+    const scaleY = (tier === 0 ? 1.04 : 0.98) + (idx % 4) * 0.09;
+    const scaleZ = 1.0 + ((idx + 1) % 3) * 0.08;
+    if (this.placeGlb(houseAsset, pos, faceStreetYaw, pt(scaleX, scaleY, scaleZ), tint)) {
+      // Gentle rising chimney smoke on select street-level Blender townhouses
+      if (tier === 0 && idx % 3 === 0) {
+        const chimWorld = pos.clone().add(pt(0, 15.6 * scaleY, 0));
+        for (let k = 0; k < 2; k++) {
+          this.actor(
+            chimWorld.x,
+            chimWorld.y,
+            chimWorld.z,
+            (p, t) => {
+              const u = (t * 0.22 + k * 0.5 + idx * 0.13) % 1;
+              p.position.set(
+                chimWorld.x + u * u * 3.2,
+                chimWorld.y + u * 6.5,
+                chimWorld.z + u * 1.4,
+              );
+              p.scale.setScalar(0.45 + Math.sin(u * Math.PI) * 0.9);
+            },
+            () => this.add('smoke', SNOW, pt(0, 0, 0), pt(1, 1.2, 1)),
+          );
+        }
+      }
+      return;
+    }
+
     const style = whimsical ? (idx % 3 === 0 ? 4 : idx % 3 === 1 ? 2 : 3) : idx % 5;
     // Taller, narrower European medieval townhouse footprints tucked tightly along the street!
     const w = 9.0 + (idx % 3) * 1.8;
@@ -911,7 +1098,7 @@ export class MagicTownWorld {
         // Warm streetlamps along urban curbs (not blocking special gaps or cliff parapet)
         if (!inIce && !openVistaSide && !inSpecialGap && idx % 2 === 0) {
           const lp = this.streetPos(z, side * (w + 1.45), 0);
-          this.lampAt(lp, whimsical && idx % 4 === 0);
+          this.lampAt(lp, whimsical && idx % 4 === 0, yaw - side * Math.PI * 0.5);
         }
         idx++;
       }
@@ -1310,61 +1497,64 @@ export class MagicTownWorld {
     const sellsPretzels = idx % 2 === 0;
     const awningCol = sellsPretzels ? RED : PINE;
     const q = new THREE.Quaternion().setFromAxisAngle(pt(0, 1, 0), yaw);
+    const faceStreetYaw = yaw - side * Math.PI * 0.5;
 
-    this.withFrame(p, yaw, () => {
-      // Rear wooden wall + timber counter facing the street (-side)
-      this.box(DARK_TIMBER, side * 1.9, 2.2, 0, 0.32, 4.4, 8.4);
-      this.box(TIMBER, -side * 0.85, 0.95, 0, 2.4, 1.9, 8.2);
-      // Warm glowing counter ledge + snow trim
-      this.box(0xc88a4b, -side * 1.1, 1.96, 0, 2.7, 0.2, 8.4);
-      this.box(SNOW, side * 1.9, 4.5, 0, 0.55, 0.24, 8.6);
-      // Corner awning posts
-      for (const dz of [-3.9, 3.9]) {
-        this.box(DARK_TIMBER, -side * 1.95, 2.75, dz, 0.26, 3.4, 0.26);
-        this.box(DARK_TIMBER, side * 1.95, 3.0, dz, 0.26, 4.2, 0.26);
-      }
-      // Striped festive canopy roof + glowing string bulbs
-      for (let j = -3; j <= 3; j++) {
-        this.box(
-          j % 2 === 0 ? awningCol : SNOW,
-          0,
-          4.85,
-          j * 1.28,
-          5.6,
-          0.34,
-          1.25,
-          false,
-          side * 0.16,
-        );
-        this.ball(GOLD, -side * 2.55, 4.15, j * 1.28, 0.16);
-      }
-      // Hanging overhead signboard
-      this.box(GOLD, -side * 2.35, 3.72, 0, 0.18, 0.68, 3.4, true);
+    const placedGlbStall = this.placeGlb(
+      sellsPretzels ? 'Market_Pretzel' : 'Market_Gluhwein',
+      p,
+      faceStreetYaw,
+      1.06,
+    );
 
-      // Goods on display: steaming copper Glühwein kettle + mugs OR golden pretzel racks!
-      if (sellsPretzels) {
-        for (const pz of [-2.4, -1.2, 1.4, 2.5]) {
-          this.box(TIMBER, -side * 1.6, 2.55, pz, 0.16, 1.1, 0.16);
-          this.ball(0xd98a2b, -side * 1.6, 2.85, pz, 0.34, false, 0.26, 0.12);
-          this.ball(GOLD, -side * 1.68, 2.5, pz, 0.22, false, 0.18, 0.12);
+    if (!placedGlbStall) {
+      this.withFrame(p, yaw, () => {
+        // Rear wooden wall + timber counter facing the street (-side)
+        this.box(DARK_TIMBER, side * 1.9, 2.2, 0, 0.32, 4.4, 8.4);
+        this.box(TIMBER, -side * 0.85, 0.95, 0, 2.4, 1.9, 8.2);
+        this.box(0xc88a4b, -side * 1.1, 1.96, 0, 2.7, 0.2, 8.4);
+        this.box(SNOW, side * 1.9, 4.5, 0, 0.55, 0.24, 8.6);
+        for (const dz of [-3.9, 3.9]) {
+          this.box(DARK_TIMBER, -side * 1.95, 2.75, dz, 0.26, 3.4, 0.26);
+          this.box(DARK_TIMBER, side * 1.95, 3.0, dz, 0.26, 4.2, 0.26);
         }
-        this.box(0xb56b30, -side * 1.4, 2.25, 0, 0.9, 0.45, 1.4);
-      } else {
-        // Gleaming copper mulled-wine cauldron + glowing ceramic mugs
-        this.ball(0xc96d32, -side * 1.15, 2.52, -1.6, 0.65, false, 0.56, 0.65);
-        this.box(GOLD, -side * 1.15, 2.95, -1.6, 0.95, 0.12, 0.95, true);
-        for (const mz of [0.8, 1.6, 2.4]) {
-          this.box(BURGUNDY, -side * 1.65, 2.24, mz, 0.32, 0.4, 0.32);
-          this.ball(IVORY, -side * 1.65, 2.52, mz, 0.12);
+        for (let j = -3; j <= 3; j++) {
+          this.box(
+            j % 2 === 0 ? awningCol : SNOW,
+            0,
+            4.85,
+            j * 1.28,
+            5.6,
+            0.34,
+            1.25,
+            false,
+            side * 0.16,
+          );
+          this.ball(GOLD, -side * 2.55, 4.15, j * 1.28, 0.16);
         }
-      }
-    });
+        this.box(GOLD, -side * 2.35, 3.72, 0, 0.18, 0.68, 3.4, true);
 
-    // Animated Vendor standing right behind the counter welcoming Rudolf!
-    const vendorWorld = pt(side * 0.65, 0.55, 0).applyQuaternion(q).add(p);
+        if (sellsPretzels) {
+          for (const pz of [-2.4, -1.2, 1.4, 2.5]) {
+            this.box(TIMBER, -side * 1.6, 2.55, pz, 0.16, 1.1, 0.16);
+            this.ball(0xd98a2b, -side * 1.6, 2.85, pz, 0.34, false, 0.26, 0.12);
+            this.ball(GOLD, -side * 1.68, 2.5, pz, 0.22, false, 0.18, 0.12);
+          }
+          this.box(0xb56b30, -side * 1.4, 2.25, 0, 0.9, 0.45, 1.4);
+        } else {
+          this.ball(0xc96d32, -side * 1.15, 2.52, -1.6, 0.65, false, 0.56, 0.65);
+          this.box(GOLD, -side * 1.15, 2.95, -1.6, 0.95, 0.12, 0.95, true);
+          for (const mz of [0.8, 1.6, 2.4]) {
+            this.box(BURGUNDY, -side * 1.65, 2.24, mz, 0.32, 0.4, 0.32);
+            this.ball(IVORY, -side * 1.65, 2.52, mz, 0.12);
+          }
+        }
+      });
+    }
+
+    // Animated Vendor standing proudly behind the counter welcoming Rudolf!
+    const vendorWorld = pt(side * 0.52, 0.88, 0).applyQuaternion(q).add(p);
     const coat = COAT_PALETTE[(idx + 1) % COAT_PALETTE.length]!;
     const hat = HAT_PALETTE[(idx + 2) % HAT_PALETTE.length]!;
-    const faceStreetYaw = yaw - side * Math.PI * 0.5;
     this.actor(
       vendorWorld.x,
       vendorWorld.y,
@@ -1703,28 +1893,30 @@ export class MagicTownWorld {
     const sqX = this.centerX(sqZ);
     const sqY = this.height(sqX, sqZ);
 
-    // 1. COLOSSAL 28-meter Centerpiece Christmas Tree
-    this.box(TIMBER, sqX, sqY + 2.2, sqZ, 3.2, 6.5, 3.2);
-    for (let tier = 0; tier < 8; tier++) {
-      const r = 9.2 - tier * 1.02;
-      const h = 7.4 - tier * 0.32;
-      const ty = sqY + 6.4 + tier * 2.85;
-      this.cone(PINE, sqX, ty, sqZ, r, h);
-      this.cone(SNOW, sqX, ty + 0.6, sqZ, r * 0.9, h * 0.88);
-      const bulbs = Math.max(10, 30 - tier * 2);
-      for (let b = 0; b < bulbs; b++) {
-        const a = (b * TAU) / bulbs + tier * 0.35;
-        const ringY = ty - h * 0.34 + Math.sin(a * 4) * 0.24;
-        this.ball(
-          LIGHTS[(b + tier) % 4],
-          sqX + Math.cos(a) * r * 0.86,
-          ringY,
-          sqZ + Math.sin(a) * r * 0.86,
-          0.32,
-        );
+    // 1. COLOSSAL 30-meter Sculpted Multi-Bough Centerpiece Christmas Tree!
+    if (!this.placeGlb('Grand_ChristmasTree', pt(sqX, sqY, sqZ), 0, 1.0)) {
+      this.box(TIMBER, sqX, sqY + 2.2, sqZ, 3.2, 6.5, 3.2);
+      for (let tier = 0; tier < 8; tier++) {
+        const r = 9.2 - tier * 1.02;
+        const h = 7.4 - tier * 0.32;
+        const ty = sqY + 6.4 + tier * 2.85;
+        this.cone(PINE, sqX, ty, sqZ, r, h);
+        this.cone(SNOW, sqX, ty + 0.6, sqZ, r * 0.9, h * 0.88);
+        const bulbs = Math.max(10, 30 - tier * 2);
+        for (let b = 0; b < bulbs; b++) {
+          const a = (b * TAU) / bulbs + tier * 0.35;
+          const ringY = ty - h * 0.34 + Math.sin(a * 4) * 0.24;
+          this.ball(
+            LIGHTS[(b + tier) % 4],
+            sqX + Math.cos(a) * r * 0.86,
+            ringY,
+            sqZ + Math.sin(a) * r * 0.86,
+            0.32,
+          );
+        }
       }
+      this.star(sqX, sqY + 30.8, sqZ, 3.4);
     }
-    this.star(sqX, sqY + 30.8, sqZ, 3.4);
 
     // Giant wrapped gift boxes piled around the Christmas Tree base
     for (let g = 0; g < 16; g++) {
