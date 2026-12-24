@@ -542,7 +542,7 @@ export class SlopeWorld {
       SlopeWorld.loadCachedGltf('./assets/props.glb?v=6', 'props'),
       town ? null : SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=3'),
       SlopeWorld.loadCachedGltf('./assets/penguins.glb?v=2'),
-      town ? SlopeWorld.loadCachedGltf('./assets/magic_town.glb?v=1') : null,
+      town ? SlopeWorld.loadCachedGltf('./assets/magic_town.glb?v=2') : null,
     ]);
 
     // 4. Instanced forest + rocks + slalom gates + mountain/ice tunnels + wildlife spectators + piste markers + jump kickers + living resort props + finish arch

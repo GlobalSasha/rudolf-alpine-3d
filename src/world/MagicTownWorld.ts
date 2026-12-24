@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SurfaceSampler, TrackDefinition, Vec3 } from '../core/Contracts';
 import { sampleLoop } from './LoopPath';
 
@@ -59,7 +60,7 @@ interface GlbInstanceItem {
 }
 
 interface Batch {
-  mesh: THREE.InstancedMesh;
+  mesh: THREE.Mesh;
   start: number;
   span: number;
   moving: { index: number; local: THREE.Matrix4; pivot: THREE.Object3D }[];
@@ -71,12 +72,10 @@ interface LocalFrame {
   q: THREE.Quaternion;
 }
 
-const HOUSE_ASSETS = [
-  'House_Fachwerk',
-  'House_TurretManor',
-  'House_SteppedGable',
-  'House_BayMansard',
-] as const;
+const HOUSE_ASSETS = Array.from(
+  { length: 24 },
+  (_, i) => `House_${String(i).padStart(2, '0')}`,
+);
 
 const SPRUCE_ASSETS = ['Spruce_Tall', 'Spruce_Wide', 'Fir_Silver', 'Pine_Swiss'] as const;
 
@@ -104,6 +103,8 @@ export class MagicTownWorld {
   private readonly blocks = new Map<number, Map<Shape, Part[]>>();
   private readonly glbLibrary = new Map<string, GlbSubMesh[]>();
   private readonly glbBlocks = new Map<number, Map<GlbSubMesh, GlbInstanceItem[]>>();
+  private readonly ownedGeos: THREE.BufferGeometry[] = [];
+  private readonly ownedMats: THREE.Material[] = [];
   private readonly batches: Batch[] = [];
   private readonly matrix = new THREE.Matrix4();
   private readonly transform = new THREE.Object3D();
@@ -422,31 +423,111 @@ export class MagicTownWorld {
     }
     this.blocks.clear();
 
-    // Compile all GPU-instanced sculpted Blender GLB assets (houses, towers, stalls, vendors, trees, carriages)
+    // Compile GLB assets:
+    //  - Static meshes (all 24 house styles, towers, stalls, lamps, spruces, Christmas tree)
+    //    are merged by material per 450m chunk -> ~25 draw calls total even with 24 distinct styles!
+    //  - Animated actors (villagers, vendors, horse carriages) use GPU InstancedMesh.
+    const tintedMats = new Map<THREE.Material, THREE.Material>();
+    const getTintedMat = (base: THREE.Material) => {
+      let cloned = tintedMats.get(base);
+      if (!cloned) {
+        cloned = base.clone();
+        (cloned as THREE.MeshStandardMaterial).vertexColors = true;
+        this.ownedMats.push(cloned);
+        tintedMats.set(base, cloned);
+      }
+      return cloned;
+    };
+
     for (const [start, block] of this.glbBlocks) {
+      const staticByMat = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; castShadow: boolean }>();
+
       for (const [sub, items] of block) {
-        const mesh = new THREE.InstancedMesh(sub.geo, sub.mat, items.length);
-        const moving: Batch['moving'] = [];
-        let hasTint = false;
-        items.forEach(({ local, tint, pivot }, index) => {
-          if (pivot) {
-            moving.push({ index, local, pivot });
-            mesh.setMatrixAt(index, this.matrix.multiplyMatrices(pivot.matrix, local));
-          } else {
-            mesh.setMatrixAt(index, local);
+        const staticItems: GlbInstanceItem[] = [];
+        const movingItems: GlbInstanceItem[] = [];
+        for (const it of items) {
+          if (it.pivot) movingItems.push(it);
+          else staticItems.push(it);
+        }
+
+        if (staticItems.length > 0) {
+          const matKey = sub.tintable ? getTintedMat(sub.mat) : sub.mat;
+          const stdMat = sub.mat as THREE.MeshStandardMaterial;
+          const needsUv = Boolean(stdMat.map || stdMat.normalMap || stdMat.roughnessMap || stdMat.metalnessMap);
+          let bucket = staticByMat.get(matKey);
+          if (!bucket) {
+            bucket = {
+              geos: [],
+              castShadow: sub.mat.name !== 'WindowGold' && sub.mat.name !== 'WindowIvory',
+            };
+            staticByMat.set(matKey, bucket);
           }
-          if (sub.tintable) {
-            hasTint = true;
-            mesh.setColorAt(index, color.setHex(tint ?? 0xf2e8dc));
+
+          for (const { local, tint } of staticItems) {
+            const g = sub.geo.index ? sub.geo.toNonIndexed() : sub.geo.clone();
+            g.applyMatrix4(local);
+            // Keep uniform attribute set so mergeGeometries never fails across different house assets
+            const posAttr = g.getAttribute('position');
+            if (!posAttr) {
+              g.dispose();
+              continue;
+            }
+            if (!g.getAttribute('normal')) g.computeVertexNormals();
+            for (const key of Object.keys(g.attributes)) {
+              if (key !== 'position' && key !== 'normal' && !(needsUv && key === 'uv')) {
+                g.deleteAttribute(key);
+              }
+            }
+            if (needsUv && !g.getAttribute('uv')) {
+              g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(posAttr.count * 2), 2));
+            }
+            if (sub.tintable) {
+              color.setHex(tint ?? 0xf2e8dc);
+              const cols = new Float32Array(posAttr.count * 3);
+              for (let k = 0; k < posAttr.count; k++) {
+                cols[k * 3] = color.r;
+                cols[k * 3 + 1] = color.g;
+                cols[k * 3 + 2] = color.b;
+              }
+              g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+            }
+            bucket.geos.push(g);
           }
-        });
-        if (hasTint && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-        if (moving.length) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        mesh.castShadow = sub.mat.name !== 'WindowGold' && sub.mat.name !== 'WindowIvory';
+        }
+
+        if (movingItems.length > 0) {
+          const mesh = new THREE.InstancedMesh(sub.geo, sub.mat, movingItems.length);
+          const moving: Batch['moving'] = [];
+          let hasTint = false;
+          movingItems.forEach(({ local, tint, pivot }, index) => {
+            moving.push({ index, local, pivot: pivot! });
+            mesh.setMatrixAt(index, this.matrix.multiplyMatrices(pivot!.matrix, local));
+            if (sub.tintable) {
+              hasTint = true;
+              mesh.setColorAt(index, color.setHex(tint ?? 0xf2e8dc));
+            }
+          });
+          if (hasTint && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+          mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          mesh.castShadow = sub.mat.name !== 'WindowGold' && sub.mat.name !== 'WindowIvory';
+          mesh.receiveShadow = true;
+          mesh.frustumCulled = false;
+          this.root.add(mesh);
+          this.batches.push({ mesh, start, span: 450, moving });
+        }
+      }
+
+      for (const [mat, { geos, castShadow }] of staticByMat) {
+        const merged = mergeGeometries(geos, false);
+        for (const g of geos) g.dispose();
+        if (!merged) continue;
+        this.ownedGeos.push(merged);
+        const mesh = new THREE.Mesh(merged, mat);
+        mesh.castShadow = castShadow;
         mesh.receiveShadow = true;
         mesh.frustumCulled = false;
         this.root.add(mesh);
-        this.batches.push({ mesh, start, span: 450, moving });
+        this.batches.push({ mesh, start, span: 450, moving: [] });
       }
     }
     this.glbBlocks.clear();
@@ -473,7 +554,7 @@ export class MagicTownWorld {
     }
     for (const { mesh, start, span, moving } of this.batches) {
       mesh.visible = start + span > rider.z - 90 && start < rider.z + 520;
-      if (!mesh.visible || !moving.length) continue;
+      if (!mesh.visible || !moving.length || !(mesh instanceof THREE.InstancedMesh)) continue;
       for (const part of moving) {
         mesh.setMatrixAt(part.index, this.matrix.multiplyMatrices(part.pivot.matrix, part.local));
       }
@@ -494,10 +575,15 @@ export class MagicTownWorld {
   dispose() {
     this.root.removeFromParent();
     this.root.clear();
-    for (const { mesh } of this.batches) mesh.dispose();
+    for (const { mesh } of this.batches) {
+      if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
+    }
+    for (const g of this.ownedGeos) g.dispose();
+    for (const m of this.ownedMats) m.dispose();
     for (const res of [this.boxGeo, this.globe, this.coneGeo, this.solid, this.light, this.haze]) {
       res.dispose();
     }
+    this.ownedGeos.length = this.ownedMats.length = 0;
     this.actors.length = this.batches.length = this.skaters.length = 0;
   }
 
@@ -828,12 +914,14 @@ export class MagicTownWorld {
     tier: number,
     whimsical = false,
   ) {
-    const houseAsset = HOUSE_ASSETS[(idx + (whimsical ? 1 : 0)) % HOUSE_ASSETS.length]!;
-    const tint = FACADE_PALETTE[(idx + tier * 2) % FACADE_PALETTE.length]!;
+    // Coprime stride (7) across all 24 distinct architectural styles guarantees zero adjacent repeats!
+    const styleSlot = Math.abs(idx * 7 + tier * 5 + (whimsical ? 11 : 0)) % HOUSE_ASSETS.length;
+    const houseAsset = HOUSE_ASSETS[styleSlot]!;
+    const tint = FACADE_PALETTE[(idx + tier * 2 + styleSlot) % FACADE_PALETTE.length]!;
     const faceStreetYaw = yaw - side * Math.PI * 0.5;
-    const scaleX = 1.02 + (idx % 3) * 0.10;
-    const scaleY = (tier === 0 ? 1.04 : 0.98) + (idx % 4) * 0.09;
-    const scaleZ = 1.0 + ((idx + 1) % 3) * 0.08;
+    const scaleX = 0.98 + (idx % 3) * 0.09;
+    const scaleY = (tier === 0 ? 1.02 : 0.96) + (idx % 4) * 0.08;
+    const scaleZ = 0.98 + ((idx + 1) % 3) * 0.07;
     if (this.placeGlb(houseAsset, pos, faceStreetYaw, pt(scaleX, scaleY, scaleZ), tint)) {
       // Gentle rising chimney smoke on select street-level Blender townhouses
       if (tier === 0 && idx % 3 === 0) {

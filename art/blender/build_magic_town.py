@@ -65,7 +65,7 @@ def add_box(parent, name, pos, size, mat, bevel=0.04, rot=(0, 0, 0), smooth=Fals
         gltf_pos(*pos),
         b_rot(*rot),
         bevel=bevel,
-        segments=2,
+        segments=1,
         mat=mat,
         parent=parent,
         smooth=smooth,
@@ -332,7 +332,7 @@ def make_materials():
 # 1. House_Fachwerk: Tall Medieval Half-Timbered Alpine Guildhouse (+Z front)
 # ---------------------------------------------------------------------------
 def build_house_fachwerk(M):
-    root = make_empty("House_Fachwerk")
+    root = make_empty("House_00")
     w, d = 9.0, 8.4
     # Deep mountain plinth + rusticated ground floor stone arcade (y = 0..3.6)
     add_box(root, "Plinth", (0, -6.5, 0), (w + 0.8, 13.4, d + 0.8), M['stone_dark'], bevel=0.06)
@@ -405,7 +405,7 @@ def build_house_fachwerk(M):
 # 2. House_TurretManor: Fairytale Townhouse with Smooth Cylindrical Spire Tower
 # ---------------------------------------------------------------------------
 def build_house_turret_manor(M):
-    root = make_empty("House_TurretManor")
+    root = make_empty("House_01")
     w, d = 9.2, 8.6
     zf = d * 0.5
     add_box(root, "Plinth", (0, -6.5, 0), (w + 0.8, 13.4, d + 0.8), M['stone_dark'], bevel=0.06)
@@ -454,7 +454,7 @@ def build_house_turret_manor(M):
 # 3. House_SteppedGable: Bavarian Crow-Stepped Gable Bakery / Clockshop
 # ---------------------------------------------------------------------------
 def build_house_stepped_gable(M):
-    root = make_empty("House_SteppedGable")
+    root = make_empty("House_02")
     w, d = 8.8, 8.4
     zf = d * 0.5
     add_box(root, "Plinth", (0, -6.5, 0), (w + 0.8, 13.4, d + 0.8), M['stone_dark'], bevel=0.06)
@@ -505,7 +505,7 @@ def build_house_stepped_gable(M):
 # 4. House_BayMansard: Baroque Mansard House with Hexagonal Protruding Erker
 # ---------------------------------------------------------------------------
 def build_house_bay_mansard(M):
-    root = make_empty("House_BayMansard")
+    root = make_empty("House_03")
     w, d = 9.4, 8.6
     zf = d * 0.5
     add_box(root, "Plinth", (0, -6.5, 0), (w + 0.8, 13.4, d + 0.8), M['stone_dark'], bevel=0.06)
@@ -921,13 +921,29 @@ def build_street_lamp(M):
 
 
 def main():
+    from magic_town_houses24 import build_extra_20_houses
+
     clear_scene()
     M = make_materials()
 
+    # 24 genuinely distinct medieval Alpine & fairytale house styles (House_00 .. House_23)
     build_house_fachwerk(M)
     build_house_turret_manor(M)
     build_house_stepped_gable(M)
     build_house_bay_mansard(M)
+    build_extra_20_houses(M, {
+        'make_empty': make_empty,
+        'add_box': add_box,
+        'add_oval': add_oval,
+        'add_cyl': add_cyl,
+        'add_curve': add_curve,
+        'add_lathe': add_lathe,
+        'add_curved_gable_roof': add_curved_gable_roof,
+        'add_gable_triangle': add_gable_triangle,
+        'add_arched_window': add_arched_window,
+        'merge': merge_children_by_material,
+    })
+
     build_castle_tower(M)
     build_market_stall("Market_Pretzel", M, sells_pretzels=True)
     build_market_stall("Market_Gluhwein", M, sells_pretzels=False)
