@@ -48,6 +48,43 @@ const SHADOW_HALF_EXTENT = 58;
 const SHADOW_SUN_DISTANCE = 115;
 const SHADOW_FORWARD_BIAS_OUTSIDE = 22;
 
+/**
+ * Exact chalet exterior shell & covered front porch bounds (matching art/blender/build_chalet.py)
+ * with a small exterior buffer so snow/blizzard flakes never enter the 1st floor, stairs, 2nd floor loft,
+ * rafters, window mullions, or covered wooden porch while still falling visibly outside every window.
+ */
+export const CHALET_SNOW_EXCLUSION = {
+  halfX: 7.85,
+  minZ: -6.9,
+  maxZ: 6.9,
+  minY: -0.5,
+  ridgeY: 8.25,
+  roofSlope: 0.32,
+  porchHalfX: 2.95,
+  porchMinZ: -9.25,
+  porchMaxZ: -6.5,
+  porchMaxY: 3.55,
+} as const;
+
+export function isInsideChaletSnowExclusion(x: number, y: number, z: number): boolean {
+  const b = CHALET_SNOW_EXCLUSION;
+  const ax = Math.abs(x);
+  const insideMainShell =
+    ax <= b.halfX &&
+    z >= b.minZ &&
+    z <= b.maxZ &&
+    y >= b.minY &&
+    y <= b.ridgeY - b.roofSlope * ax;
+  if (insideMainShell) return true;
+  return (
+    ax <= b.porchHalfX &&
+    z >= b.porchMinZ &&
+    z <= b.porchMaxZ &&
+    y >= b.minY &&
+    y <= b.porchMaxY
+  );
+}
+
 const SNOW_PARTICLES_VERT = /* glsl */ `
 attribute vec3 aSeed;
 attribute float aSize;
@@ -77,13 +114,21 @@ void main() {
   vec3 rel = mod(pos - uFocusPos + halfBox, uBoxSize) - halfBox;
   vec3 worldPos = uFocusPos + rel;
 
-  // CRITICAL: Exclude Chalet interior bounding box
-  // x in [-5.2, 5.2], y in [-0.5, 5.5], z in [-4.2, 4.2]
-  bool insideChalet =
-    uChaletExclude > 0.5 &&
-    worldPos.x >= -5.2 && worldPos.x <= 5.2 &&
-    worldPos.y >= -0.5 && worldPos.y <= 5.5 &&
-    worldPos.z >= -4.2 && worldPos.z <= 4.2;
+  // Exclude full 2-story Chalet gable shell + covered front porch so snow/blizzard ONLY falls outdoors
+  float absX = abs(worldPos.x);
+  bool insideMainShell =
+    absX <= ${CHALET_SNOW_EXCLUSION.halfX.toFixed(2)} &&
+    worldPos.z >= ${CHALET_SNOW_EXCLUSION.minZ.toFixed(2)} &&
+    worldPos.z <= ${CHALET_SNOW_EXCLUSION.maxZ.toFixed(2)} &&
+    worldPos.y >= ${CHALET_SNOW_EXCLUSION.minY.toFixed(2)} &&
+    worldPos.y <= (${CHALET_SNOW_EXCLUSION.ridgeY.toFixed(2)} - ${CHALET_SNOW_EXCLUSION.roofSlope.toFixed(2)} * absX);
+  bool insidePorch =
+    absX <= ${CHALET_SNOW_EXCLUSION.porchHalfX.toFixed(2)} &&
+    worldPos.z >= ${CHALET_SNOW_EXCLUSION.porchMinZ.toFixed(2)} &&
+    worldPos.z <= ${CHALET_SNOW_EXCLUSION.porchMaxZ.toFixed(2)} &&
+    worldPos.y >= ${CHALET_SNOW_EXCLUSION.minY.toFixed(2)} &&
+    worldPos.y <= ${CHALET_SNOW_EXCLUSION.porchMaxY.toFixed(2)};
+  bool insideChalet = uChaletExclude > 0.5 && (insideMainShell || insidePorch);
 
   // Density gate so light sun flurries show fewer flakes than snow/blizzard
   float activeGate = step(aSeed.x, clamp(uSnowfall * 1.05, 0.0, 1.0));
@@ -334,9 +379,7 @@ export class WeatherSystem {
     // Inside chalet interior -> 0m bias (symmetric ±58m); outside / on slope -> +22m along +Z (~80m down-slope coverage)
     const isInsideChalet =
       this.chaletExclusionEnabled &&
-      focusPos.x >= -7.0 && focusPos.x <= 7.0 &&
-      focusPos.y >= -1.0 && focusPos.y <= 7.0 &&
-      focusPos.z >= -6.8 && focusPos.z <= 7.0;
+      isInsideChaletSnowExclusion(focusPos.x, focusPos.y, focusPos.z);
     const forwardBiasZ = isInsideChalet ? 0 : SHADOW_FORWARD_BIAS_OUTSIDE;
 
     // Light-space orthonormal basis matching DirectionalLight shadow camera (lookAt with world up)
