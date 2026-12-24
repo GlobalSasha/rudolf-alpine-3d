@@ -6,8 +6,9 @@ export type Loop = NonNullable<TrackDefinition['loops']>[number];
  * joins both ends parallel to the street, even on a banked downhill grade. */
 export function sampleLoop(surface: SurfaceSampler, loop: Loop, t: number) {
   const { zEntry, radius, shift } = loop;
+  const cx = surface.sampleSurface(0, zEntry).centerX;
   const angle = 2 * Math.PI * t;
-  const x = shift * (t * t * (3 - 2 * t) - 0.5);
+  const x = cx + shift * (t * t * (3 - 2 * t) - 0.5);
   const z = zEntry + radius * Math.sin(angle);
   const snow = surface.sampleSurface(x, z);
   const y = snow.height + radius * (1 - Math.cos(angle));

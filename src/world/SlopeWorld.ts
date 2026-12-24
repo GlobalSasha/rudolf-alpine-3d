@@ -183,10 +183,10 @@ export function planTrackFeatures(
   };
 
   if (track.theme === 'magic_town') {
-    for (const z of [320, 680, 1080, 1480]) place('turbo_gate', z, 0, 3.4, 5);
-    for (const z of [1585, 1610, 1635]) place('slalom_gate', z, z === 1610 ? -0.18 : 0.18, 2, 2.5);
-    place('snowman', 1670, -0.68, 0.55, 0.55);
-    place('snowman', 1695, 0.68, 0.55, 0.55);
+    for (const z of [230, 468, 1250, 1460]) place('turbo_gate', z, 0, 3.4, 5);
+    for (const z of [1605, 1628, 1652]) place('slalom_gate', z, z === 1628 ? -0.18 : 0.18, 2, 2.5);
+    place('snowman', 1685, -0.68, 0.55, 0.55);
+    place('snowman', 1705, 0.68, 0.55, 0.55);
     return features;
   }
   const patterns = ['turbo', 'slalom', 'snowmen'] as const;
@@ -217,7 +217,7 @@ export function planTrackFeatures(
 export function planRails(surface: SurfaceSampler, track: TrackDefinition, gifts: GiftItem[], features: TrackFeature[]) {
   const rails: SlopeRail[] = [];
   if (track.theme === 'magic_town') {
-    return [145, 480, 1320].map((zStart, i): SlopeRail => {
+    return [155, 895, 1575].map((zStart, i): SlopeRail => {
       const a = surface.sampleSurface(0, zStart);
       const b = surface.sampleSurface(0, zStart + 24);
       const lane = i % 2 === 0 ? -0.36 : 0.36;

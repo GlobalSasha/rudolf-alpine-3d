@@ -58,13 +58,21 @@ interface Section {
   roof?: NonNullable<TrackDefinition['rooftops']>[number];
   deck: number;
   bowl: number;
+  cliffSide: -1 | 0 | 1;
+  cliffDrop: number;
+  sunkenDrop: number;
 }
 
 function heightAt(row: Section, x: number) {
   const dx = x - row.center;
   const outside = Math.max(0, Math.abs(dx) - row.width);
-  // A rounded shoulder followed by a gently raised powder shelf.
-  const berm = 2.4 * smoother(outside / 8);
+  // A rounded shoulder followed by a gently raised powder shelf (suppressed on open mountain cliff overlooks).
+  const onCliffSide = row.cliffSide !== 0 && dx * row.cliffSide > row.width;
+  const cliffOutside = onCliffSide ? dx * row.cliffSide - row.width : 0;
+  const cliffPlunge = onCliffSide
+    ? -row.cliffDrop * smoother(cliffOutside / 22)
+    : 0;
+  const berm = onCliffSide ? 0 : 2.4 * smoother(outside / 8);
   const jump = row.jump;
   const lip = jump
     ? row.lift * smoother((0.5 - Math.abs(dx - jump.xOffset) / jump.width) / 0.4)
@@ -74,7 +82,9 @@ function heightAt(row: Section, x: number) {
     : 0;
   // Continue the bowl into a shoulder, without raising the distant valley.
   const bowl = row.bowl ? row.bowl * Math.min(1.2, Math.abs(dx) / row.width) ** 2 : 0;
-  return row.base + dx * row.bank + berm + lip + deck + bowl;
+  // Sunken lower cross-street trench directly underneath a broken bridge stunt jump
+  const sunken = row.sunkenDrop > 0 ? -row.sunkenDrop * smoother(1 - Math.max(0, Math.abs(dx) - (row.width + 18)) / 12) : 0;
+  return row.base + dx * row.bank + berm + cliffPlunge + lip + deck + bowl + sunken;
 }
 
 export class TrackSurface implements SurfaceSampler {
@@ -153,8 +163,19 @@ export class TrackSurface implements SurfaceSampler {
       * smoother((roof.zEnd - z) / 30) : 0;
     const bowl = funnel ? funnel.depth * smoother((z - funnel.zStart) / 75)
       * smoother((funnel.zEnd - z) / 65) : 0;
+    const cliff = this.track.cliffOverlooks?.find(c => z > c.zStart && z < c.zEnd);
+    const cliffDrop = cliff
+      ? cliff.depth * smoother((z - cliff.zStart) / 24) * smoother((cliff.zEnd - z) / 24)
+      : 0;
+    const sunken = this.track.sunkenStreets?.find(s => z > s.zStart && z < s.zEnd);
+    const sunkenDrop = sunken
+      ? sunken.depth * smoother((z - sunken.zStart) / 5.5) * smoother((sunken.zEnd - z) / 5.5)
+      : 0;
     return {
       roof, deck, bowl,
+      cliffSide: cliff ? cliff.side : 0,
+      cliffDrop,
+      sunkenDrop,
       center: this.center.at(i, z), width: this.width.at(i, z),
       base: this.elevation.at(i, z) + rollers, bank: this.bank.at(i, z), jump, lift,
     };
@@ -188,25 +209,37 @@ export class TrackSurface implements SurfaceSampler {
   private populate(random: () => number) {
     const { id, giftCount, length, jumps } = this.track;
     if (this.track.theme === 'magic_town') {
-      // Hand-placed flowing gift lines follow the zigzagging castle-to-square streets cleanly.
-      const line = (count: number, start: number, end: number, offset: (t: number, w: number) => number, golden = false) => {
+      // Hand-placed flowing gift lines follow the twisty streets, jump arcs, loop & square cleanly.
+      const line = (
+        count: number,
+        start: number,
+        end: number,
+        offset: (t: number, w: number) => number,
+        golden = false,
+        extraY = 0,
+      ) => {
         for (let i = 0; i < count; i++) {
           const t = count > 1 ? i / (count - 1) : 0.5;
           const z = start + (end - start) * t;
           const row = this.section(z), x = row.center + offset(t, row.width);
+          const arcY = extraY > 0 ? extraY * Math.sin(t * Math.PI) : 0;
           this.gifts.push({ id: id + '-gift-' + (this.gifts.length + 1), x, z,
-            y: heightAt(row, x) + 0.85, golden, collected: false, points: golden ? 300 : 100 });
+            y: heightAt(row, x) + 0.85 + arcY, golden, collected: false, points: golden ? 300 : 100 });
         }
       };
-      line(6, 30, 130, t => Math.sin(t * Math.PI) * 3.5);
-      line(9, 165, 365, (t, w) => -w * 0.34 * Math.sin(t * Math.PI));
-      line(5, 395, 575, (t, w) => w * 0.34 * Math.sin(t * Math.PI), true);
-      line(8, 605, 745, t => -5 * Math.sin(t * Math.PI));
-      line(10, 765, 910, (t, w) => w * 0.38 * Math.sin(t * Math.PI * 2));
-      line(4, 955, 1155, (t, w) => -w * 0.32 * Math.sin(t * Math.PI), true);
-      line(4, 1218, 1260, () => 0, true);
-      line(10, 1295, 1525, (t, w) => w * 0.32 * Math.sin(t * Math.PI * 2));
-      line(8, 1565, 1765, t => 6.5 * Math.sin(t * Math.PI * 2));
+      line(6, 30, 145, t => Math.sin(t * Math.PI) * 3.0);
+      line(7, 170, 380, (t, w) => -w * 0.30 * Math.sin(t * Math.PI * 1.5));
+      line(5, 405, 485, (t, w) => w * 0.28 * Math.sin(t * Math.PI));
+      // Golden airborne gift arc over the Broken Bridge & horse-carriage street! (4 golden)
+      line(4, 520, 548, () => 0, true, 5.4);
+      line(7, 580, 700, (t, w) => -w * 0.28 * Math.sin(t * Math.PI));
+      line(8, 725, 835, (t, w) => w * 0.34 * Math.sin(t * Math.PI * 2));
+      line(5, 865, 1025, (t, w) => -w * 0.30 * Math.sin(t * Math.PI * 1.5), true); // 5 golden
+      line(8, 1055, 1215, (t, w) => w * 0.28 * Math.sin(t * Math.PI));
+      line(4, 1385, 1475, (t, w) => -w * 0.25 * Math.sin(t * Math.PI));
+      // Golden airborne gifts under the Clockwork Arch! (4 golden -> total 13 golden, 64 total)
+      line(4, 1510, 1538, () => 0, true, 4.6);
+      line(6, 1580, 1765, t => 5.5 * Math.sin(t * Math.PI * 2));
       return;
     }
     const spacing = length / (giftCount + 1);

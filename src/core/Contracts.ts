@@ -176,7 +176,9 @@ export interface TrackDefinition {
   rooftops?: Array<{ zStart: number; zTop: number; zEnd: number; xOffset: number; width: number; height: number }>;
   funnels?: Array<{ zStart: number; zEnd: number; depth: number }>;
   loops?: Array<{ zEntry: number; radius: number; shift: number }>;
-  clockTowers?: Array<{ z: number; halfWidth: number }>;
+  clockTowers?: Array<{ z: number; halfWidth: number; kind?: 'clock' | 'bridge' }>;
+  cliffOverlooks?: Array<{ zStart: number; zEnd: number; side: -1 | 1; depth: number }>;
+  sunkenStreets?: Array<{ zStart: number; zEnd: number; depth: number }>;
 }
 
 export interface RiderInput {

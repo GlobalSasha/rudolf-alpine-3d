@@ -399,29 +399,47 @@ export const TRACKS: Record<TrackId, TrackDefinition> = {
   },
   starspire: {
     id: 'starspire', name: 'Звёздный Альпбург',
-    subtitle: 'Спуск от шпилей горного замка по живым зигзагам сказочного города прямо на большую Рождественскую площадь',
-    inspiration: 'Горный замок · Живой рождественский городок',
-    difficulty: 'Green', length: 1800, verticalDrop: 385, baseHalfWidth: 16.5,
+    subtitle: 'Узкие извилистые улочки высокогорного замка, горные обрывы, прыжок через разрушенный мост, мёртвая петля и Рождественская площадь',
+    inspiration: 'Высокогорный замок · Старые альпийские улочки · Мёртвая петля',
+    difficulty: 'Green', length: 1800, verticalDrop: 395, baseHalfWidth: 15.5,
     defaultWeather: 'snow', seed: 0x57a2, giftCount: 64, theme: 'magic_town', twilight: true,
     turns: turns([
-      [0, 0, 18, 0.78],
-      [100, 0, 17.5, 0.92],
-      [260, -34, 18.5, 1.00],
-      [455, 36, 18.5, 1.00],
-      [655, -36, 19.0, 0.98],
-      [815, 24, 24.0, 0.78],
-      [895, 26, 24.0, 0.78],
-      [1060, -34, 19.0, 1.00],
-      [1205, 30, 19.5, 0.96],
-      [1275, 30, 19.5, 0.92],
-      [1425, -30, 19.0, 0.96],
-      [1575, 14, 23.0, 0.86],
-      [1690, 0, 30.0, 0.72],
-      [1800, 0, 34.0, 0.60],
+      [0, 0, 16.0, 0.78],
+      [95, 0, 15.5, 0.88],
+      [220, 24, 15.5, 0.94],    // twisty right canyon bend into Old Town
+      [355, -30, 16.0, 0.94],   // sweeping left cliffside belvedere overlook (#1, right abyss!)
+      [460, 4, 15.5, 0.92],     // winding back toward broken stone viaduct
+      [505, 0, 15.5, 0.90],     // straight launch into Broken Bridge Jump (z = 535)
+      [565, 0, 16.0, 0.90],     // clean landing abutment
+      [665, -17, 18.0, 0.88],   // sweeping left dive under Steam Train Viaduct
+      [780, 15, 20.5, 0.78],    // festive Ice Skating Piazza
+      [855, 15, 20.0, 0.80],
+      [960, -24, 16.0, 0.94],   // Christmas Market Alley with vendors & Ferris Wheel
+      [1075, 18, 16.0, 0.94],   // sweeping right cliffside cornice (#2, left abyss!)
+      [1160, 24, 16.0, 0.92],
+      [1250, 0, 16.0, 0.90],    // Grand Boulevard straight into Golden Loop-the-Loop (zEntry = 1320)
+      [1370, 0, 16.0, 0.88],    // loop exit straight
+      [1445, -14, 16.0, 0.90],  // twisty lower old town S-bend
+      [1505, 0, 16.0, 0.88],    // launch into Clockwork Arch Jump (z = 1525)
+      [1565, 0, 16.5, 0.86],
+      [1650, 16, 18.5, 0.84],   // final festive curve into the Square
+      [1720, 0, 27.0, 0.72],    // wide open Grand Christmas Celebration Square approach
+      [1800, 0, 32.0, 0.60],
     ]).map(p => ({ ...p, t: p.t / 1800 })),
-    iceZones: [{ zStart: 755, zEnd: 915 }],
-    jumps: [{ zStart: 1212, zPeak: 1235, zEnd: 1254, xOffset: 0, width: 28, height: 1.6 }],
-    clockTowers: [{ z: 1255, halfWidth: 11 }],
+    iceZones: [{ zStart: 735, zEnd: 845 }],
+    cliffOverlooks: [
+      { zStart: 270, zEnd: 405, side: 1, depth: 34 },   // dizzying right mountain gorge overlook #1
+      { zStart: 1060, zEnd: 1185, side: -1, depth: 36 }, // dizzying left mountain gorge overlook #2
+    ],
+    jumps: [
+      { zStart: 495, zPeak: 513, zEnd: 522, xOffset: 0, width: 22, height: 1.0 },
+      { zStart: 1488, zPeak: 1503, zEnd: 1512, xOffset: 0, width: 22, height: 1.0 },
+    ],
+    loops: [{ zEntry: 1320, radius: 15.5, shift: 9 }],
+    clockTowers: [
+      { z: 535, halfWidth: 10.5, kind: 'bridge' },
+      { z: 1525, halfWidth: 10.5, kind: 'clock' },
+    ],
   },
 };
 

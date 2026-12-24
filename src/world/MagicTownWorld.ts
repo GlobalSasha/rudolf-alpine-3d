@@ -1,13 +1,18 @@
 import * as THREE from 'three';
 import type { SurfaceSampler, TrackDefinition, Vec3 } from '../core/Contracts';
+import { sampleLoop } from './LoopPath';
 
 const TAU = Math.PI * 2;
 const SNOW = 0xf0f8ff;
 const TIMBER = 0x52312a;
+const DARK_TIMBER = 0x38201b;
 const DARK_STONE = 0x3b4462;
 const WARM_STONE = 0x7b7888;
+const COBBLE = 0x67728c;
 const SLATE = 0x2f3b5c;
+const COPPER = 0x2b7e78;
 const RED = 0xd42c44;
+const BURGUNDY = 0x8e2438;
 const GOLD = 0xffc656;
 const AMBER = 0xffa63a;
 const MINT = 0x4df5e2;
@@ -19,13 +24,14 @@ const LIGHTS = [GOLD, ROSE, MINT, IVORY];
 const FACADE_PALETTE = [
   0xf2cca0, // warm ochre plaster
   0xe7b698, // storybook peach
-  0xdcd2c8, // alpine cream
-  0xe69aa4, // whimsical pastel rose
-  0x9ecbd1, // frosty turquoise
-  0xc9a37e, // honey timber
-  0xb9a8c9, // twilight lavender
+  0xe4d9ce, // alpine cream
+  0xe4a0aa, // fairytale rose
+  0xa4ccd4, // frosty alpine blue
+  0xcfa982, // honey plaster
+  0xc0b0d2, // twilight lavender
 ];
 
+const ROOF_PALETTE = [0x9e3248, 0x2f4e6d, 0x4f3a60, 0x7d3b2c, 0x245e56];
 const COAT_PALETTE = [0xd42c44, 0x1f7a5c, 0x2d68b8, 0xd88c28, 0x8f3a7a, 0xc75444, 0x3a8c8c];
 const HAT_PALETTE = [RED, GOLD, 0x2c8c68, 0xe85a84, 0x3c78d8];
 
@@ -52,10 +58,12 @@ interface LocalFrame {
 }
 
 /**
- * «Звёздный Альпбург» — Fairytale mountain castle cascading down live
- * zigzagging terraced streets into a grand Christmas Celebration Square.
- * Built from batched instanced primitives with zero PointLights for smooth
- * 60–120 FPS on both Apple Silicon and Windows laptops.
+ * «Звёздный Альпбург» — High-altitude fairytale mountain castle cascading through
+ * intimate, richly detailed winding Alpine streets, breathtaking cliffside overlooks,
+ * a broken stone bridge jump over horse-drawn carriages, a bustling Christmas market
+ * with animated pretzel/mulled-wine vendors, a 31m Golden Loop-the-Loop, a clockwork
+ * archway jump, and a wide unobstructed Grand Christmas Celebration Square.
+ * Built from batched InstancedMeshes with zero PointLights for smooth 60–120 FPS.
  */
 export class MagicTownWorld {
   readonly root = new THREE.Group();
@@ -66,7 +74,7 @@ export class MagicTownWorld {
   private readonly light = new THREE.MeshBasicMaterial({ toneMapped: false });
   private readonly haze = new THREE.MeshBasicMaterial({
     transparent: true,
-    opacity: 0.2,
+    opacity: 0.22,
     depthWrite: false,
   });
   private readonly blocks = new Map<number, Map<Shape, Part[]>>();
@@ -89,17 +97,20 @@ export class MagicTownWorld {
     private readonly surface: SurfaceSampler,
   ) {
     this.root.name = 'Звёздный Альпбург';
-    const iz = track.iceZones[0] ?? { zStart: 755, zEnd: 915 };
+    const iz = track.iceZones[0] ?? { zStart: 705, zEnd: 855 };
     this.iceZoneStart = iz.zStart;
     this.iceZoneEnd = iz.zEnd;
     this.iceCenterZ = (iz.zStart + iz.zEnd) * 0.5;
 
     this.buildSummitCastle();
     this.buildZigzagStreets();
+    this.buildCliffOverlooks();
+    this.buildBrokenBridgeJump();
     this.buildOverpassBridges();
     this.buildSteamTrainViaduct();
     this.buildIcePiazza();
     this.buildChristmasMarketAndFairground();
+    this.buildLoopTheLoop();
     this.buildClockArch();
     this.buildStreetLife();
     this.buildChristmasSquare();
@@ -134,10 +145,26 @@ export class MagicTownWorld {
     const yaw = this.streetYaw(z);
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
-    // Perpendicular right vector to forward tangent (sinY, cosY) is (cosY, -sinY)
     const wx = cx + lateral * cosY;
     const wz = z - lateral * sinY;
     return pt(wx, this.height(wx, wz) + dy, wz);
+  }
+
+  private cliffSideAt(z: number): -1 | 0 | 1 {
+    for (const c of this.track.cliffOverlooks ?? []) {
+      if (z >= c.zStart - 8 && z <= c.zEnd + 8) return c.side;
+    }
+    return 0;
+  }
+
+  private nearSunkenOrLoop(z: number): boolean {
+    for (const t of this.track.clockTowers ?? []) {
+      if (z >= t.z - 28 && z <= t.z + 28) return true;
+    }
+    for (const l of this.track.loops ?? []) {
+      if (z >= l.zEntry - 30 && z <= l.zEntry + 30) return true;
+    }
+    return false;
   }
 
   private withFrame(origin: THREE.Vector3, yaw: number, build: () => void): void {
@@ -343,25 +370,19 @@ export class MagicTownWorld {
   }
 
   // ---------------------------------------------------------------------------
-  // Shared reusable props: villagers, pine trees, lanterns, arches, garlands
+  // Shared Characters & Props: Villagers, Vendors, Horse-Drawn Carriages, Trees
   // ---------------------------------------------------------------------------
 
   private buildVillagerParts(coat: number, hat: number, armsUp = false, holdingGift = false) {
-    // Boots & legs
     this.box(TIMBER, -0.15, 0.24, 0, 0.16, 0.48, 0.22);
     this.box(TIMBER, 0.15, 0.24, 0, 0.16, 0.48, 0.22);
-    // Warm winter coat & white fur hem
     this.cone(coat, 0, 0.92, 0, 0.42, 0.96);
     this.ball(SNOW, 0, 0.52, 0, 0.44, false, 0.11, 0.44);
-    // Scarf
     this.ball(hat === RED ? GOLD : RED, 0, 1.32, 0, 0.26, false, 0.1, 0.26);
-    // Head
     this.ball(0xf9d5b8, 0, 1.54, 0, 0.23, false);
-    // Winter hat + white pom-pom
     this.cone(hat, 0, 1.9, 0, 0.25, 0.5);
     this.ball(SNOW, 0, 1.69, 0, 0.26, false, 0.08, 0.26);
     this.ball(SNOW, 0, 2.16, 0, 0.1, false);
-    // Arms
     const armAngle = armsUp ? 2.3 : 0.42;
     const armY = armsUp ? 1.46 : 1.04;
     for (const s of [-1, 1]) {
@@ -373,6 +394,78 @@ export class MagicTownWorld {
       this.box(RED, 0, 1.05, 0.42, 0.44, 0.09, 0.38, true);
       this.box(RED, 0, 1.05, 0.42, 0.09, 0.38, 0.38, true);
     }
+  }
+
+  /** Cozy market vendor standing behind pretzel / Glühwein counter waving a pretzel or ladle! */
+  private buildVendorParts(coat: number, hat: number, sellsPretzels: boolean) {
+    // Torso + warm white shopkeeper apron
+    this.cone(coat, 0, 0.96, 0, 0.46, 1.08);
+    this.box(SNOW, 0, 0.88, 0.26, 0.5, 0.86, 0.18);
+    this.ball(RED, 0, 1.42, 0, 0.29, false, 0.11, 0.29);
+    // Friendly smiling face + rosy cheeks + knit alpine cap
+    this.ball(0xf9d5b8, 0, 1.68, 0, 0.26, false);
+    this.ball(ROSE, -0.14, 1.64, 0.21, 0.055, false);
+    this.ball(ROSE, 0.14, 1.64, 0.21, 0.055, false);
+    this.cone(hat, 0, 2.06, 0, 0.29, 0.54);
+    this.ball(SNOW, 0, 1.84, 0, 0.3, false, 0.09, 0.3);
+    this.ball(SNOW, 0, 2.34, 0, 0.12, false);
+    // Left arm welcoming on counter, right arm raised holding a golden pretzel or steaming mug!
+    this.box(coat, -0.44, 1.16, 0.18, 0.17, 0.54, 0.17, false, -0.55);
+    this.box(coat, 0.44, 1.54, 0.16, 0.17, 0.56, 0.17, false, 2.25);
+    this.ball(SNOW, 0.62, 1.78, 0.24, 0.11, false);
+    if (sellsPretzels) {
+      // Golden pretzel held high
+      this.ball(0xd98a2b, 0.66, 2.0, 0.28, 0.22, false, 0.18, 0.08);
+      this.ball(GOLD, 0.66, 2.0, 0.33, 0.08, true);
+    } else {
+      // Steaming mug of Glühwein
+      this.box(BURGUNDY, 0.65, 1.96, 0.28, 0.2, 0.26, 0.2);
+      this.ball(IVORY, 0.65, 2.15, 0.28, 0.1);
+    }
+  }
+
+  /** Sculpted horse-drawn winter Alpine carriage / sleigh (faces +X along cross-street!) */
+  private buildHorseCarriageParts(horseColor: number, coachColor: number) {
+    // 1. Twin trotting horses leading the carriage along +X
+    for (const hz of [-0.72, 0.72]) {
+      // Horse torso, chest, arched neck & sculpted head
+      this.ball(horseColor, 3.1, 1.38, hz, 0.92, false, 0.52, 0.42);
+      this.box(horseColor, 3.88, 1.78, hz, 0.44, 0.85, 0.34, false, -0.35);
+      this.ball(horseColor, 4.26, 2.12, hz, 0.38, false, 0.24, 0.24);
+      // Mane, tail, festive red bridle & sleigh-bell collar
+      this.box(DARK_TIMBER, 3.66, 1.92, hz, 0.18, 0.72, 0.12, false, -0.35);
+      this.box(DARK_TIMBER, 2.18, 1.18, hz, 0.22, 0.76, 0.16, false, 0.42);
+      this.box(RED, 3.62, 1.48, hz, 0.24, 0.62, 0.54);
+      this.ball(GOLD, 3.72, 1.38, hz, 0.14);
+      // 4 sturdy legs in mid-trot stance
+      this.box(horseColor, 3.62, 0.62, hz - 0.16, 0.18, 1.1, 0.18, false, 0.28);
+      this.box(horseColor, 3.62, 0.62, hz + 0.16, 0.18, 1.1, 0.18, false, -0.22);
+      this.box(horseColor, 2.55, 0.62, hz - 0.16, 0.18, 1.1, 0.18, false, -0.26);
+      this.box(horseColor, 2.55, 0.62, hz + 0.16, 0.18, 1.1, 0.18, false, 0.24);
+      // Wooden harness shaft connecting horse to carriage
+      this.box(TIMBER, 1.55, 1.15, hz, 2.8, 0.12, 0.12);
+    }
+
+    // 2. Covered Victorian / Alpine Winter Coach with warm glowing windows & golden runners
+    this.box(coachColor, -1.1, 1.75, 0, 3.8, 2.1, 2.2);
+    this.box(TIMBER, -1.1, 0.68, 0, 4.1, 0.36, 2.35);
+    this.box(GOLD, -1.1, 2.88, 0, 4.15, 0.22, 2.45, true);
+    this.ball(SNOW, -1.1, 3.08, 0, 2.05, false, 0.26, 1.2);
+    // Warm glowing coach side windows & twin front carriage lanterns
+    for (const sz of [-1.14, 1.14]) {
+      this.box(GOLD, -1.75, 1.92, sz, 1.05, 0.95, 0.1, true);
+      this.box(IVORY, -0.42, 1.92, sz, 1.05, 0.95, 0.1, true);
+      this.ball(AMBER, 0.95, 2.25, sz * 0.92, 0.24);
+      // Twin golden sleigh runners / carriage wheels
+      this.box(GOLD, -1.0, 0.18, sz * 0.96, 4.8, 0.22, 0.16, true);
+      this.ball(TIMBER, 0.1, 0.56, sz * 1.02, 0.56, false, 0.56, 0.14);
+      this.ball(TIMBER, -2.3, 0.64, sz * 1.02, 0.64, false, 0.64, 0.14);
+    }
+    // Coachman seated at front bench with festive red hat
+    this.cone(DARK_STONE, 1.05, 1.95, 0, 0.36, 0.85);
+    this.ball(0xf9d5b8, 1.05, 2.52, 0, 0.22, false);
+    this.cone(RED, 1.05, 2.86, 0, 0.25, 0.44);
+    this.ball(SNOW, 1.05, 3.1, 0, 0.09, false);
   }
 
   private buildFriendlyElkinParts(skates = false) {
@@ -394,8 +487,8 @@ export class MagicTownWorld {
     }
   }
 
-  private snowPine(x: number, z: number, scale = 1, festive = false) {
-    const y = this.height(x, z);
+  private snowPine(x: number, z: number, scale = 1, festive = false, yOverride?: number) {
+    const y = yOverride ?? this.height(x, z);
     this.box(TIMBER, x, y + 1.2 * scale, z, 0.75 * scale, 2.8 * scale, 0.75 * scale);
     for (let t = 0; t < 4; t++) {
       const r = (3.1 - t * 0.58) * scale;
@@ -432,43 +525,47 @@ export class MagicTownWorld {
   }
 
   private streetFestoon(z: number, heightAbove = 9.5) {
-    const w = this.halfWidth(z) + 2.2;
+    const w = this.halfWidth(z) + 1.8;
     const left = this.streetPos(z, -w, heightAbove);
     const right = this.streetPos(z, w, heightAbove);
     for (const pole of [left, right]) {
-      this.box(SLATE, pole.x, pole.y - heightAbove * 0.5, pole.z, 0.34, heightAbove + 2.5, 0.34);
-      this.ball(GOLD, pole.x, pole.y + 0.6, pole.z, 0.36);
+      this.box(SLATE, pole.x, pole.y - heightAbove * 0.5, pole.z, 0.32, heightAbove + 2.5, 0.32);
+      this.ball(GOLD, pole.x, pole.y + 0.55, pole.z, 0.34);
     }
     let prev = left.clone();
-    const segs = 22;
+    const segs = 20;
     for (let i = 1; i <= segs; i++) {
       const t = i / segs;
-      const sag = Math.sin(t * Math.PI) * 2.3;
+      const sag = Math.sin(t * Math.PI) * 2.1;
       const cur = left.clone().lerp(right, t);
       cur.y -= sag;
       this.beam(TIMBER, prev, cur, 0.08);
       this.ball(LIGHTS[i % 4], cur.x, cur.y - 0.18, cur.z, 0.22, true, 0.28);
-      if (i % 5 === 0 && i < segs) this.star(cur.x, cur.y - 0.9, cur.z, 0.55);
+      if (i % 5 === 0 && i < segs) this.star(cur.x, cur.y - 0.85, cur.z, 0.55);
       prev = cur;
     }
   }
 
-  private gothicTower(lx: number, ly: number, lz: number, radius: number, shaftH: number, spireH: number) {
-    // Deep stone base + shaft
+  private gothicTower(
+    lx: number,
+    ly: number,
+    lz: number,
+    radius: number,
+    shaftH: number,
+    spireH: number,
+    roofCol = SLATE,
+  ) {
     this.box(DARK_STONE, lx, ly - 9, lz, radius * 2.1, 20, radius * 2.1);
     this.box(WARM_STONE, lx, ly + shaftH * 0.5, lz, radius * 1.85, shaftH, radius * 1.85);
-    // Stone cornice & snow ledge
     this.box(DARK_STONE, lx, ly + shaftH + 0.6, lz, radius * 2.15, 1.3, radius * 2.15);
     this.box(SNOW, lx, ly + shaftH + 1.35, lz, radius * 2.2, 0.36, radius * 2.2);
-    // Pointed gothic slate spire + snow cap + golden finial
-    this.cone(SLATE, lx, ly + shaftH + 1.2 + spireH * 0.5, lz, radius * 1.55, spireH);
+    this.cone(roofCol, lx, ly + shaftH + 1.2 + spireH * 0.5, lz, radius * 1.55, spireH);
     this.cone(SNOW, lx, ly + shaftH + 1.8 + spireH * 0.56, lz, radius * 1.22, spireH * 0.72);
     this.box(GOLD, lx, ly + shaftH + 1.4 + spireH + 1.2, lz, 0.25, 2.8, 0.25, true);
     this.ball(IVORY, lx, ly + shaftH + 1.4 + spireH + 2.7, lz, 0.45);
-    // Warm glowing gothic lancet windows on all 4 sides
-    const rows = Math.max(2, Math.floor(shaftH / 6.5));
+    const rows = Math.max(2, Math.floor(shaftH / 6.2));
     for (let r = 0; r < rows; r++) {
-      const wy = ly + 4.5 + r * (shaftH - 7) / Math.max(1, rows - 1);
+      const wy = ly + 4.2 + (r * (shaftH - 6.5)) / Math.max(1, rows - 1);
       for (const s of [-1, 1]) {
         this.box(GOLD, lx + s * (radius * 0.94), wy, lz, 0.16, 2.6, 1.3, true);
         this.box(GOLD, lx, wy, lz + s * (radius * 0.94), 1.3, 2.6, 0.16, true);
@@ -477,7 +574,7 @@ export class MagicTownWorld {
   }
 
   // ---------------------------------------------------------------------------
-  // Zone 1: Summit Fairytale Castle (z = -55..135m) — References 1 & 2
+  // Zone 1: Summit Fairytale Castle Citadel & Portcullis Gate (z = -55..130m)
   // ---------------------------------------------------------------------------
 
   private buildSummitCastle() {
@@ -485,99 +582,89 @@ export class MagicTownWorld {
     const yaw0 = this.streetYaw(0);
 
     this.withFrame(origin, yaw0, () => {
-      // Towering Citadel behind the starting terrace (visible in sweep & intro)
       this.box(WARM_STONE, 0, 12, -32, 34, 30, 18);
       this.box(DARK_STONE, 0, 28, -32, 36, 2.2, 20);
       this.box(SNOW, 0, 29.4, -32, 36.5, 0.7, 20.5);
-      // Warm palace windows overlooking the start courtyard
       for (let i = -3; i <= 3; i++) {
         this.box(GOLD, i * 4.2, 16, -22.9, 2.1, 4.8, 0.25, true);
         this.box(IVORY, i * 4.2, 8.5, -22.9, 2.1, 3.8, 0.25, true);
       }
-      // 5 dramatic gothic spires crowning the summit castle
       this.gothicTower(0, 18, -34, 5.2, 22, 24);
-      this.gothicTower(-14, 14, -29, 3.8, 18, 17);
-      this.gothicTower(14, 14, -29, 3.8, 18, 17);
+      this.gothicTower(-14, 14, -29, 3.8, 18, 17, COPPER);
+      this.gothicTower(14, 14, -29, 3.8, 18, 17, COPPER);
       this.gothicTower(-22, 6, -12, 4.2, 20, 16);
       this.gothicTower(22, 6, -12, 4.2, 20, 16);
 
-      // Flanking Castle Courtyard Wings & foreground spires framing the start view
       for (const s of [-1, 1]) {
-        this.box(WARM_STONE, s * 22, 5, 16, 10, 20, 34);
-        this.box(SLATE, s * 22, 16.5, 16, 11.4, 3.5, 35);
-        this.box(SNOW, s * 22, 18.6, 16, 11.6, 0.65, 35.4);
-        this.gothicTower(s * 22.5, 4, 24, 3.6, 20, 18);
+        this.box(WARM_STONE, s * 20, 5, 16, 10, 20, 34);
+        this.box(SLATE, s * 20, 16.5, 16, 11.4, 3.5, 35);
+        this.box(SNOW, s * 20, 18.6, 16, 11.6, 0.65, 35.4);
+        this.gothicTower(s * 20.5, 4, 24, 3.6, 20, 18);
         for (let k = 0; k < 4; k++) {
-          this.box(GOLD, s * 16.9, 6.5, 4 + k * 8.5, 0.2, 3.6, 2.1, true);
-          this.box(AMBER, s * 16.9, 12.2, 4 + k * 8.5, 0.2, 2.8, 1.8, true);
+          this.box(GOLD, s * 14.9, 6.5, 4 + k * 8.5, 0.2, 3.6, 2.1, true);
+          this.box(AMBER, s * 14.9, 12.2, 4 + k * 8.5, 0.2, 2.8, 1.8, true);
         }
-        // Royal red & gold banners
         for (const bz of [8, 24]) {
-          this.box(RED, s * 16.5, 11, bz, 0.2, 5.8, 1.8);
-          this.box(GOLD, s * 16.35, 11, bz, 0.14, 5.6, 0.36, true);
+          this.box(RED, s * 14.5, 11, bz, 0.2, 5.8, 1.8);
+          this.box(GOLD, s * 14.35, 11, bz, 0.14, 5.6, 0.36, true);
         }
       }
     });
 
-    // Grand Castle Gateway Arch that Rudolf skies straight through (z = 44m)
+    // Grand Castle Portcullis Gateway Arch (z = 44m)
     const gateZ = 44;
     const gatePos = this.streetPos(gateZ, 0, 0);
     const gateYaw = this.streetYaw(gateZ);
-    const gateW = this.halfWidth(gateZ) + 1.5;
+    const gateW = this.halfWidth(gateZ) + 1.4;
 
     this.withFrame(gatePos, gateYaw, () => {
-      this.gothicTower(-gateW - 3.5, -2, 0, 4.4, 20, 17);
-      this.gothicTower(gateW + 3.5, -2, 0, 4.4, 20, 17);
-      // Stone bridge battlement spanning over the street
+      this.gothicTower(-gateW - 3.2, -2, 0, 4.2, 20, 17);
+      this.gothicTower(gateW + 3.2, -2, 0, 4.2, 20, 17);
       this.box(WARM_STONE, 0, 12.8, 0, gateW * 2 + 4, 4.6, 5.8);
       this.box(SNOW, 0, 15.4, 0, gateW * 2 + 4.4, 0.6, 6.2);
-      // Raised portcullis teeth & glowing golden crest
       for (let i = -5; i <= 5; i++) {
-        this.box(DARK_STONE, i * 2.4, 10.2, 0, 0.38, 1.8, 0.38);
+        this.box(DARK_STONE, i * 2.2, 10.2, 0, 0.38, 1.8, 0.38);
       }
-      for (let i = -7; i <= 7; i++) {
-        this.box(DARK_STONE, i * 2.6, 16.1, -2.5, 1.2, 1.4, 0.9);
-        this.ball(LIGHTS[Math.abs(i) % 4], i * 2.6, 15.1, -3.1, 0.24);
+      for (let i = -6; i <= 6; i++) {
+        this.box(DARK_STONE, i * 2.4, 16.1, -2.5, 1.2, 1.4, 0.9);
+        this.ball(LIGHTS[Math.abs(i) % 4], i * 2.4, 15.1, -3.1, 0.24);
       }
       this.star(0, 13.4, -3.2, 2.1);
-      // Warm gateway torches
       for (const s of [-1, 1]) {
-        this.box(DARK_STONE, s * (gateW - 0.6), 4.2, -3.1, 0.6, 1.5, 0.6);
-        this.ball(AMBER, s * (gateW - 0.6), 5.3, -3.1, 0.65);
+        this.box(DARK_STONE, s * (gateW - 0.5), 4.2, -3.1, 0.6, 1.5, 0.6);
+        this.ball(AMBER, s * (gateW - 0.5), 5.3, -3.1, 0.65);
       }
     });
 
-    // Castle Rampart Parapet Walls + glowing torches & lookout turrets (z = 52..135m)
-    for (let z = 54; z <= 132; z += 13) {
-      const w = this.halfWidth(z) + 1.8;
+    // Castle Rampart Parapets & Turrets descending into the Upper Old Town (z = 54..128m)
+    for (let z = 54; z <= 126; z += 12) {
+      const w = this.halfWidth(z) + 1.4;
       const yaw = this.streetYaw(z);
       for (const s of [-1, 1]) {
         const p = this.streetPos(z, s * w, 0);
         this.withFrame(p, yaw, () => {
-          this.box(DARK_STONE, 0, -4.5, 0, 2.4, 12, 13.2);
-          this.box(WARM_STONE, 0, 1.6, 0, 2.2, 2.4, 13.2);
-          this.box(SNOW, 0, 2.95, 0, 2.4, 0.38, 13.2);
-          // Crenellations
-          for (const dz of [-4.2, 0, 4.2]) {
-            this.box(WARM_STONE, 0, 3.6, dz, 2.0, 1.1, 1.9);
+          this.box(DARK_STONE, 0, -4.5, 0, 2.4, 12, 12.4);
+          this.box(WARM_STONE, 0, 1.7, 0, 2.2, 2.6, 12.4);
+          this.box(SNOW, 0, 3.1, 0, 2.4, 0.38, 12.4);
+          for (const dz of [-4.0, 0, 4.0]) {
+            this.box(WARM_STONE, 0, 3.7, dz, 2.0, 1.1, 1.9);
           }
-          // Glowing wall torch
-          this.ball(AMBER, -s * 1.2, 3.7, 0, 0.48);
+          this.ball(AMBER, -s * 1.2, 3.8, 0, 0.46);
         });
       }
-      if (z === 80 || z === 119) {
-        const side = z === 80 ? -1 : 1;
-        const tp = this.streetPos(z, side * (w + 5.5), -2);
-        this.withFrame(tp, yaw, () => this.gothicTower(0, 0, 0, 3.2, 15, 12));
+      if (z === 78 || z === 114) {
+        const side = z === 78 ? -1 : 1;
+        const tp = this.streetPos(z, side * (w + 4.8), -2);
+        this.withFrame(tp, yaw, () => this.gothicTower(0, 0, 0, 3.2, 16, 13, COPPER));
       }
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Diverse 5-Style Multi-Tiered Houses along the Zigzagging Streets
+  // High-Detail 5-Style Tall Alpine Townhouses (Intimate Urban Canyon!)
   // ---------------------------------------------------------------------------
 
-  private buildHouse(
+  private buildDetailedHouse(
     pos: THREE.Vector3,
     yaw: number,
     side: number,
@@ -585,130 +672,171 @@ export class MagicTownWorld {
     tier: number,
     whimsical = false,
   ) {
-    const style = whimsical ? (idx % 2 === 0 ? 2 : 3) : idx % 5;
-    const w = 9.5 + (idx % 3) * 2.1;
-    const d = 9.8 + ((idx + 1) % 3) * 1.8;
-    const h = (tier === 0 ? 7.5 : 8.5) + (idx % 4) * 2.1;
+    const style = whimsical ? (idx % 3 === 0 ? 4 : idx % 3 === 1 ? 2 : 3) : idx % 5;
+    // Taller, narrower European medieval townhouse footprints tucked tightly along the street!
+    const w = 9.0 + (idx % 3) * 1.8;
+    const d = 9.2 + ((idx + 1) % 3) * 2.0;
+    const h = (tier === 0 ? 11.2 : 10.5) + (idx % 4) * 2.4;
     const facade = FACADE_PALETTE[(idx + tier * 2) % FACADE_PALETTE.length]!;
-    const roofCol =
-      style === 2
-        ? [0xb83856, 0x3b6e8c, 0x7c4a82][idx % 3]!
-        : style === 1
-          ? SLATE
-          : TIMBER;
-
-    // Face the street: if on right (+1), street is -X local; if on left (-1), street is +X local
+    const roofCol = ROOF_PALETTE[(idx + style) % ROOF_PALETTE.length]!;
     const frontX = -side * (w * 0.5);
 
     this.withFrame(pos, yaw, () => {
-      // Deep stone terraced foundation anchored cleanly into the sloped mountainside
-      this.box(DARK_STONE, 0, -7 - tier * 2, 0, w + 1.2, 16 + tier * 6, d + 1.2);
-      // Main body
-      this.box(facade, 0, h * 0.5, 0, w, h, d);
+      // Deep mountain stone plinth & ground-floor rusticated stone arcade (y = 0..3.6)
+      this.box(DARK_STONE, 0, -7 - tier * 2.5, 0, w + 1.2, 16 + tier * 7, d + 1.2);
+      this.box(WARM_STONE, 0, 1.8, 0, w + 0.35, 3.7, d + 0.35);
+      // Stone belt course molding separating ground floor from upper floors
+      this.box(DARK_STONE, frontX - side * 0.16, 3.65, 0, 0.55, 0.38, d + 0.5);
+      this.box(SNOW, frontX - side * 0.2, 3.92, 0, 0.45, 0.18, d + 0.5);
 
-      // Pitched snow-draped roof (distinct silhouettes per style)
+      // Overhanging jetted upper story (classic medieval Alpine Fachwerk overhang!)
+      const jettyShift = style === 0 || style === 3 ? -side * 0.55 : 0;
+      const upperH = h - 3.6;
+      this.box(facade, jettyShift, 3.6 + upperH * 0.5, 0, w + (jettyShift !== 0 ? 0.55 : 0), upperH, d);
+      const uFrontX = frontX + jettyShift - (jettyShift !== 0 ? side * 0.26 : 0);
+
+      // Carved timber corbel brackets supporting the upper overhang
+      if (jettyShift !== 0) {
+        for (const bz of [-d * 0.36, 0, d * 0.36]) {
+          this.box(DARK_TIMBER, frontX - side * 0.45, 3.45, bz, 0.95, 0.52, 0.34, false, side * 0.38);
+        }
+      }
+
+      // Rich half-timbering (vertical corner posts, floor beams & diagonal X-braces!)
+      for (const tz of [-d * 0.48, -d * 0.16, d * 0.16, d * 0.48]) {
+        this.box(TIMBER, uFrontX, 3.6 + upperH * 0.5, tz, 0.3, upperH, 0.28);
+      }
+      this.box(TIMBER, uFrontX, h - 0.18, 0, 0.42, 0.36, d + 0.2);
+      if (h > 10) this.box(TIMBER, uFrontX, 7.4, 0, 0.38, 0.3, d + 0.1);
+      if (style === 0 && tier === 0) {
+        // Diagonal Fachwerk timber braces
+        this.beam(TIMBER, pt(uFrontX, 4.1, -d * 0.44), pt(uFrontX, 7.2, -d * 0.18), 0.22);
+        this.beam(TIMBER, pt(uFrontX, 4.1, d * 0.44), pt(uFrontX, 7.2, d * 0.18), 0.22);
+      }
+
+      // Distinct architectural roofs & silhouettes across all 5 styles!
       if (style === 1) {
-        // Style 1: Stone Turret Manor with conical spire
-        this.box(SLATE, 0, h + 2.2, 0, w + 1.4, 4.4, d + 1.4);
-        this.box(SNOW, 0, h + 4.55, 0, w + 1.6, 0.55, d + 1.6);
-        this.gothicTower(frontX * 0.65, h * 0.35, -d * 0.35, 2.2, h * 0.72, 7.5);
+        // Style 1: Gothic Corner Turret Townhouse with copper-patina conical spire & dormers
+        this.box(SLATE, jettyShift, h + 2.3, 0, w + 1.5, 4.6, d + 1.5);
+        this.box(SNOW, jettyShift, h + 4.75, 0, w + 1.7, 0.55, d + 1.7);
+        this.gothicTower(uFrontX * 0.72, h * 0.35, -d * 0.36, 2.35, h * 0.78, 8.6, COPPER);
       } else if (style === 2) {
-        // Style 2: Storybook Whimsical Cottage with steep frosted fairy cone/gable roof
-        this.cone(roofCol, 0, h + 4.6, 0, Math.max(w, d) * 0.76, 9.4);
-        this.cone(SNOW, 0, h + 5.2, 0, Math.max(w, d) * 0.68, 8.2);
-        this.ball(GOLD, 0, h + 9.5, 0, 0.42);
-      } else {
-        // Styles 0, 3, 4: Steep alpine gable roof with snow eaves
-        this.box(facade, 0, h - 0.1, 0, w, d * 0.68, d * 0.68, false, 0, Math.PI / 4);
+        // Style 2: Crow-Stepped Bavarian Guildhouse Gable (ступенчатый фронтон со снегом!)
+        for (let st = 0; st < 5; st++) {
+          const sw = d * (1 - st * 0.18);
+          const sy = h + 0.7 + st * 1.25;
+          this.box(facade, uFrontX, sy, 0, 0.9, 1.35, sw);
+          this.box(SNOW, uFrontX, sy + 0.74, 0, 1.15, 0.26, sw + 0.2);
+        }
+        // Main pitched roof behind stepped gable
         for (const sg of [-1, 1]) {
-          this.box(
-            roofCol,
-            0,
-            h + d * 0.24,
-            sg * d * 0.26,
-            w + 1.8,
-            0.55,
-            d * 0.78,
-            false,
-            0,
-            sg * Math.PI / 4,
-          );
-          this.box(
-            SNOW,
-            0,
-            h + d * 0.24 + 0.38,
-            sg * d * 0.26,
-            w + 2.0,
-            0.48,
-            d * 0.8,
-            false,
-            0,
-            sg * Math.PI / 4,
-          );
+          this.box(roofCol, 0, h + d * 0.24, sg * d * 0.25, w + 1.2, 0.58, d * 0.76, false, 0, sg * Math.PI / 4);
+          this.box(SNOW, 0, h + d * 0.24 + 0.4, sg * d * 0.25, w + 1.4, 0.48, d * 0.78, false, 0, sg * Math.PI / 4);
         }
+        this.ball(GOLD, uFrontX, h + 7.2, 0, 0.36);
+      } else if (style === 3) {
+        // Style 3: Mansard Roof & Protruding Bay Window (Эркер!) with mini snow spire
+        this.box(SLATE, jettyShift, h + 1.8, 0, w + 1.0, 3.6, d + 1.0);
+        this.box(roofCol, jettyShift, h + 4.3, 0, w * 0.78, 2.1, d * 0.78);
+        this.box(SNOW, jettyShift, h + 5.5, 0, w * 0.82, 0.5, d * 0.82);
+        // Protruding bay window (эркер) on street facade!
+        const bayX = uFrontX - side * 1.15;
+        this.box(facade, bayX, 7.6, 0, 2.2, 4.4, 3.8);
+        this.box(GOLD, bayX - side * 1.12, 7.7, 0, 0.14, 2.2, 2.4, true);
+        this.box(TIMBER, bayX - side * 1.18, 7.7, 0, 0.12, 2.2, 0.12);
+        this.cone(COPPER, bayX, 11.4, 0, 2.2, 3.4);
+        this.cone(SNOW, bayX, 11.75, 0, 1.9, 2.8);
+      } else if (style === 4) {
+        // Style 4: Whimsical Fairytale Spire House with flared eaves & dormer
+        this.cone(roofCol, 0, h + 5.2, 0, Math.max(w, d) * 0.74, 10.6);
+        this.cone(SNOW, 0, h + 5.8, 0, Math.max(w, d) * 0.66, 9.2);
+        this.ball(GOLD, 0, h + 10.8, 0, 0.46);
+        // Glowing attic dormer window facing street
+        this.box(facade, uFrontX - side * 0.65, h + 2.2, 0, 2.2, 2.4, 2.4);
+        this.box(IVORY, uFrontX - side * 1.78, h + 2.2, 0, 0.12, 1.5, 1.4, true);
+        this.cone(roofCol, uFrontX - side * 0.65, h + 4.2, 0, 1.8, 2.2);
+      } else {
+        // Style 0: Steep Alpine Fachwerk Gable Roof + Attic Dormer
+        this.box(facade, jettyShift, h - 0.1, 0, w + 0.5, d * 0.66, d * 0.66, false, 0, Math.PI / 4);
+        for (const sg of [-1, 1]) {
+          this.box(roofCol, jettyShift, h + d * 0.24, sg * d * 0.25, w + 2.2, 0.58, d * 0.78, false, 0, sg * Math.PI / 4);
+          this.box(SNOW, jettyShift, h + d * 0.24 + 0.4, sg * d * 0.25, w + 2.4, 0.5, d * 0.8, false, 0, sg * Math.PI / 4);
+        }
+        // Cute attic dormer with glowing pane
+        this.box(facade, uFrontX - side * 0.6, h + 1.8, 0, 2.0, 2.1, 2.3);
+        this.box(GOLD, uFrontX - side * 1.62, h + 1.8, 0, 0.12, 1.35, 1.4, true);
+        this.box(SNOW, uFrontX - side * 0.6, h + 3.05, 0, 2.4, 0.35, 2.8);
       }
 
-      // Half-timbering / architectural trim
-      this.box(TIMBER, frontX, h * 0.5, -d * 0.48, 0.34, h, 0.34);
-      this.box(TIMBER, frontX, h * 0.5, d * 0.48, 0.34, h, 0.34);
-      this.box(TIMBER, frontX, h - 0.15, 0, 0.42, 0.38, d);
-      if (style === 0 || style === 3) {
-        this.box(TIMBER, frontX, h * 0.52, 0, 0.45, 0.35, d);
-      }
-
-      // Warm golden glowing windows (front facing street + side visible on approach!)
-      const floors = tier === 0 ? 2 : 1;
+      // Multi-story warm mullioned windows with wooden shutters & snow-dusted window boxes
+      const floors = tier === 0 ? Math.min(3, Math.floor((h - 3.8) / 3.1)) : 2;
       for (let fl = 0; fl < floors; fl++) {
-        const wy = h - 2.0 - fl * 3.3;
-        if (wy < 1.8) continue;
-        for (const wz of [-d * 0.24, d * 0.24]) {
+        const wy = 5.4 + fl * 3.1;
+        if (wy > h - 1.2) continue;
+        for (const wz of [-d * 0.27, d * 0.27]) {
+          if (style === 3 && fl === 1 && Math.abs(wz) < 1.2) continue;
           const glowCol = (idx + fl) % 3 === 0 ? IVORY : GOLD;
-          this.box(TIMBER, frontX, wy, wz, 0.3, 2.35, 1.9);
-          this.box(glowCol, frontX - side * 0.16, wy, wz, 0.12, 1.9, 1.5, true);
-          this.box(TIMBER, frontX - side * 0.24, wy, wz, 0.1, 1.9, 0.12);
-          // Side window visible as the rider skis toward the house on curves
-          this.box(glowCol, wz * 0.65, wy, -d * 0.51, 1.65, 1.95, 0.12, true);
+          // Recessed frame + glowing mullions + pine shutters
+          this.box(DARK_TIMBER, uFrontX, wy, wz, 0.32, 2.25, 1.85);
+          this.box(glowCol, uFrontX - side * 0.17, wy, wz, 0.12, 1.82, 1.45, true);
+          this.box(DARK_TIMBER, uFrontX - side * 0.24, wy, wz, 0.1, 1.82, 0.11);
+          this.box(DARK_TIMBER, uFrontX - side * 0.24, wy, wz, 0.1, 0.11, 1.45);
+          // Decorative painted shutters & snow sill
+          this.box(style % 2 === 0 ? PINE : BURGUNDY, uFrontX - side * 0.12, wy, wz - 1.15, 0.14, 2.15, 0.45);
+          this.box(style % 2 === 0 ? PINE : BURGUNDY, uFrontX - side * 0.12, wy, wz + 1.15, 0.14, 2.15, 0.45);
+          this.box(SNOW, uFrontX - side * 0.26, wy - 1.15, wz, 0.42, 0.2, 2.0);
+          // Approach-facing side windows (visible as you carve around corners!)
+          this.box(glowCol, wz * 0.62, wy, -d * 0.51, 1.55, 1.85, 0.12, true);
+          this.box(glowCol, wz * 0.62, wy, d * 0.51, 1.55, 1.85, 0.12, true);
         }
       }
 
-      // Street-level festive details (Tier 0 only): shop awning, wooden balcony, garlands & wreaths
+      // Rich Street-Level Shopfronts, Striped Awnings, Balconies & Hanging Tavern Signs (Tier 0!)
       if (tier === 0) {
-        if (style === 0 || style === 3 || style === 4) {
-          // Striped bakery/toyshop awning + warm glowing display window
-          const awningX = frontX - side * 1.1;
-          for (let k = -2; k <= 2; k++) {
-            this.box(
-              k % 2 === 0 ? RED : SNOW,
-              awningX,
-              3.45,
-              k * 1.45,
-              2.2,
-              0.28,
-              1.42,
-              false,
-              side * 0.24,
-            );
-          }
-          this.box(AMBER, frontX - side * 0.15, 1.9, 0, 0.18, 2.1, 4.4, true);
-          // Festive balcony above
-          if (style === 3 && h > 8.5) {
-            this.box(TIMBER, frontX - side * 0.9, 5.2, 0, 1.8, 0.28, 6.2);
-            this.box(TIMBER, frontX - side * 1.7, 5.85, 0, 0.18, 1.1, 6.2);
-            this.box(PINE, frontX - side * 1.8, 6.2, 0, 0.28, 0.35, 6.0);
-            for (let b = -2; b <= 2; b++) {
-              this.ball(LIGHTS[Math.abs(b + idx) % 4], frontX - side * 1.95, 6.15, b * 1.3, 0.16);
-            }
+        // Glowing arched shop display window + doorway
+        this.box(DARK_TIMBER, frontX - side * 0.12, 1.85, 0, 0.34, 2.8, 5.2);
+        this.box(AMBER, frontX - side * 0.24, 1.85, 0, 0.16, 2.35, 4.6, true);
+        this.box(DARK_TIMBER, frontX - side * 0.3, 1.85, -0.8, 0.12, 2.35, 0.14);
+        this.box(DARK_TIMBER, frontX - side * 0.3, 1.85, 0.8, 0.12, 2.35, 0.14);
+        // Striped shop awning or timber balcony
+        const awningX = frontX - side * 1.15;
+        for (let k = -2; k <= 2; k++) {
+          this.box(
+            k % 2 === 0 ? (idx % 2 === 0 ? RED : PINE) : SNOW,
+            awningX,
+            3.35,
+            k * 1.32,
+            2.1,
+            0.26,
+            1.3,
+            false,
+            side * 0.25,
+          );
+        }
+        // Upper wooden balcony with glowing holiday garland
+        if (h > 10.5 && idx % 2 === 0) {
+          this.box(TIMBER, uFrontX - side * 0.95, 6.7, 0, 1.85, 0.28, 5.8);
+          this.box(DARK_TIMBER, uFrontX - side * 1.75, 7.35, 0, 0.18, 1.15, 5.8);
+          this.box(PINE, uFrontX - side * 1.86, 7.72, 0, 0.28, 0.34, 5.6);
+          for (let b = -2; b <= 2; b++) {
+            this.ball(LIGHTS[Math.abs(b + idx) % 4], uFrontX - side * 2.0, 7.66, b * 1.25, 0.16);
           }
         }
-        // Street-level festive glow lamp above doorway
-        this.ball(GOLD, frontX - side * 0.45, 3.9, 0, 0.26);
+        // Wrought-iron hanging tavern / bakery sign jutting into the street!
+        if (idx % 3 === 1) {
+          this.box(SLATE, uFrontX - side * 1.2, 4.65, -d * 0.35, 2.4, 0.12, 0.12);
+          this.box(GOLD, uFrontX - side * 1.85, 4.05, -d * 0.35, 0.95, 0.85, 0.16, true);
+        }
+        // Warm doorway sconce
+        this.ball(GOLD, frontX - side * 0.45, 3.85, -2.7, 0.24);
+        this.ball(GOLD, frontX - side * 0.45, 3.85, 2.7, 0.24);
       }
 
-      // Chimney + gently rising animated smoke on every other Tier 0 house
+      // Stone chimney + animated rising fireplace smoke
       const chimX = side * (w * 0.2);
-      const chimY = h + (style === 2 ? 5.2 : d * 0.35 + 2.2);
+      const chimY = h + (style === 4 ? 5.6 : d * 0.35 + 2.4);
       const chimZ = d * 0.18;
-      this.box(TIMBER, chimX, chimY, chimZ, 1.35, 4.2, 1.35);
+      this.box(WARM_STONE, chimX, chimY, chimZ, 1.35, 4.2, 1.35);
       this.box(SNOW, chimX, chimY + 2.2, chimZ, 1.65, 0.3, 1.65);
       if (tier === 0 && idx % 3 === 0) {
         const chimWorld = pt(chimX, chimY + 2.6, chimZ).applyQuaternion(this.frame!.q).add(pos);
@@ -718,13 +846,13 @@ export class MagicTownWorld {
             chimWorld.y,
             chimWorld.z,
             (p, t) => {
-              const u = (t * 0.24 + k * 0.5 + idx * 0.13) % 1;
+              const u = (t * 0.22 + k * 0.5 + idx * 0.13) % 1;
               p.position.set(
-                chimWorld.x + u * u * 3.6,
-                chimWorld.y + u * 6.5,
+                chimWorld.x + u * u * 3.4,
+                chimWorld.y + u * 6.8,
                 chimWorld.z + u * 1.5,
               );
-              p.scale.setScalar(0.45 + Math.sin(u * Math.PI) * 0.9);
+              p.scale.setScalar(0.45 + Math.sin(u * Math.PI) * 0.95);
             },
             () => this.add('smoke', SNOW, pt(0, 0, 0), pt(1, 1.2, 1)),
           );
@@ -735,77 +863,280 @@ export class MagicTownWorld {
 
   private buildZigzagStreets() {
     let idx = 0;
-    for (let z = 148; z <= 1540; z += 17) {
+    for (let z = 136; z <= 1650; z += 15) {
       const inIce = z >= this.iceZoneStart - 16 && z <= this.iceZoneEnd + 16;
-      const inMarket = z >= 950 && z <= 1165;
-      const whimsical = z >= 1275;
+      const inMarket = z >= 875 && z <= 1035;
+      const inSpecialGap = this.nearSunkenOrLoop(z);
+      const cliffSide = this.cliffSideAt(z);
+      const whimsical = z >= 1385;
       const w = this.halfWidth(z);
       const yaw = this.streetYaw(z);
 
       for (const side of [-1, 1]) {
-        // Tier 0: Curbside varied townhouses (clear of ice piazza & market stalls)
-        if (!inIce && !inMarket) {
-          const offset0 = w + 8.8 + (idx % 3) * 1.1;
-          const p0 = this.streetPos(z + (side > 0 ? 0 : 7), side * offset0, 0);
-          this.buildHouse(p0, yaw, side, idx, 0, whimsical);
+        const openVistaSide = cliffSide === side;
+
+        // Tier 0: Tall dense curbside Alpine townhouses creating true enclosed city streets!
+        if (!inIce && !inMarket && !openVistaSide && !inSpecialGap) {
+          // Tight curbside placement (w + 6.4..7.6m) so facades tower right beside the street!
+          const offset0 = w + 6.4 + (idx % 3) * 0.65;
+          const p0 = this.streetPos(z + (side > 0 ? 0 : 6), side * offset0, 0);
+          this.buildDetailedHouse(p0, yaw, side, idx, 0, whimsical);
+
+          // Low snow-dusted cobblestone sidewalk curb anchoring the facade cleanly to the road
+          const curb = this.streetPos(z, side * (w + 1.15), 0);
+          this.withFrame(curb, yaw, () => {
+            this.box(COBBLE, 0, -0.45, 0, 2.2, 1.4, 15.2);
+            this.box(SNOW, 0, 0.32, 0, 2.3, 0.2, 15.2);
+          });
         }
 
-        // Tier 1: Mid-hillside terraced houses rising above the zigzag street (+7..10m up!)
-        if (idx % 2 === 0) {
-          const offset1 = w + (inIce || inMarket ? 29 : 23.5);
-          const p1 = this.streetPos(z + 5, side * offset1, 7.5 + (idx % 3) * 1.8);
-          this.buildHouse(p1, yaw, side, idx + 3, 1, whimsical);
+        // Tier 1: Elevated mountainside terraced houses rising high behind the street (+9..13m!)
+        if (!openVistaSide && idx % 2 === 0) {
+          const offset1 = w + (inIce || inMarket || inSpecialGap ? 25 : 19.5);
+          const p1 = this.streetPos(z + 4, side * offset1, 9.2 + (idx % 3) * 2.2);
+          this.buildDetailedHouse(p1, yaw, side, idx + 3, 1, whimsical);
         }
 
-        // Tier 2: Upper cliffside silhouettes & snow pines framing the valley (+15m up!)
-        if (idx % 3 === 0) {
-          const offset2 = w + 41;
-          const p2 = this.streetPos(z + 9, side * offset2, 15.5 + (idx % 2) * 3.2);
+        // Tier 2: High upper-cliff castle towers & snow pines crowning the mountainside (+19m!)
+        if (!openVistaSide && idx % 3 === 0) {
+          const offset2 = w + 35;
+          const p2 = this.streetPos(z + 8, side * offset2, 18.5 + (idx % 2) * 3.5);
           if (idx % 6 === 0) {
-            this.buildHouse(p2, yaw, side, idx + 7, 2, false);
+            this.buildDetailedHouse(p2, yaw, side, idx + 7, 2, false);
           } else {
-            this.snowPine(p2.x, p2.z, 1.55 + (idx % 3) * 0.25, idx % 4 === 0);
+            this.snowPine(p2.x, p2.z, 1.6 + (idx % 3) * 0.28, idx % 4 === 0);
           }
         }
 
-        // Streetlamps & warm curb glow
-        if (!inIce && idx % 2 === 0) {
-          const lp = this.streetPos(z, side * (w + 1.8), 0);
+        // Warm streetlamps along urban curbs (not blocking special gaps or cliff parapet)
+        if (!inIce && !openVistaSide && !inSpecialGap && idx % 2 === 0) {
+          const lp = this.streetPos(z, side * (w + 1.45), 0);
           this.lampAt(lp, whimsical && idx % 4 === 0);
         }
         idx++;
       }
 
-      // Festive overhead garlands crossing the winding street
-      if (!inIce && z % 68 < 17) {
+      // Dense festive overhead garlands crisscrossing between facing medieval facades!
+      if (!inIce && !inSpecialGap && cliffSide === 0 && z % 52 < 15) {
         this.streetFestoon(z, 9.2);
       }
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Overpass Stone Footbridges with Cheering Villagers (z = 265, 510, 1095, 1425)
+  // High-Altitude Mountain Cliff Overlooks (Open Abyss + Distant Valley Lights!)
+  // ---------------------------------------------------------------------------
+
+  private buildCliffOverlooks() {
+    for (const cliff of this.track.cliffOverlooks ?? []) {
+      const s = cliff.side;
+      // 1. Continuous carved stone belvedere parapet + wrought-iron railing + glowing lanterns along the cliff drop!
+      for (let z = cliff.zStart; z <= cliff.zEnd; z += 10) {
+        const w = this.halfWidth(z) + 1.3;
+        const p = this.streetPos(z, s * w, 0);
+        const yaw = this.streetYaw(z);
+        this.withFrame(p, yaw, () => {
+          // Deep cantilevered stone retaining cliff wall plunging down into the abyss
+          this.box(DARK_STONE, s * 1.1, -13, 0, 4.2, 26, 10.6);
+          this.box(WARM_STONE, 0, 0.65, 0, 1.15, 1.35, 10.4);
+          this.box(SNOW, 0, 1.42, 0, 1.3, 0.24, 10.5);
+          // Stone parapet pillars + wrought-iron rails
+          this.box(WARM_STONE, 0, 1.15, -4.8, 1.45, 2.35, 1.45);
+          this.box(SNOW, 0, 2.4, -4.8, 1.55, 0.26, 1.55);
+          this.box(SLATE, 0, 1.95, 0, 0.14, 0.14, 9.6);
+          if (Math.round(z) % 20 < 10) {
+            // Warm glowing cliffside belvedere lantern!
+            this.box(SLATE, 0, 3.1, -4.8, 0.22, 1.4, 0.22);
+            this.box(GOLD, 0, 3.95, -4.8, 0.72, 0.92, 0.72, true);
+            this.cone(SLATE, 0, 4.65, -4.8, 0.78, 0.55);
+          }
+        });
+      }
+
+      // 2. Jagged cliff crags, precariously perched pines, distant twinkling valley hamlet & low cloud wisps!
+      for (let i = 0; i < 8; i++) {
+        const z = cliff.zStart + 14 + (i / 7) * (cliff.zEnd - cliff.zStart - 28);
+        const cx = this.centerX(z);
+        const baseY = this.height(cx, z);
+        const cragX = cx + s * (this.halfWidth(z) + 11 + (i % 3) * 6.5);
+        const cragY = baseY - 11 - (i % 3) * 5;
+        // Rocky snow-dusted cliff buttress plunging below road level
+        this.box(DARK_STONE, cragX, cragY - 12, z, 8 + (i % 3) * 3, 26, 9.5);
+        this.box(SNOW, cragX, cragY + 1.2, z, 8.2 + (i % 3) * 3, 0.7, 9.7);
+        this.snowPine(cragX, z, 1.35 + (i % 2) * 0.35, false, cragY + 1.4);
+
+        // Distant miniature illuminated Alpine village clustered down in the mountain gorge (-24..-40m)!
+        const valX = cx + s * (this.halfWidth(z) + 34 + (i % 4) * 11);
+        const valY = baseY - 26 - (i % 3) * 6;
+        const valZ = z + ((i % 2) * 2 - 1) * 9;
+        this.box(DARK_STONE, valX, valY - 5, valZ, 6.4, 10, 6.4);
+        this.box(FACADE_PALETTE[i % FACADE_PALETTE.length]!, valX, valY + 2.4, valZ, 5.4, 5.0, 5.4);
+        this.cone(ROOF_PALETTE[i % ROOF_PALETTE.length]!, valX, valY + 6.8, valZ, 4.6, 4.8);
+        this.cone(SNOW, valX, valY + 7.2, valZ, 4.0, 3.8);
+        this.ball(GOLD, valX - s * 2.8, valY + 2.8, valZ - 1.1, 0.62);
+        this.ball(AMBER, valX - s * 2.8, valY + 2.8, valZ + 1.1, 0.56);
+
+        // Soft drifting valley cloud wisps floating far below the road (-20m) to amplify high-altitude depth!
+        if (i % 2 === 0) {
+          const cloudX = cx + s * (this.halfWidth(z) + 32 + i * 3);
+          const cloudY = baseY - 22 - (i % 3) * 4;
+          this.actor(
+            cloudX,
+            cloudY,
+            z,
+            (p, t) => {
+              p.position.set(cloudX + Math.sin(t * 0.22 + i) * 7, cloudY, z + Math.cos(t * 0.18 + i) * 6);
+            },
+            () => {
+              this.add('smoke', SNOW, pt(0, 0, 0), pt(12, 2.4, 7.5));
+              this.add('smoke', SNOW, pt(6, 0.8, 3), pt(9, 2.1, 6.2));
+            },
+          );
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Stunt Jump #1: Broken Medieval Stone Bridge over Animated Horse-Drawn Carriages!
+  // ---------------------------------------------------------------------------
+
+  private buildBrokenBridgeJump() {
+    const bridge = (this.track.clockTowers ?? []).find((t) => t.kind === 'bridge');
+    if (!bridge) return;
+
+    const zMid = bridge.z; // 535m
+    const zLaunch = zMid - 18; // 517m (crumbling stone launch edge)
+    const zLand = zMid + 17; // 552m (far stone landing edge)
+    const cx = this.centerX(zMid);
+    const roadYLaunch = this.height(cx, zLaunch - 2);
+    const roadYLand = this.height(cx, zLand + 2);
+    const streetY = this.height(cx, zMid); // sunken -6.2m cobblestone street below!
+    const halfW = this.halfWidth(zMid);
+
+    // 1. Approach & Landing Broken Stone Viaduct Abutments with jagged masonry & splintered beams!
+    for (const [edgeZ, edgeY, dir] of [
+      [zLaunch, roadYLaunch, 1] as const,
+      [zLand, roadYLand, -1] as const,
+    ]) {
+      this.withFrame(pt(cx, edgeY, edgeZ), 0, () => {
+        // Massive vaulted stone bridge abutment holding up the track
+        this.box(DARK_STONE, 0, -4.5, -dir * 4.5, halfW * 2 + 8, 10, 9.5);
+        this.box(WARM_STONE, 0, -0.4, -dir * 4.0, halfW * 2 + 4, 1.4, 8.8);
+        // Jagged broken stone edge slabs & splintered dark-timber bridge beams jutting over the chasm!
+        for (let b = -4; b <= 4; b++) {
+          const bx = b * 2.6;
+          const jut = 1.4 + (Math.abs(b * 3) % 3) * 1.1;
+          this.box(WARM_STONE, bx, -0.45, dir * (jut * 0.5), 2.1, 1.05, jut);
+          this.box(TIMBER, bx + 0.4, -0.75, dir * (jut * 0.85), 0.36, 0.34, jut + 2.4, false, 0, dir * 0.14);
+        }
+        // Flanking medieval stone bridge guard towers with glowing braziers & side parapets!
+        for (const s of [-1, 1]) {
+          this.box(WARM_STONE, s * (halfW + 1.8), 1.4, -dir * 4.5, 2.2, 4.4, 11.5);
+          this.box(SNOW, s * (halfW + 1.8), 3.7, -dir * 4.5, 2.4, 0.35, 11.7);
+          this.gothicTower(s * (halfW + 3.2), -2, -dir * 2.5, 2.6, 13, 9.5, COPPER);
+          this.ball(AMBER, s * (halfW + 0.6), 3.4, dir * 0.2, 0.55);
+        }
+      });
+    }
+
+    // Glowing golden launch chevrons leading straight off the broken bridge ramp!
+    for (let k = 0; k < 4; k++) {
+      const gz = zLaunch - 16 + k * 4.5;
+      const gy = this.height(cx, gz) + 0.16;
+      this.beam(GOLD, pt(cx - 3.6, gy, gz - 1.4), pt(cx, gy, gz + 1.2), 0.34, true);
+      this.beam(GOLD, pt(cx + 3.6, gy, gz - 1.4), pt(cx, gy, gz + 1.2), 0.34, true);
+    }
+
+    // 2. Bustling Lower Cobblestone Cross-Street directly underneath the broken bridge gap!
+    this.withFrame(pt(cx, streetY, zMid), 0, () => {
+      // Wide lower snow-dusted cobblestone avenue running perpendicular (X = -46..+46)
+      this.box(COBBLE, 0, -0.35, 0, 96, 0.9, 17.5);
+      // Warm curb lanterns lining both edges of the lower street
+      for (let lx = -32; lx <= 32; lx += 10.5) {
+        for (const lz of [-7.6, 7.6]) {
+          this.box(SLATE, lx, 1.9, lz, 0.22, 3.8, 0.22);
+          this.box(GOLD, lx, 4.0, lz, 0.68, 0.88, 0.68, true);
+        }
+      }
+      // Vaulted stone city archways framing the left & right entrances of the lower cross-street
+      for (const s of [-1, 1]) {
+        const ax = s * (halfW + 10.5);
+        this.box(WARM_STONE, ax, 5.8, 0, 5.2, 12, 22);
+        this.box(DARK_STONE, ax, 2.8, -8.5, 5.8, 7.2, 4.2);
+        this.box(DARK_STONE, ax, 2.8, 8.5, 5.8, 7.2, 4.2);
+        this.box(SNOW, ax, 12.1, 0, 5.8, 0.65, 22.6);
+        this.ball(AMBER, ax - s * 2.8, 6.2, -5.8, 0.48);
+        this.ball(AMBER, ax - s * 2.8, 6.2, 5.8, 0.48);
+      }
+    });
+
+    // 3. THREE ANIMATED HORSE-DRAWN CARRIAGES trotting right underneath Rudolf's jump!
+    const carriageSpecs = [
+      { zOff: -3.2, dir: 1, speed: 7.4, phase: 0, horse: 0x5c3624, coach: RED },
+      { zOff: 3.4, dir: -1, speed: 6.8, phase: 22, horse: 0xe9e2d8, coach: 0x225d8a },
+      { zOff: -3.2, dir: 1, speed: 7.4, phase: 38, horse: 0x3b261c, coach: PINE },
+    ];
+    for (let i = 0; i < carriageSpecs.length; i++) {
+      const c = carriageSpecs[i]!;
+      const cz = zMid + c.zOff;
+      this.actor(
+        cx,
+        streetY + 0.15,
+        cz,
+        (p, t) => {
+          const span = 74;
+          const raw = ((t * c.speed + c.phase) % span) - span * 0.5;
+          const x = cx + c.dir * raw;
+          const trotBob = Math.abs(Math.sin(t * 7.2 + i * 1.9)) * 0.14;
+          p.position.set(x, streetY + 0.15 + trotBob, cz);
+          p.rotation.set(0, c.dir > 0 ? 0 : Math.PI, Math.sin(t * 7.2 + i) * 0.035, 'YXZ');
+        },
+        () => this.buildHorseCarriageParts(c.horse, c.coach),
+      );
+    }
+
+    // Cheering spectators watching Rudolf leap from the broken bridge balconies!
+    for (const s of [-1, 1]) {
+      for (const dz of [-4, 4]) {
+        const vx = cx + s * (halfW + 1.8);
+        const vz = zLaunch - 4 + dz;
+        const vy = roadYLaunch + 3.9;
+        this.actor(
+          vx,
+          vy,
+          vz,
+          (p, t) => {
+            p.position.y = vy + Math.abs(Math.sin(t * 4.5 + s + dz)) * 0.34;
+            p.rotation.set(0, -s * Math.PI * 0.5, Math.sin(t * 5.2 + dz) * 0.14, 'YXZ');
+          },
+          () => this.buildVillagerParts(s > 0 ? RED : 0x2d68b8, GOLD, true, false),
+        );
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Arched Stone Footbridges with Cheering Villagers (z = 215, 950, 1440)
   // ---------------------------------------------------------------------------
 
   private buildOverpassBridges() {
-    for (const z of [265, 510, 1095, 1425]) {
+    for (const z of [215, 950, 1440]) {
       const origin = this.streetPos(z, 0, 0);
       const yaw = this.streetYaw(z);
-      const span = this.halfWidth(z) + 5.5;
-      const deckH = 7.4;
+      const span = this.halfWidth(z) + 4.8;
+      const deckH = 7.8;
 
       this.withFrame(origin, yaw, () => {
-        // Bridge piers
         for (const s of [-1, 1]) {
           this.box(WARM_STONE, s * (span + 1.4), deckH * 0.5 - 2, 0, 3.4, deckH + 5, 5.2);
           this.box(SNOW, s * (span + 1.4), deckH + 2.2, 0, 3.8, 0.45, 5.6);
         }
-        // Arched bridge deck + railings + holiday garlands
         const segs = 14;
         for (let i = 0; i < segs; i++) {
-          const u = (i + 0.5) / segs * 2 - 1; // -1..1
+          const u = ((i + 0.5) / segs) * 2 - 1;
           const x = u * span;
-          const archLift = (1 - u * u) * 2.1;
+          const archLift = (1 - u * u) * 2.2;
           const segW = (span * 2) / segs + 0.2;
           this.box(WARM_STONE, x, deckH + archLift, 0, segW, 1.0, 4.4);
           this.box(SNOW, x, deckH + archLift + 0.55, 0, segW, 0.28, 4.6);
@@ -817,10 +1148,9 @@ export class MagicTownWorld {
         }
       });
 
-      // Cheering townsfolk standing on the overpass bridge waving down at Rudolf!
       for (let v = -2; v <= 2; v++) {
         const u = v * 0.3;
-        const archLift = (1 - u * u) * 2.1;
+        const archLift = (1 - u * u) * 2.2;
         const localPt = pt(u * span, deckH + archLift + 0.72, -1.2);
         const q = new THREE.Quaternion().setFromAxisAngle(pt(0, 1, 0), yaw);
         const worldPt = localPt.applyQuaternion(q).add(origin);
@@ -841,29 +1171,27 @@ export class MagicTownWorld {
   }
 
   // ---------------------------------------------------------------------------
-  // Illuminated Holiday Steam Train chugging across an Alpine Viaduct (z = 615)
+  // Illuminated Holiday Steam Train Viaduct (z = 640m)
   // ---------------------------------------------------------------------------
 
   private buildSteamTrainViaduct() {
-    const z = 615;
+    const z = 640;
     const origin = this.streetPos(z, 0, 0);
     const yaw = this.streetYaw(z);
-    const span = this.halfWidth(z) + 28;
+    const span = this.halfWidth(z) + 26;
     const deckH = 11.2;
 
     this.withFrame(origin, yaw, () => {
-      // Stone viaduct bridge deck & tall arches
       this.box(DARK_STONE, 0, deckH, 0, span * 2, 1.5, 4.2);
       this.box(SNOW, 0, deckH + 0.85, 0, span * 2, 0.3, 4.4);
-      for (const px of [-span + 4, -this.halfWidth(z) - 4, this.halfWidth(z) + 4, span - 4]) {
+      for (const px of [-span + 4, -this.halfWidth(z) - 3.6, this.halfWidth(z) + 3.6, span - 4]) {
         this.box(WARM_STONE, px, deckH * 0.5 - 3, 0, 3.4, deckH + 7, 4.4);
       }
-      for (let i = -14; i <= 14; i++) {
+      for (let i = -13; i <= 13; i++) {
         this.ball(GOLD, i * 3.1, deckH + 1.15, -2.2, 0.2);
       }
     });
 
-    // Animated locomotive + 3 glowing warm passenger carriages gliding smoothly across the viaduct!
     const q = new THREE.Quaternion().setFromAxisAngle(pt(0, 1, 0), yaw);
     const axisX = pt(1, 0, 0).applyQuaternion(q);
     this.actor(
@@ -877,14 +1205,12 @@ export class MagicTownWorld {
         p.rotation.set(0, yaw, 0);
       },
       () => {
-        // Red & gold festive steam locomotive
         this.box(RED, 0, 1.4, 0, 5.4, 2.3, 2.6);
         this.box(DARK_STONE, 2.2, 1.15, 0, 3.2, 1.8, 2.2);
         this.box(GOLD, 3.2, 2.4, 0, 0.75, 1.4, 0.75, true);
         this.ball(IVORY, 3.85, 1.4, 0, 0.42);
         this.box(GOLD, 0, 2.65, 0, 5.6, 0.28, 2.8, true);
         this.box(IVORY, -0.8, 1.65, -1.35, 1.8, 1.1, 0.12, true);
-        // 3 illuminated holiday carriages
         for (let c = 1; c <= 3; c++) {
           const cx = -c * 6.8;
           this.box(c % 2 === 1 ? PINE : RED, cx, 1.45, 0, 5.8, 2.5, 2.5);
@@ -899,7 +1225,7 @@ export class MagicTownWorld {
   }
 
   // ---------------------------------------------------------------------------
-  // Zone: Winter Ice Skating Piazza (z = 755..915m)
+  // Winter Ice Skating Piazza (z = 705..855m)
   // ---------------------------------------------------------------------------
 
   private buildIcePiazza() {
@@ -907,18 +1233,17 @@ export class MagicTownWorld {
     const cx = this.centerX(cz);
     const cy = this.height(cx, cz);
 
-    // Glowing decorative inlaid ice rings centered on the curve
     for (const [rx, rz] of [
-      [18, 52],
-      [12, 30],
-      [6, 14],
+      [15, 48],
+      [10, 28],
+      [5, 13],
     ]) {
       const ringPt = (a: number) => {
         const px = cx + rx * Math.sin(a);
         const pz = cz + rz * Math.cos(a);
         return pt(px, this.height(px, pz) + 0.06, pz);
       };
-      const steps = 64;
+      const steps = 60;
       for (let j = 0; j < steps; j++) {
         this.beam(
           j % 6 === 0 ? IVORY : 0x8de8ff,
@@ -930,28 +1255,25 @@ export class MagicTownWorld {
       }
     }
 
-    // Cozy terraced hillside houses & festive pines framing both sides of the Ice Piazza
-    for (let z = this.iceZoneStart - 5; z <= this.iceZoneEnd + 5; z += 26) {
+    for (let z = this.iceZoneStart - 5; z <= this.iceZoneEnd + 5; z += 22) {
       const w = this.halfWidth(z);
       const yaw = this.streetYaw(z);
       for (const side of [-1, 1]) {
-        const p = this.streetPos(z, side * (w + 13.5), 1.5);
-        this.buildHouse(p, yaw, side, Math.floor(z / 13) + (side > 0 ? 1 : 0), 0, true);
-        const tp = this.streetPos(z + 11, side * (w + 5.5), 0);
-        if (Math.abs(z - cz) > 18 || side > 0) this.snowPine(tp.x, tp.z, 1.25, true);
+        const p = this.streetPos(z, side * (w + 9.5), 1.0);
+        this.buildDetailedHouse(p, yaw, side, Math.floor(z / 11) + (side > 0 ? 1 : 0), 0, true);
+        const tp = this.streetPos(z + 10, side * (w + 4.2), 0);
+        if (Math.abs(z - cz) > 16 || side > 0) this.snowPine(tp.x, tp.z, 1.2, true);
       }
     }
 
-    // Festive piazza tree perched safely on the outer shoulder so Green-track riders have a wide open lane!
     const treePos = this.streetPos(cz, -(this.halfWidth(cz) + 3.5), 0);
-    this.snowPine(treePos.x, treePos.z, 2.4, true);
-    this.star(treePos.x, treePos.y + 23.5, treePos.z, 1.7);
+    this.snowPine(treePos.x, treePos.z, 2.3, true);
+    this.star(treePos.x, treePos.y + 22.5, treePos.z, 1.7);
 
-    // Cheerful animated skaters (villagers + friendly Ёлкины) gliding in wide scenic loops
     for (let i = 0; i < 6; i++) {
       const z0 = cz + (i - 2.5) * 20;
       const c0 = this.centerX(z0);
-      const rx = i % 2 === 0 ? 11.5 : 15;
+      const rx = i % 2 === 0 ? 11.5 : 14;
       const rz = 11;
       const isElkin = i % 2 === 0;
       const coat = COAT_PALETTE[i % COAT_PALETTE.length]!;
@@ -978,61 +1300,116 @@ export class MagicTownWorld {
   }
 
   // ---------------------------------------------------------------------------
-  // Zone: Christmas Market Stalls, Ferris Wheel & Carousel (z = 950..1165m)
+  // Christmas Market Stalls WITH REAL ANIMATED VENDORS + Fairground (z = 875..1035m)
   // ---------------------------------------------------------------------------
 
+  private buildMarketStallWithVendor(z: number, side: -1 | 1, idx: number, lateralExtra = 4.6) {
+    const w = this.halfWidth(z);
+    const yaw = this.streetYaw(z);
+    const p = this.streetPos(z, side * (w + lateralExtra), 0);
+    const sellsPretzels = idx % 2 === 0;
+    const awningCol = sellsPretzels ? RED : PINE;
+    const q = new THREE.Quaternion().setFromAxisAngle(pt(0, 1, 0), yaw);
+
+    this.withFrame(p, yaw, () => {
+      // Rear wooden wall + timber counter facing the street (-side)
+      this.box(DARK_TIMBER, side * 1.9, 2.2, 0, 0.32, 4.4, 8.4);
+      this.box(TIMBER, -side * 0.85, 0.95, 0, 2.4, 1.9, 8.2);
+      // Warm glowing counter ledge + snow trim
+      this.box(0xc88a4b, -side * 1.1, 1.96, 0, 2.7, 0.2, 8.4);
+      this.box(SNOW, side * 1.9, 4.5, 0, 0.55, 0.24, 8.6);
+      // Corner awning posts
+      for (const dz of [-3.9, 3.9]) {
+        this.box(DARK_TIMBER, -side * 1.95, 2.75, dz, 0.26, 3.4, 0.26);
+        this.box(DARK_TIMBER, side * 1.95, 3.0, dz, 0.26, 4.2, 0.26);
+      }
+      // Striped festive canopy roof + glowing string bulbs
+      for (let j = -3; j <= 3; j++) {
+        this.box(
+          j % 2 === 0 ? awningCol : SNOW,
+          0,
+          4.85,
+          j * 1.28,
+          5.6,
+          0.34,
+          1.25,
+          false,
+          side * 0.16,
+        );
+        this.ball(GOLD, -side * 2.55, 4.15, j * 1.28, 0.16);
+      }
+      // Hanging overhead signboard
+      this.box(GOLD, -side * 2.35, 3.72, 0, 0.18, 0.68, 3.4, true);
+
+      // Goods on display: steaming copper Glühwein kettle + mugs OR golden pretzel racks!
+      if (sellsPretzels) {
+        for (const pz of [-2.4, -1.2, 1.4, 2.5]) {
+          this.box(TIMBER, -side * 1.6, 2.55, pz, 0.16, 1.1, 0.16);
+          this.ball(0xd98a2b, -side * 1.6, 2.85, pz, 0.34, false, 0.26, 0.12);
+          this.ball(GOLD, -side * 1.68, 2.5, pz, 0.22, false, 0.18, 0.12);
+        }
+        this.box(0xb56b30, -side * 1.4, 2.25, 0, 0.9, 0.45, 1.4);
+      } else {
+        // Gleaming copper mulled-wine cauldron + glowing ceramic mugs
+        this.ball(0xc96d32, -side * 1.15, 2.52, -1.6, 0.65, false, 0.56, 0.65);
+        this.box(GOLD, -side * 1.15, 2.95, -1.6, 0.95, 0.12, 0.95, true);
+        for (const mz of [0.8, 1.6, 2.4]) {
+          this.box(BURGUNDY, -side * 1.65, 2.24, mz, 0.32, 0.4, 0.32);
+          this.ball(IVORY, -side * 1.65, 2.52, mz, 0.12);
+        }
+      }
+    });
+
+    // Animated Vendor standing right behind the counter welcoming Rudolf!
+    const vendorWorld = pt(side * 0.65, 0.55, 0).applyQuaternion(q).add(p);
+    const coat = COAT_PALETTE[(idx + 1) % COAT_PALETTE.length]!;
+    const hat = HAT_PALETTE[(idx + 2) % HAT_PALETTE.length]!;
+    const faceStreetYaw = yaw - side * Math.PI * 0.5;
+    this.actor(
+      vendorWorld.x,
+      vendorWorld.y,
+      vendorWorld.z,
+      (piv, t) => {
+        const wave = Math.sin(t * 4.4 + idx * 1.7);
+        piv.position.set(vendorWorld.x, vendorWorld.y + Math.abs(wave) * 0.14, vendorWorld.z);
+        piv.rotation.set(0, faceStreetYaw + wave * 0.18, wave * 0.08, 'YXZ');
+        piv.scale.setScalar(1.18);
+      },
+      () => this.buildVendorParts(coat, hat, sellsPretzels),
+    );
+
+    // Rising warm steam puffs from every Glühwein cauldron!
+    if (!sellsPretzels) {
+      const steamOrigin = pt(-side * 1.15, 3.1, -1.6).applyQuaternion(q).add(p);
+      this.actor(
+        steamOrigin.x,
+        steamOrigin.y,
+        steamOrigin.z,
+        (piv, t) => {
+          const u = (t * 0.45 + idx * 0.21) % 1;
+          piv.position.set(steamOrigin.x + Math.sin(t * 2 + idx) * 0.2, steamOrigin.y + u * 2.4, steamOrigin.z);
+          piv.scale.setScalar(0.28 + Math.sin(u * Math.PI) * 0.42);
+        },
+        () => this.add('smoke', SNOW, pt(0, 0, 0), pt(0.9, 1.1, 0.9)),
+      );
+    }
+  }
+
   private buildChristmasMarketAndFairground() {
-    // Festive wooden Christmas market stalls along both sides of the curve
-    for (let z = 958; z <= 1152; z += 18) {
-      const w = this.halfWidth(z);
-      const yaw = this.streetYaw(z);
-      for (const side of [-1, 1]) {
-        if ((side < 0 && z > 1005 && z < 1070) || (side > 0 && z > 1095 && z < 1155)) continue;
-        const p = this.streetPos(z, side * (w + 5.8), 0);
-        this.withFrame(p, yaw, () => {
-          this.box(TIMBER, 0, 1.3, 0, 4.6, 2.6, 8.8);
-          this.box(SNOW, 0, 2.7, 0, 5.0, 0.26, 9.2);
-          for (const dz of [-4.0, 4.0]) {
-            this.box(TIMBER, -side * 2.1, 3.6, dz, 0.26, 2.4, 0.26);
-            this.box(TIMBER, side * 2.1, 4.0, dz, 0.26, 3.2, 0.26);
-          }
-          // Striped festive market awning
-          for (let j = -3; j <= 3; j++) {
-            this.box(
-              j % 2 === 0 ? RED : SNOW,
-              0,
-              5.1,
-              j * 1.35,
-              6.2,
-              0.38,
-              1.32,
-              false,
-              side * 0.16,
-            );
-            this.ball(GOLD, -side * 2.9, 4.25, j * 1.35, 0.16);
-          }
-          // Glowing gifts & treats on the counter
-          for (let g = -2; g <= 2; g++) {
-            this.box(
-              g % 2 === 0 ? GOLD : PINE,
-              -side * 1.4,
-              3.1,
-              g * 1.45,
-              0.85,
-              0.75,
-              0.95,
-              g === 0,
-            );
-          }
-        });
+    let stallIdx = 0;
+    for (let z = 885; z <= 1025; z += 18) {
+      for (const side of [-1, 1] as const) {
+        if (side < 0 && z > 915 && z < 980) continue; // room for Ferris Wheel terrace
+        if (side > 0 && z > 970 && z < 1028) continue; // room for Carousel terrace
+        this.buildMarketStallWithVendor(z, side, stallIdx++, 4.5);
       }
     }
 
-    // Glowing Ferris Wheel rising above the left terrace (z = 1038m)
-    const fwBase = this.streetPos(1038, -(this.halfWidth(1038) + 22), 22);
-    const radius = 16.5;
+    // Glowing Ferris Wheel rising above the left terrace (z = 950m)
+    const fwBase = this.streetPos(950, -(this.halfWidth(950) + 19), 22);
+    const radius = 16.0;
     for (const s of [-1, 1]) {
-      this.beam(SLATE, pt(fwBase.x, fwBase.y, fwBase.z), pt(fwBase.x + s * 11, fwBase.y - 25, fwBase.z), 1.6);
+      this.beam(SLATE, pt(fwBase.x, fwBase.y, fwBase.z), pt(fwBase.x + s * 10.5, fwBase.y - 25, fwBase.z), 1.5);
     }
     this.actor(
       fwBase.x,
@@ -1046,11 +1423,9 @@ export class MagicTownWorld {
         for (let i = 0; i < 48; i++) {
           this.beam(GOLD, rim(i, radius), rim(i + 1, radius), 0.3, true);
           this.beam(ROSE, rim(i, radius - 1.3), rim(i + 1, radius - 1.3), 0.24, true);
-          if (i % 4 === 0) {
-            this.beam(MINT, pt(0, 0, 0), rim(i, radius), 0.2, true);
-          }
+          if (i % 4 === 0) this.beam(MINT, pt(0, 0, 0), rim(i, radius), 0.2, true);
         }
-        this.star(0, 0, -0.7, 3.8);
+        this.star(0, 0, -0.7, 3.6);
       },
     );
     for (let i = 0; i < 10; i++) {
@@ -1070,10 +1445,10 @@ export class MagicTownWorld {
       );
     }
 
-    // Spinning Holiday Carousel on the right terrace (z = 1125m)
-    const cp = this.streetPos(1125, this.halfWidth(1125) + 17, 0);
-    this.box(0xaa4b5c, cp.x, cp.y - 1, cp.z, 18, 5, 18);
-    this.box(GOLD, cp.x, cp.y + 1.6, cp.z, 18.4, 0.28, 18.4, true);
+    // Spinning Holiday Carousel on the right terrace (z = 1002m)
+    const cp = this.streetPos(1002, this.halfWidth(1002) + 16, 0);
+    this.box(0xaa4b5c, cp.x, cp.y - 1, cp.z, 17, 5, 17);
+    this.box(GOLD, cp.x, cp.y + 1.6, cp.z, 17.4, 0.28, 17.4, true);
     this.actor(
       cp.x,
       cp.y + 1.7,
@@ -1082,21 +1457,21 @@ export class MagicTownWorld {
         p.rotation.y = t * 0.42;
       },
       () => {
-        this.cone(RED, 0, 8.8, 0, 11.2, 5.8);
-        this.box(GOLD, 0, 5.5, 0, 1.0, 11, 1.0, true);
-        this.star(0, 12.2, 0, 1.6);
+        this.cone(RED, 0, 8.6, 0, 10.8, 5.6);
+        this.box(GOLD, 0, 5.3, 0, 1.0, 10.8, 1.0, true);
+        this.star(0, 12.0, 0, 1.6);
         for (let i = 0; i < 12; i++) {
           const a = (TAU * i) / 12;
           const dx = Math.cos(a);
           const dz = Math.sin(a);
-          this.beam(i % 2 ? GOLD : IVORY, pt(0, 11.7, 0), pt(dx * 11.2, 5.9, dz * 11.2), 0.32, true);
-          this.ball(i % 2 ? GOLD : ROSE, dx * 11.1, 5.8, dz * 11.1, 0.45);
+          this.beam(i % 2 ? GOLD : IVORY, pt(0, 11.4, 0), pt(dx * 10.8, 5.7, dz * 10.8), 0.3, true);
+          this.ball(i % 2 ? GOLD : ROSE, dx * 10.7, 5.6, dz * 10.7, 0.44);
           if (i % 2 === 0) {
-            const mx = dx * 7.6;
-            const mz = dz * 7.6;
-            this.box(GOLD, mx, 3.0, mz, 0.16, 6.0, 0.16, true);
-            this.ball(SNOW, mx, 2.1, mz, 1.1, false, 0.7, 1.0);
-            this.box(RED, mx, 2.6, mz, 1.15, 0.26, 1.15);
+            const mx = dx * 7.2;
+            const mz = dz * 7.2;
+            this.box(GOLD, mx, 2.9, mz, 0.16, 5.8, 0.16, true);
+            this.ball(SNOW, mx, 2.0, mz, 1.05, false, 0.68, 0.96);
+            this.box(RED, mx, 2.5, mz, 1.1, 0.25, 1.1);
           }
         }
       },
@@ -1104,25 +1479,137 @@ export class MagicTownWorld {
   }
 
   // ---------------------------------------------------------------------------
-  // Storybook Clockwork Arch aligned to the zigzag curve (z = 1255m)
+  // Zone 7: THE GOLDEN STARSPIRE LOOP-THE-LOOP (zEntry = 1320m, R = 15.5m!)
+  // ---------------------------------------------------------------------------
+
+  private buildLoopTheLoop() {
+    for (const loop of this.track.loops ?? []) {
+      const segs = 72;
+      const trackW = 6.8;
+      let prevL: THREE.Vector3 | null = null;
+      let prevR: THREE.Vector3 | null = null;
+      const upVec = new THREE.Vector3();
+      const fwdVec = new THREE.Vector3();
+      const rightVec = new THREE.Vector3();
+      const basisMat = new THREE.Matrix4();
+      const qSeg = new THREE.Quaternion();
+
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const p = sampleLoop(this.surface, loop, t);
+        fwdVec.set(p.dx, p.dy, p.dz).normalize();
+        // Inward normal of the vertical loop points toward loop center
+        upVec.set(0, Math.cos(p.angle), -Math.sin(p.angle)).normalize();
+        rightVec.crossVectors(upVec, fwdVec).normalize();
+        upVec.crossVectors(fwdVec, rightVec).normalize();
+
+        const center = pt(p.x, p.y, p.z);
+        const railL = center.clone().addScaledVector(rightVec, -trackW * 0.5).addScaledVector(upVec, 0.65);
+        const railR = center.clone().addScaledVector(rightVec, trackW * 0.5).addScaledVector(upVec, 0.65);
+
+        if (i < segs) {
+          const pNext = sampleLoop(this.surface, loop, (i + 1) / segs);
+          const segLen = Math.hypot(pNext.x - p.x, pNext.y - p.y, pNext.z - p.z) + 0.16;
+          basisMat.makeBasis(rightVec, upVec, fwdVec);
+          qSeg.setFromRotationMatrix(basisMat);
+
+          // Snow-covered gilded loop deck + festive crimson underside truss + bright outer gold rim!
+          const deckCenter = center.clone().addScaledVector(upVec, -0.25);
+          this.add('box', SNOW, deckCenter, pt(trackW, 0.34, segLen), qSeg.clone());
+          this.add('box', BURGUNDY, center.clone().addScaledVector(upVec, -0.68), pt(trackW + 0.6, 0.55, segLen), qSeg.clone());
+          if (i % 2 === 0) {
+            this.add('neon', GOLD, center.clone().addScaledVector(upVec, -1.0), pt(trackW + 0.72, 0.16, segLen * 0.65), qSeg.clone());
+          }
+
+          // Luminous golden & mint-cyan speed chevrons on the loop roadway!
+          if (i % 4 === 0) {
+            this.add(
+              'neon',
+              i % 8 === 0 ? GOLD : MINT,
+              center.clone().addScaledVector(upVec, -0.02),
+              pt(trackW * 0.72, 0.1, 0.45),
+              qSeg.clone(),
+            );
+          }
+        }
+
+        if (prevL && prevR) {
+          this.beam(GOLD, prevL, railL, 0.24, true);
+          this.beam(MINT, prevR, railR, 0.24, true);
+          if (i % 3 === 0) {
+            this.ball(LIGHTS[i % 4], railL.x, railL.y + 0.2, railL.z, 0.26);
+            this.ball(LIGHTS[(i + 2) % 4], railR.x, railR.y + 0.2, railR.z, 0.26);
+          }
+        }
+        prevL = railL;
+        prevR = railR;
+
+        // Ornate alpine wrought-iron & stone support trestles anchoring the vertical circle to the ground
+        if (i > 4 && i < segs - 4 && i % 9 === 0) {
+          const groundY = this.height(p.x, p.z) - 1.5;
+          if (p.y - groundY > 3.5) {
+            const outerAnchor = center.clone().addScaledVector(upVec, -1.0);
+            for (const s of [-1, 1]) {
+              const top = outerAnchor.clone().addScaledVector(rightVec, s * (trackW * 0.48));
+              const bot = pt(top.x + s * 4.5, groundY, top.z);
+              this.beam(SLATE, top, bot, 0.55);
+              this.box(WARM_STONE, bot.x, groundY + 1.2, bot.z, 2.2, 3.0, 2.2);
+            }
+          }
+        }
+      }
+
+      // Giant radiant Star Crest crowning the top of the 31m Loop-the-Loop!
+      const apex = sampleLoop(this.surface, loop, 0.5);
+      this.star(apex.x, apex.y + 4.2, apex.z, 3.2);
+
+      // Glowing golden entry gateway arch leading straight into the Loop-the-Loop!
+      const entryZ = loop.zEntry - 32;
+      const entryX = this.centerX(entryZ);
+      const entryY = this.height(entryX, entryZ);
+      this.withFrame(pt(entryX, entryY, entryZ), 0, () => {
+        for (const s of [-1, 1]) {
+          this.box(WARM_STONE, s * 9.2, 5.0, 0, 2.0, 11.5, 2.0);
+          this.ball(GOLD, s * 9.2, 11.2, 0, 0.72);
+        }
+        this.box(RED, 0, 10.6, 0, 19.6, 1.8, 1.4);
+        this.box(GOLD, 0, 10.6, -0.78, 18.6, 0.36, 0.14, true);
+        this.star(0, 13.0, 0, 1.8);
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Stunt Jump #2: Storybook Clockwork Arch & Passing Carriage Cross-Alley (z = 1525m)
   // ---------------------------------------------------------------------------
 
   private buildClockArch() {
-    for (const { z, halfWidth: w } of this.track.clockTowers ?? []) {
-      const origin = this.streetPos(z, 0, 0);
+    for (const tower of this.track.clockTowers ?? []) {
+      if (tower.kind === 'bridge') continue;
+      const { z, halfWidth: w } = tower;
+      const cx = this.centerX(z);
+      const streetY = this.height(cx, z);
+      const launchY = this.height(cx, z - 20);
       const yaw = this.streetYaw(z);
       const q = new THREE.Quaternion().setFromAxisAngle(pt(0, 1, 0), yaw);
 
+      // Glowing launch chevrons on the ski-jump ramp before the Clockwork Arch!
+      for (let k = 0; k < 3; k++) {
+        const gz = z - 32 + k * 4.5;
+        const gy = this.height(cx, gz) + 0.15;
+        this.beam(GOLD, pt(cx - 3.2, gy, gz - 1.2), pt(cx, gy, gz + 1.0), 0.3, true);
+        this.beam(GOLD, pt(cx + 3.2, gy, gz - 1.2), pt(cx, gy, gz + 1.0), 0.3, true);
+      }
+
+      const origin = pt(cx, launchY, z);
       this.withFrame(origin, yaw, () => {
-        // Twin flanking spire towers
-        this.gothicTower(-(w + 3.2), -2, 0, 3.0, 18, 12);
-        this.gothicTower(w + 3.2, -2, 0, 3.0, 18, 12);
-        // Upper clockhouse spanning over the street
+        this.gothicTower(-(w + 3.0), -6, 0, 3.0, 22, 12);
+        this.gothicTower(w + 3.0, -6, 0, 3.0, 22, 12);
         this.box(0xc8786e, 0, 19.5, 0, w * 2 + 2, 11.5, 6.8);
         this.box(SNOW, 0, 25.6, 0, w * 2 + 3.2, 0.9, 7.6);
-        this.cone(SLATE, 0, 31.5, 0, 11.0, 11.5);
+        this.cone(SLATE, 0, 31.5, 0, 10.5, 11.5);
         this.star(0, 37.8, 0, 2.2);
-        // Illuminated clock dial
+        // Illuminated golden clock dial
         this.ball(TIMBER, 0, 19.5, -3.6, 5.4, false, 5.4, 0.42);
         this.ball(IVORY, 0, 19.5, -3.95, 4.9, true, 4.9, 0.3);
         for (let i = 0; i < 12; i++) {
@@ -1131,6 +1618,21 @@ export class MagicTownWorld {
         }
         this.ball(RED, 0, 19.5, -4.55, 0.48);
       });
+
+      // Sunken lower festive cross-alley with a passing horse-drawn sleigh right under the Clockwork Arch!
+      this.box(COBBLE, cx, streetY - 0.3, z, 72, 0.8, 12.5);
+      this.actor(
+        cx,
+        streetY + 0.15,
+        z,
+        (p, t) => {
+          const span = 62;
+          const x = cx - (((t * 7.2 + 14) % span) - span * 0.5);
+          p.position.set(x, streetY + 0.15 + Math.abs(Math.sin(t * 7.0)) * 0.12, z);
+          p.rotation.set(0, Math.PI, 0);
+        },
+        () => this.buildHorseCarriageParts(0xede6dc, BURGUNDY),
+      );
 
       // Rotating clock hands in world space
       const facePos = pt(0, 19.5, -4.4).applyQuaternion(q).add(origin);
@@ -1149,18 +1651,19 @@ export class MagicTownWorld {
   }
 
   // ---------------------------------------------------------------------------
-  // Live City Actors: Strolling Villagers, Cheering Spectators & Gliding Sleighs
+  // Live City Actors: Strolling Villagers & Cheering Spectators
   // ---------------------------------------------------------------------------
 
   private buildStreetLife() {
-    // 36 animated townsfolk strolling & waving along sidewalks down the entire city!
-    for (let i = 0; i < 36; i++) {
-      const z = 75 + i * 40;
+    for (let i = 0; i < 34; i++) {
+      const z = 78 + i * 44;
       if (z >= this.iceZoneStart - 12 && z <= this.iceZoneEnd + 12) continue;
-      const side = i % 2 === 0 ? -1 : 1;
+      if (this.nearSunkenOrLoop(z)) continue;
+      const cliffSide = this.cliffSideAt(z);
+      const side: -1 | 1 = cliffSide !== 0 ? (cliffSide === 1 ? -1 : 1) : i % 2 === 0 ? -1 : 1;
       const w = this.halfWidth(z);
       const yaw = this.streetYaw(z);
-      const base = this.streetPos(z, side * (w + 2.4), 0);
+      const base = this.streetPos(z, side * (w + 1.8), 0);
       const coat = COAT_PALETTE[i % COAT_PALETTE.length]!;
       const hat = HAT_PALETTE[(i * 2 + 1) % HAT_PALETTE.length]!;
       const walker = i % 3 !== 0;
@@ -1172,15 +1675,14 @@ export class MagicTownWorld {
         base.z,
         (p, t) => {
           if (walker) {
-            const dz = Math.sin(t * 0.65 + i * 1.7) * 5.2;
+            const dz = Math.sin(t * 0.65 + i * 1.7) * 4.5;
             const zz = z + dz;
-            const wp = this.streetPos(zz, side * (this.halfWidth(zz) + 2.5), 0);
+            const wp = this.streetPos(zz, side * (this.halfWidth(zz) + 1.9), 0);
             const stepBob = Math.abs(Math.sin(t * 5.2 + i)) * 0.14;
             const dir = Math.cos(t * 0.65 + i * 1.7) >= 0 ? 0 : Math.PI;
             p.position.set(wp.x, wp.y + stepBob, wp.z);
             p.rotation.set(0, this.streetYaw(zz) + dir, Math.sin(t * 5.2 + i) * 0.06, 'YXZ');
           } else {
-            // Cheering spectator waving at Rudolf
             const hop = Math.abs(Math.sin(t * 4.4 + i * 2.1)) * 0.28;
             p.position.set(base.x, base.y + hop, base.z);
             p.rotation.set(0, yaw - side * Math.PI * 0.5, Math.sin(t * 6.0 + i) * 0.12, 'YXZ');
@@ -1189,44 +1691,19 @@ export class MagicTownWorld {
         () => this.buildVillagerParts(coat, hat, !walker, holdingGift),
       );
     }
-
-    // 4 glowing holiday sleighs cruising smoothly on the snow along upper side lanes
-    for (let s = 0; s < 4; s++) {
-      const z0 = 240 + s * 320;
-      const side = s % 2 === 0 ? 1 : -1;
-      const p0 = this.streetPos(z0, side * (this.halfWidth(z0) + 12), 0.06);
-      this.actor(
-        p0.x,
-        p0.y,
-        p0.z,
-        (p, t) => {
-          const zz = z0 + Math.sin(t * 0.35 + s * 1.9) * 24;
-          const sp = this.streetPos(zz, side * (this.halfWidth(zz) + 12), 0.06);
-          const dir = Math.cos(t * 0.35 + s * 1.9) >= 0 ? 0 : Math.PI;
-          p.position.copy(sp);
-          p.rotation.set(0, this.streetYaw(zz) + dir, 0);
-        },
-        () => {
-          this.box(RED, 0, 0.9, 0, 1.9, 1.0, 3.6);
-          this.box(GOLD, 0, 1.45, 0, 2.0, 0.2, 3.7, true);
-          for (const rx of [-0.85, 0.85]) this.box(GOLD, rx, 0.2, 0, 0.16, 0.25, 4.2, true);
-          this.ball(IVORY, 0, 1.35, 1.9, 0.34);
-          this.box(PINE, 0, 1.5, -0.7, 1.2, 1.0, 1.1);
-        },
-      );
-    }
   }
 
   // ---------------------------------------------------------------------------
-  // Zone 5: GRAND CHRISTMAS CELEBRATION SQUARE (z = 1560..1875m) — Reference 3!
+  // Zone 9: GRAND CHRISTMAS CELEBRATION SQUARE — ZERO OBSTRUCTING FINISH POLES!
   // ---------------------------------------------------------------------------
 
   private buildChristmasSquare() {
-    const sqZ = this.track.length + 38; // 1838m — giant tree directly ahead beyond the finish ribbon!
+    const finishZ = this.track.length; // 1800m
+    const sqZ = finishZ + 44; // 1844m — giant tree framed cleanly behind the finish arch!
     const sqX = this.centerX(sqZ);
     const sqY = this.height(sqX, sqZ);
 
-    // 1. COLOSSAL 28-meter Centerpiece Christmas Tree (Reference 3!)
+    // 1. COLOSSAL 28-meter Centerpiece Christmas Tree
     this.box(TIMBER, sqX, sqY + 2.2, sqZ, 3.2, 6.5, 3.2);
     for (let tier = 0; tier < 8; tier++) {
       const r = 9.2 - tier * 1.02;
@@ -1234,7 +1711,6 @@ export class MagicTownWorld {
       const ty = sqY + 6.4 + tier * 2.85;
       this.cone(PINE, sqX, ty, sqZ, r, h);
       this.cone(SNOW, sqX, ty + 0.6, sqZ, r * 0.9, h * 0.88);
-      // Dense shimmering multi-color ornaments & spiraling golden garlands
       const bulbs = Math.max(10, 30 - tier * 2);
       for (let b = 0; b < bulbs; b++) {
         const a = (b * TAU) / bulbs + tier * 0.35;
@@ -1250,10 +1726,10 @@ export class MagicTownWorld {
     }
     this.star(sqX, sqY + 30.8, sqZ, 3.4);
 
-    // Giant festive wrapped gift pyramids piled around the Christmas Tree base
+    // Giant wrapped gift boxes piled around the Christmas Tree base
     for (let g = 0; g < 16; g++) {
       const a = (g * TAU) / 16;
-      const dist = 5.4 + (g % 2) * 2.4;
+      const dist = 5.6 + (g % 2) * 2.4;
       const gx = sqX + Math.cos(a) * dist;
       const gz = sqZ + Math.sin(a) * dist;
       const gy = this.height(gx, gz);
@@ -1264,120 +1740,70 @@ export class MagicTownWorld {
       this.box(GOLD, gx, gy + sz * 0.5, gz, 0.24, sz + 0.08, sz + 0.08, true);
     }
 
-    // 2. Radiant Overhead Starlight Canopy radiating from the giant tree across the Square!
-    const canopyPoles = 12;
-    const canopyR = 39;
+    // 2. Radiant Overhead Starlight Canopy — STRICTLY PERIMETER ONLY (ZERO POLES IN FINISH LANE!)
+    const canopyPoles = 14;
+    const canopyR = 44;
     const treeTop = pt(sqX, sqY + 26.5, sqZ);
     for (let i = 0; i < canopyPoles; i++) {
       const a = (i * TAU) / canopyPoles;
       const px = sqX + Math.cos(a) * canopyR;
       const pz = sqZ + Math.sin(a) * canopyR;
+      // CRITICAL: Never place any canopy pole anywhere inside or ahead of the finish approach lane!
+      if (pz < finishZ + 16 && Math.abs(px - this.centerX(pz)) < this.halfWidth(pz) + 6) continue;
       const py = this.height(px, pz);
-      const poleTop = pt(px, py + 12.5, pz);
-      this.box(SLATE, px, py + 6, pz, 0.48, 13, 0.48);
-      this.ball(GOLD, px, py + 13.0, pz, 0.55);
+      const poleTop = pt(px, py + 13.5, pz);
+      this.box(SLATE, px, py + 6.5, pz, 0.48, 14, 0.48);
+      this.ball(GOLD, px, py + 14.0, pz, 0.55);
       let prev = treeTop.clone();
       for (let s = 1; s <= 12; s++) {
         const t = s / 12;
         const cur = treeTop.clone().lerp(poleTop, t);
-        cur.y -= Math.sin(t * Math.PI) * 3.8;
+        cur.y -= Math.sin(t * Math.PI) * 3.4;
         this.beam(TIMBER, prev, cur, 0.09);
         this.ball(LIGHTS[(s + i) % 4], cur.x, cur.y - 0.22, cur.z, 0.26);
         prev = cur;
       }
     }
 
-    // 3. Semicircular Amphitheater of Whimsical Festive Palaces & Curved Snowy Bridges (Reference 3!)
+    // 3. Detailed Fairytale Guildhouses & Domed Palaces Amphitheater framing the Square!
     for (let i = 0; i < 14; i++) {
-      // Arrange in a sweeping horseshoe behind and flanking the Square (from -125 deg to +125 deg around +Z)
       const a = -Math.PI * 0.68 + (i / 13) * Math.PI * 1.36;
-      const dist = 48 + (i % 2) * 6;
+      const dist = 52 + (i % 2) * 5;
       const hx = sqX + Math.sin(a) * dist;
       const hz = sqZ + Math.cos(a) * dist;
       const hy = this.height(hx, hz);
-      const faceCenterYaw = Math.atan2(sqX - hx, sqZ - hz);
-      const facade = FACADE_PALETTE[(i * 2 + 1) % FACADE_PALETTE.length]!;
-      const domeCol = [0xd44b6a, 0x3b7ca5, 0x8d4c8c, 0xc76b48, 0x2c826e][i % 5]!;
-      const h = 11 + (i % 3) * 3.5;
-
-      this.withFrame(pt(hx, hy, hz), faceCenterYaw, () => {
-        this.box(DARK_STONE, 0, -5, 0, 14, 12, 12);
-        this.box(facade, 0, h * 0.5, 0, 12.5, h, 10.5);
-        // Whimsical frosted storybook dome / curved fairy roof
-        this.ball(domeCol, 0, h + 1.5, 0, 6.2, false, 4.2, 5.6);
-        this.cone(domeCol, 0, h + 6.4, 0, 4.6, 6.8);
-        this.cone(SNOW, 0, h + 6.9, 0, 4.1, 6.0);
-        this.ball(GOLD, 0, h + 10.2, 0, 0.52);
-        // Glowing arched festive windows on front & both side walls + garland trim
-        for (const wx of [-3.4, 0, 3.4]) {
-          this.box(GOLD, wx, h * 0.68, 5.35, 2.1, 3.2, 0.2, true);
-          this.box(IVORY, wx, 3.2, 5.35, 2.3, 3.6, 0.2, true);
-        }
-        for (const sx of [-6.35, 6.35]) {
-          for (const wz of [-2.4, 2.4]) {
-            this.box(GOLD, sx, h * 0.66, wz, 0.2, 2.8, 1.9, true);
-            this.box(IVORY, sx, 3.2, wz, 0.2, 3.0, 2.0, true);
-          }
-        }
-        this.box(PINE, 0, h - 0.3, 5.45, 12.6, 0.5, 0.45);
-        for (let b = -4; b <= 4; b++) {
-          this.ball(LIGHTS[Math.abs(b + i) % 4], b * 1.4, h - 0.55, 5.65, 0.2);
-        }
-      });
+      // Orient so the house's frontX (-side) faces straight toward the Square center!
+      const toCenterYaw = Math.atan2(sqX - hx, sqZ - hz);
+      this.buildDetailedHouse(pt(hx, hy, hz), toCenterYaw - Math.PI * 0.5, -1, 100 + i, 0, i % 2 === 0);
     }
 
-    // Lush winter alpine pine forest & upper hillside houses framing the outer Square horizon
+    // Alpine pines framing the background horizon behind the Square
     for (let i = 0; i < 18; i++) {
       const a = -Math.PI * 0.85 + (i / 17) * Math.PI * 1.7;
-      const dist = 66 + (i % 3) * 7;
+      const dist = 68 + (i % 3) * 7;
       const px = sqX + Math.sin(a) * dist;
       const pz = sqZ + Math.cos(a) * dist;
       this.snowPine(px, pz, 1.85 + (i % 3) * 0.35, i % 2 === 0);
     }
 
-    // Festive market stalls flanking the grand approach into the Christmas Square
-    for (const side of [-1, 1]) {
-      for (const mz of [1695, 1735, 1775]) {
-        const w = this.halfWidth(mz);
-        const mp = this.streetPos(mz, side * (w + 6.5), 0);
-        this.withFrame(mp, this.streetYaw(mz), () => {
-          this.box(TIMBER, 0, 1.3, 0, 4.6, 2.6, 8.2);
-          this.box(SNOW, 0, 2.7, 0, 5.0, 0.26, 8.6);
-          for (let j = -3; j <= 3; j++) {
-            this.box(j % 2 === 0 ? RED : SNOW, 0, 4.9, j * 1.25, 6.0, 0.36, 1.22, false, side * 0.16);
-            this.ball(GOLD, -side * 2.8, 4.1, j * 1.25, 0.16);
-          }
-        });
+    // Festive market stalls WITH REAL VENDORS cleanly flanking the wide finish boulevard!
+    let sqStall = 20;
+    for (const side of [-1, 1] as const) {
+      for (const mz of [1705, 1742, 1778]) {
+        this.buildMarketStallWithVendor(mz, side, sqStall++, 6.8);
       }
     }
 
-    // Flanking Curved Snowy Festive Staircases & Arched Walkways along the square entry (z = 1660..1780m)
-    for (const side of [-1, 1]) {
-      const archPos = this.streetPos(1745, side * 30, 0);
-      this.withFrame(archPos, -side * 0.35, () => {
-        // Stepped snowy holiday bridge with glowing balusters (echoes Reference 3 foreground!)
-        for (let step = 0; step < 10; step++) {
-          const sy = step * 0.52;
-          const sz = (step - 5) * 1.5;
-          this.box(SNOW, 0, sy + 0.3, sz, 4.8, 0.6, 1.55);
-          this.box(0xd99ca6, 0, sy - 1.5, sz, 4.6, 3.2, 1.5);
-          this.box(PINE, -side * 2.25, sy + 1.35, sz, 0.35, 0.35, 1.55);
-          this.ball(LIGHTS[step % 4], -side * 2.25, sy + 1.6, sz, 0.18);
-        }
-      });
-    }
-
-    // Glowing boulevard approach lanterns & festive arches leading into the Square (z = 1580..1770m)
-    for (let z = 1585; z <= 1775; z += 32) {
+    // Glowing candy-cane boulevard lanterns & festive overhead garlands along the wide approach
+    for (let z = 1695; z <= 1785; z += 30) {
       const w = this.halfWidth(z);
       for (const side of [-1, 1]) {
-        this.lampAt(this.streetPos(z, side * (w + 1.5), 0), true);
+        this.lampAt(this.streetPos(z, side * (w + 2.2), 0), true);
       }
-      if (z === 1617 || z === 1713) this.streetFestoon(z, 10.5);
+      if (z === 1725) this.streetFestoon(z, 11.5);
     }
 
-    // 4. 48 ANIMATED CELEBRATING TOWNSFOLK, FRIENDLY ЁЛКИНЫ & SNOWMEN ON THE CHRISTMAS SQUARE!
-    // Inner joyful dancing ring around the giant Christmas Tree (16 dancers)
+    // 4. 48 ANIMATED CELEBRATING TOWNSFOLK & FRIENDLY ЁЛКИНЫ ON THE CHRISTMAS SQUARE!
     for (let i = 0; i < 16; i++) {
       const ringR = 13.5;
       const isElkin = i % 4 === 0;
@@ -1403,18 +1829,16 @@ export class MagicTownWorld {
       );
     }
 
-    // Outer celebration crowd welcoming Rudolf right across the finish line (32 cheering citizens!)
     for (let i = 0; i < 32; i++) {
       const a = (i * TAU) / 32;
       const ringR = 23 + (i % 3) * 5.2;
       const cx = sqX + Math.cos(a) * ringR;
       const cz = sqZ + Math.sin(a) * ringR;
-      // Keep the direct finish-line approach corridor (z < 1814, |x| < 14) open for Rudolf's arrival!
-      if (cz < this.track.length + 14 && Math.abs(cx - this.centerX(cz)) < 14) continue;
+      if (cz < finishZ + 18 && Math.abs(cx - this.centerX(cz)) < 16) continue;
       const cy = this.height(cx, cz);
       const coat = COAT_PALETTE[(i + 2) % COAT_PALETTE.length]!;
       const hat = HAT_PALETTE[(i + 1) % HAT_PALETTE.length]!;
-      const faceFinish = Math.atan2(this.centerX(this.track.length) - cx, this.track.length - cz);
+      const faceFinish = Math.atan2(this.centerX(finishZ) - cx, finishZ - cz);
       this.actor(
         cx,
         cy,

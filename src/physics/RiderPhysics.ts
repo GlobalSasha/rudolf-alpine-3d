@@ -156,11 +156,8 @@ function resolveSafeRecovery(r: RiderState, surface: SurfaceSampler): void {
   const features = (surface.getFeatures?.() ?? []).filter(
     f => (f.kind === 'ice_block' || f.kind === 'snowman') && f.z >= safeZ - 3 && f.z <= safeZ + 32,
   );
-  const hasPlazaTree = Boolean(surface.getLoops?.().length) && safeZ > 495 && safeZ < 556;
   const maxOff = Math.max(0, mid.trackHalfWidth * 0.55);
-  const offsets = hasPlazaTree
-    ? [9.5, -9.5, 11.5, -11.5]
-    : [0, 3.2, -3.2, 6.4, -6.4, 9.6, -9.6];
+  const offsets = [0, 3.2, -3.2, 6.4, -6.4, 9.6, -9.6];
 
   let bestOffset = offsets[0];
   let bestClearance = -Infinity;
@@ -883,13 +880,14 @@ function rideLoop(r: RiderState, surface: SurfaceSampler, clock: RiderClock, loo
 
 function rideTown(r: RiderState, surface: SurfaceSampler, clock: RiderClock, loop: Loop) {
   const { zEntry, shift } = loop;
-  const { x, z } = r.position;
+  const { z } = r.position;
   if (r.inLoop) {
     rideLoop(r, surface, clock, loop);
     return true;
   }
-  if (clock.completedLoop !== zEntry && z >= zEntry - 90 && z <= zEntry + 1) {
-    guideTo(r, surface, zEntry, -shift / 2, smooth(Math.max(8, r.speed), 33, 0.85));
+  if (clock.completedLoop !== zEntry && z >= zEntry - 75 && z <= zEntry + 1) {
+    const cx = surface.sampleSurface(0, zEntry).centerX;
+    guideTo(r, surface, zEntry, cx - shift / 2, smooth(Math.max(10, r.speed), 33, 0.85));
     if (r.position.z >= zEntry) {
       r.inLoop = true;
       r.loopProgress = r.loopAngle = 0;
@@ -900,29 +898,33 @@ function rideTown(r: RiderState, surface: SurfaceSampler, clock: RiderClock, loo
     return true;
   }
 
-  const tower = surface.getClockTowers?.()[0];
-  if (tower && z >= tower.z - 75 && z < tower.z - 26) {
-    guideTo(r, surface, tower.z - 26, 0, smooth(Math.max(10, r.speed), 29, 0.5));
-    if (r.position.z >= tower.z - 26) {
-      // Solve for a five-metre clearance at the dial, then let normal flight
-      // handle steering, tricks and touchdown beyond the tower.
-      const duration = 26 / r.speed;
-      const rise = surface.sampleSurface(0, tower.z).height + 5 - r.position.y;
-      changeMode(r, 'air');
-      r.velocity = { x: 0, y: rise / duration + G * duration / 2, z: r.speed };
-      r.protectedLanding = true;
-    }
-    return true;
-  }
-
-  // A soft divider leaves both lanes free around the central plaza tree.
-  if (Math.abs(z - 530) < 27) {
-    const center = surface.sampleSurface(x, z).centerX;
-    const minDistance = 7 * Math.cos(Math.PI * (z - 530) / 54) ** 2;
-    if (Math.abs(x - center) < minDistance) {
-      const side = Math.sign(x - center) || 1;
-      r.position.x = center + side * minDistance;
-      r.velocity.x = side * Math.max(0, side * r.velocity.x);
+  for (const tower of surface.getClockTowers?.() ?? []) {
+    const launchZ = tower.z - 22;
+    if (z >= tower.z - 62 && z < launchZ) {
+      const cx = surface.sampleSurface(0, launchZ).centerX;
+      const targetSpeed = tower.kind === 'bridge' ? 30 : 29;
+      guideTo(r, surface, launchZ, cx, smooth(Math.max(12, r.speed), targetSpeed, 0.55));
+      if (r.position.z >= launchZ) {
+        // Launch cleanly over the broken bridge / carriage cross-street or clockwork arch gap
+        const landZ = tower.z + 20;
+        const landX = surface.sampleSurface(0, landZ).centerX;
+        const flightSpan = landZ - launchZ;
+        const duration = flightSpan / Math.max(24, r.speed);
+        const landY = surface.sampleSurface(landX, landZ).height;
+        const rise = landY + 2.4 - r.position.y;
+        const apexBoost = tower.kind === 'bridge' ? 2.4 : 2.0;
+        changeMode(r, 'air');
+        r.velocity = {
+          x: (landX - r.position.x) / duration,
+          y: rise / duration + (G * duration) / 2 + apexBoost,
+          z: r.speed,
+        };
+        r.protectedLanding = true;
+        r.lastTrickBonus = tower.kind === 'bridge' ? 300 : 250;
+        r.lastTrickText = tower.kind === 'bridge' ? 'ПРЫЖОК ЧЕРЕЗ МОСТ +300!' : 'ЧАСОВАЯ АРКА +250!';
+        r.trickSeq++;
+      }
+      return true;
     }
   }
   return false;

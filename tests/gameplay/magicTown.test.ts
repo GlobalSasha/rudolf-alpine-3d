@@ -18,16 +18,19 @@ describe('MagicTownWorld (Звёздный Альпбург)', () => {
     expect(track.twilight).toBe(true);
     expect(track.length).toBe(1800);
     expect(track.iceZones.length).toBeGreaterThan(0);
-    expect(track.clockTowers?.length).toBeGreaterThan(0);
+    expect(track.loops?.length).toBe(1);
+    expect(track.cliffOverlooks?.length).toBe(2);
+    expect(track.clockTowers?.length).toBe(2);
     expect('trampolines' in track).toBe(false);
 
-    // Verify true zigzagging streets (both left and right swings across the mountain!)
+    // Verify true twisty winding streets (both right and left swings across the mountain!)
     const surface = new TrackSurface(track);
-    const leftSwing = surface.sampleSurface(0, 260).centerX;
-    const rightSwing = surface.sampleSurface(0, 455).centerX;
+    const rightSwing = surface.sampleSurface(0, 220).centerX;
+    const leftSwing = surface.sampleSurface(0, 355).centerX;
+    expect(rightSwing).toBeGreaterThan(20);
     expect(leftSwing).toBeLessThan(-25);
-    expect(rightSwing).toBeGreaterThan(25);
-    // Verify wide Christmas Celebration Square at the finish
+    // Verify intimate narrower streets in Old Town & wide Christmas Celebration Square at the finish
+    expect(surface.sampleSurface(0, 220).trackHalfWidth).toBeLessThanOrEqual(16);
     expect(surface.sampleSurface(0, 1790).trackHalfWidth).toBeGreaterThanOrEqual(30);
 
     const combinedText = `${track.name} ${track.subtitle} ${track.inspiration}`;
