@@ -23,6 +23,13 @@ export function canGoFullscreen(win: Window = window): boolean {
 }
 
 export function toggleFullscreen(doc: Document = document): void {
+  const tauri = (typeof window !== 'undefined'
+    ? (window as Window & { __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> } }).__TAURI_INTERNALS__
+    : undefined);
+  if (tauri?.invoke) {
+    void tauri.invoke('toggle_fullscreen').catch(() => {});
+    return;
+  }
   const request = doc.fullscreenElement ? doc.exitFullscreen?.() : doc.documentElement.requestFullscreen?.();
   // The browser may refuse, for example inside an iframe. The game simply stays windowed.
   void request?.catch(() => {});
