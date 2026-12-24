@@ -12,6 +12,7 @@
     "android:sync": "pnpm build && npx cap sync android",
     "android:apk": "pnpm build && npx cap sync android && JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home ANDROID_HOME=/opt/homebrew/share/android-commandlinetools ./android/gradlew -p android assembleDebug && cp android/app/build/outputs/apk/debug/app-debug.apk rudolf-alpine-mobile.apk",
     "android:release": "pnpm android:sync && JAVA_HOME=\"${JAVA_HOME:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}\" ANDROID_HOME=\"${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}\" ./android/gradlew -p android assembleRelease bundleRelease && cp android/app/build/outputs/apk/release/app-release.apk rudolf-alpine-release.apk && cp rudolf-alpine-release.apk rudolf-alpine-mobile.apk && cp android/app/build/outputs/bundle/release/app-release.aab rudolf-alpine-release.aab",
+    "macos:dmg": "bash scripts/build-macos-dmg.sh",
     "assets:build": "/opt/homebrew/bin/blender --background --factory-startup --python-exit-code 1 --python art/blender/build_all.py"
   },
   "dependencies": {
