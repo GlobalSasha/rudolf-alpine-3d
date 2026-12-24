@@ -298,6 +298,20 @@ describe('landing', () => {
     expect(r.stompBoost).toBeGreaterThan(0);
   });
 
+  it('forgiving arcade trick landings absorb ~65° spin and ~70° flip off-angles without unfair wipeout', () => {
+    const offSpin = drop(4.5, q => { q.airSpinAngle = Math.PI + 1.12; });
+    expect(offSpin.mode).toBe('ground');
+    expect(offSpin.wipeoutCount).toBe(0);
+
+    const offFlip = drop(4.5, q => { q.flipKind = 'backflip'; q.flipAngle = -(2 * Math.PI - 1.18); });
+    expect(offFlip.mode).toBe('ground');
+    expect(offFlip.wipeoutCount).toBe(0);
+    expect(offFlip.lastTrickText).toBe('Бэкфлип! +650');
+
+    // True 90° sideways slam still catches an edge and crashes.
+    expect(drop(5.0, q => { q.airSpinAngle = Math.PI / 2; }).mode).toBe('wipeout');
+  });
+
   it('does not carry the stomp of an earlier trick over to the bridge launch', () => {
     const town = new TrackSurface(TRACKS.starspire);
     const r = createInitialRiderState('ski', town);

@@ -560,6 +560,7 @@ export class SlopeWorld {
 
       this.resortProps = new AlpineResortProps(this.surface, this.track);
       this.resortProps.build();
+      this.surface.registerObstacles?.(this.resortProps.getStructureColliders());
       applyPBRTexturesToModel(this.resortProps.group, 'props');
       this.group.add(this.resortProps.group);
 

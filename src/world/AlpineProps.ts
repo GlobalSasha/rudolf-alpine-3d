@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type {
   FenceSegment,
   FenceStretchState,
+  ObstacleCollider,
   SurfaceSampler,
   TrackDefinition,
 } from '../core/Contracts';
@@ -134,6 +135,7 @@ export class AlpineResortProps {
   private readonly disposableGeos: THREE.BufferGeometry[] = [];
   private readonly disposableMats: THREE.Material[] = [];
   private readonly disposableTexs: THREE.Texture[] = [];
+  private readonly structureColliders: ObstacleCollider[] = [];
 
   private built = false;
 
@@ -182,6 +184,10 @@ export class AlpineResortProps {
     this.track = track;
     this.group = new THREE.Group();
     this.group.name = `AlpineResortProps_${track.id}`;
+  }
+
+  public getStructureColliders(): ObstacleCollider[] {
+    return this.structureColliders;
   }
 
   public build(): void {
@@ -273,6 +279,16 @@ export class AlpineResortProps {
       const s = this.surface.sampleSurface(st.x, st.z);
       const groundY = s.height;
       const saddleY = groundY + 12.6;
+
+      this.structureColliders.push({
+        id: `${this.track.id}-lift-tower-${idx}`,
+        kind: 'rock',
+        x: st.x,
+        y: groundY,
+        z: st.z,
+        radius: 1.45,
+        height: 13.0,
+      });
 
       return {
         z: st.z,
@@ -1844,6 +1860,16 @@ export class AlpineResortProps {
       }
 
       const groundY = this.surface.sampleSurface(x, z).height;
+
+      this.structureColliders.push({
+        id: `${this.track.id}-mountain-hut-${hIdx}`,
+        kind: 'rock',
+        x,
+        y: groundY,
+        z,
+        radius: 4.1,
+        height: 6.5,
+      });
 
       const hut = new THREE.Group();
       hut.name = `MountainHut_${hIdx}`;

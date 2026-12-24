@@ -34,10 +34,10 @@ const TWO_PI = Math.PI * 2;
 const BACKFLIP_RATE = 7.4;
 const SKI_FLIP_RATE = 7.6;
 const SEATED_TUCK_RATE = 12.2;
-const FLIP_ASSIST_WINDOW = 0.65;
-const SPIN_ASSIST_WINDOW = 0.6;
-const FLIP_LAND_TOLERANCE = 0.90;
-const FLIP_WIPEOUT_TOLERANCE = 0.92;
+const FLIP_ASSIST_WINDOW = 0.95;
+const SPIN_ASSIST_WINDOW = 1.05;
+const FLIP_LAND_TOLERANCE = 1.25;
+const FLIP_WIPEOUT_TOLERANCE = 1.38;
 const ZERO = { x: 0, y: 0, z: 0 };
 const FORWARD = { x: 0, y: 0, z: 1 };
 
@@ -419,7 +419,7 @@ function sweep(from: Vec3, to: Vec3, surface: SurfaceSampler, velocity: Vec3) {
   const half = delta.z / 2;
   let time = Infinity;
   let obs: ObstacleCollider | undefined;
-  for (const obstacle of surface.getObstaclesNear(from.z + half, Math.abs(half) + 4)) {
+  for (const obstacle of surface.getObstaclesNear(from.z + half, Math.abs(half) + 10)) {
     const t = hitTime(from, delta, obstacle);
     if (t < time) {
       time = t;
@@ -664,11 +664,11 @@ function airMotion(
     const rate = sign * (tucked ? SEATED_TUCK_RATE : r.flipKind === 'backflip' ? BACKFLIP_RATE : SKI_FLIP_RATE);
     const absFlip = Math.abs(r.flipAngle);
     const targetMultiple = Math.max(1, Math.round(absFlip / TWO_PI)) * TWO_PI;
-    // Close to the snow the assist reaches as far as the landing tolerance, so a nearly closed flip is squared up.
+    // Close to the snow, help square up any nearly-completed flip even if Space/Grab is still held.
     const assist = nearSnow ? FLIP_LAND_TOLERANCE : FLIP_ASSIST_WINDOW;
     const nearUpright = absFlip >= TWO_PI - assist && Math.abs(absFlip - targetMultiple) <= assist;
-    if (!flipHeld && !grabHeld && nearUpright) {
-      r.flipAngle = smooth(r.flipAngle, sign * targetMultiple, 0.045);
+    if (nearUpright && (nearSnow || (!flipHeld && !grabHeld))) {
+      r.flipAngle = smooth(r.flipAngle, sign * targetMultiple, 0.04);
     } else {
       r.flipAngle += rate * STEP;
     }
@@ -686,10 +686,13 @@ function airMotion(
       // Pulling into a tuck spins faster, which is what makes a 1080 fit into a mega jump.
       : GEAR_CONFIG[r.gear].spinRate * (grabHeld ? 1.1 : 1) * (1 + 0.45 * r.tuck);
     r.airSpinAngle += steer * spinRate * STEP;
-    // With the stick let go, settle onto the nearest half turn instead of drifting into the landing crossed up.
+    // Settle onto the nearest half turn when releasing the stick or right before touchdown so spins stay fun.
     const halfTurn = Math.round(r.airSpinAngle / Math.PI) * Math.PI;
-    if (Math.abs(steer) < 0.1 && Math.abs(r.airSpinAngle - halfTurn) < SPIN_ASSIST_WINDOW) {
-      r.airSpinAngle = smooth(r.airSpinAngle, halfTurn, 0.08);
+    const spinErr = Math.abs(r.airSpinAngle - halfTurn);
+    if (Math.abs(steer) < 0.1 && spinErr < SPIN_ASSIST_WINDOW) {
+      r.airSpinAngle = smooth(r.airSpinAngle, halfTurn, 0.06);
+    } else if (nearSnow && Math.abs(steer) < 0.4 && spinErr < SPIN_ASSIST_WINDOW) {
+      r.airSpinAngle = smooth(r.airSpinAngle, halfTurn, 0.09);
     }
   }
   const air = add(wind, r.velocity, -1);
@@ -745,19 +748,18 @@ function land(r: RiderState, s: SurfaceSample, clock: RiderClock, rail = false) 
   r.velocity = along;
   const spin = Math.abs(r.airSpinAngle);
   const halfSpins = Math.round(spin / Math.PI);
-  // Real alpine skiers/snowboarders absorb moderate landing yaw (~45-49°) via knee flexion + brief edge slide,
-  // while a true 90° sideways landing still catches an edge and triggers a wipeout.
-  const badSpin = spin >= 0.78 && Math.abs(spin - halfSpins * Math.PI) > 0.86;
+  // Arcade-friendly landing forgiveness: absorb up to ~73° of spin/yaw error with knee flexion + slide;
+  // only a true 90° sideways slam or upside-down headplant triggers a wipeout.
+  const badSpin = spin >= 0.78 && Math.abs(spin - halfSpins * Math.PI) > 1.28;
   const absFlip = Math.abs(r.flipAngle);
   const fullFlips = Math.round(absFlip / TWO_PI);
   const pitchErr = Math.abs(absFlip - fullFlips * TWO_PI);
   const badFlip = absFlip > 0.9 && pitchErr > FLIP_WIPEOUT_TOLERANCE;
   const landedFlips = r.flipKind !== 'none' && pitchErr <= FLIP_LAND_TOLERANCE ? fullFlips : 0;
-  const badAngle = length(along) > 3 && alignment > 1.18;
-  // Clean straight-aligned landings absorb significantly higher vertical impact through knee suspension,
-  // preventing frustrating wipeouts when landing upright off big kickers (hard slams >= 11.8 m/s still crash).
-  const impactLimit = alignment < 0.28 ? 11.6 : 10.4;
-  const failed = badSpin || badFlip || impact > impactLimit || badAngle || (impact > 8.0 && alignment > 0.82);
+  const badAngle = length(along) > 3 && alignment > 1.32;
+  // Clean landings absorb high vertical impacts cleanly; only extreme flat slams (>= 12 m/s) crash.
+  const impactLimit = alignment < 0.55 ? 11.7 : 10.8;
+  const failed = badSpin || badFlip || impact > impactLimit || badAngle || (impact > 9.4 && alignment > 1.05);
   if (failed && !r.protectedLanding && r.protectTimer <= 0) {
     changeMode(r, 'wipeout');
     r.compression = 1;
@@ -1006,15 +1008,19 @@ function rideTown(r: RiderState, surface: SurfaceSampler, clock: RiderClock, loo
   }
   if (clock.completedLoop !== zEntry && z >= zEntry - 75 && z <= zEntry + 1) {
     const cx = surface.sampleSurface(0, zEntry).centerX;
-    guideTo(r, surface, zEntry, cx - shift / 2, smooth(Math.max(10, r.speed), 33, 0.85));
-    if (r.position.z >= zEntry) {
-      r.inLoop = true;
-      r.loopProgress = r.loopAngle = 0;
-      r.loopBoosted = false;
-      r.speed = Math.max(28, r.speed);
-      r.velocity = scale(r.heading, r.speed);
+    // Only engage loop rail auto-guide when the rider is inside the boulevard approach corridor;
+    // riders steering wide into the flanking stone buttresses collide naturally instead of warping!
+    if (Math.abs(r.position.x - cx) < 10.5) {
+      guideTo(r, surface, zEntry, cx - shift / 2, smooth(Math.max(10, r.speed), 33, 0.85));
+      if (r.position.z >= zEntry) {
+        r.inLoop = true;
+        r.loopProgress = r.loopAngle = 0;
+        r.loopBoosted = false;
+        r.speed = Math.max(28, r.speed);
+        r.velocity = scale(r.heading, r.speed);
+      }
+      return true;
     }
-    return true;
   }
 
   for (const tower of surface.getClockTowers?.() ?? []) {

@@ -120,6 +120,11 @@ export class TrackSurface implements SurfaceSampler {
   getTrackLength() { return this.track.length; }
   getGifts(): GiftItem[] { return this.gifts; }
   getAllObstacles(): ObstacleCollider[] { return this.obstacles; }
+  registerObstacles(extra: ObstacleCollider[]): void {
+    if (extra.length === 0) return;
+    this.obstacles.push(...extra);
+    this.obstacles.sort((a, b) => a.z - b.z);
+  }
   getFenceSegments(): FenceSegment[] { return this.fenceSegments; }
   getLoops() { return this.track.loops ?? []; }
   getClockTowers() { return this.track.clockTowers ?? []; }
@@ -240,6 +245,7 @@ export class TrackSurface implements SurfaceSampler {
       // Golden airborne gifts under the Clockwork Arch! (4 golden -> total 13 golden, 64 total)
       line(4, 1510, 1538, () => 0, true, 4.6);
       line(6, 1580, 1765, t => 5.5 * Math.sin(t * Math.PI * 2));
+      this.populateMagicTownObstacles();
       return;
     }
     const spacing = length / (giftCount + 1);
@@ -294,6 +300,167 @@ export class TrackSurface implements SurfaceSampler {
       else place('rock', z, side, offset, 0.7 + random() * 0.55, 0.9 + random());
       side *= -1;
     }
+    this.obstacles.sort((a, b) => a.z - b.z);
+  }
+
+  /**
+   * Registers solid 1:1 colliders for Starspire structures (Ferris wheel supports,
+   * carousel, loop-the-loop flank piers, gateway & bridge towers, market stalls,
+   * street-edge buildings, grand Christmas tree & canopy poles) while keeping the
+   * rideable street, jump ramps, loop entry/exit lanes & finish approach 100% open.
+   */
+  private populateMagicTownObstacles() {
+    const { id, length } = this.track;
+    const addStruct = (
+      tag: string,
+      kind: ObstacleCollider['kind'],
+      x: number,
+      z: number,
+      radius: number,
+      height: number,
+    ) => {
+      const row = this.section(z);
+      this.obstacles.push({
+        id: `${id}-${tag}-${this.obstacles.length}`,
+        kind,
+        x,
+        y: heightAt(row, x),
+        z,
+        radius,
+        height,
+      });
+    };
+
+    const streetPosXZ = (z: number, lateral: number) => {
+      const row = this.section(z);
+      return { x: row.center + lateral, w: row.width };
+    };
+
+    // 1. Castle Entry Gate towers (z = 44) & Rampart parapets (z = 54..126)
+    {
+      const row = this.section(44);
+      const gateW = row.width + 1.4;
+      for (const s of [-1, 1]) {
+        addStruct('castle-gate', 'rock', row.center + s * (gateW + 3.2), 44, 3.8, 20);
+      }
+      for (let z = 54; z <= 126; z += 12) {
+        const r = this.section(z);
+        for (const s of [-1, 1]) {
+          addStruct('rampart', 'rock', r.center + s * (r.width + 1.4), z, 1.2, 4.2);
+        }
+      }
+    }
+
+    // 2. Broken Bridge guard towers (z = 535 ± 18) & Clockwork Arch towers (z = 1525)
+    for (const tower of this.track.clockTowers ?? []) {
+      const row = this.section(tower.z);
+      if (tower.kind === 'bridge') {
+        for (const ez of [tower.z - 18, tower.z + 17]) {
+          const r = this.section(ez);
+          for (const s of [-1, 1]) {
+            addStruct('bridge-tower', 'rock', r.center + s * (r.width + 3.0), ez, 2.5, 14);
+          }
+        }
+      } else {
+        for (const s of [-1, 1]) {
+          addStruct('clock-tower', 'rock', row.center + s * (tower.halfWidth + 3.0), tower.z, 2.8, 22);
+        }
+      }
+    }
+
+    // 3. Steam Train Viaduct stone piers (z = 640) & Arched Footbridge piers (z = 215, 950, 1440)
+    {
+      const row = this.section(640);
+      for (const s of [-1, 1]) {
+        addStruct('viaduct-pier', 'rock', row.center + s * (row.width + 3.6), 640, 1.9, 12.5);
+        addStruct('viaduct-outer', 'rock', row.center + s * (row.width + 22), 640, 1.9, 12.5);
+      }
+      for (const fz of [215, 950, 1440]) {
+        const fr = this.section(fz);
+        for (const s of [-1, 1]) {
+          addStruct('footbridge-pier', 'rock', fr.center + s * (fr.width + 6.2), fz, 2.1, 10.5);
+        }
+      }
+    }
+
+    // 4. Ferris Wheel A-frame supports (z = 950) — both stone pedestals & low leg braces!
+    {
+      const { x: fwX } = streetPosXZ(950, -(this.section(950).width + 19));
+      for (const s of [-1, 1]) {
+        addStruct('ferris-support', 'rock', fwX + s * 10.5, 950, 1.65, 14);
+        addStruct('ferris-brace', 'rock', fwX + s * 8.4, 950, 1.1, 8.5);
+      }
+    }
+
+    // 5. Holiday Carousel base & columns (z = 1002)
+    {
+      const { x: cpX } = streetPosXZ(1002, this.section(1002).width + 16);
+      addStruct('carousel', 'rock', cpX, 1002, 8.4, 11.5);
+    }
+
+    // 6. Christmas Market Stalls (z = 885..1025)
+    for (let z = 885; z <= 1025; z += 18) {
+      const row = this.section(z);
+      for (const side of [-1, 1]) {
+        if (side < 0 && z > 915 && z < 980) continue;
+        if (side > 0 && z > 970 && z < 1028) continue;
+        addStruct('market-stall', 'rock', row.center + side * (row.width + 4.5), z, 2.2, 5.0);
+      }
+    }
+
+    // 7. Golden Loop-the-Loop flanking stone buttresses & Entry Gateway Arch pillars
+    for (const loop of this.track.loops ?? []) {
+      const cx = this.section(loop.zEntry).center;
+      const entryZ = loop.zEntry - 32;
+      const entryCx = this.section(entryZ).center;
+      for (const s of [-1, 1]) {
+        addStruct('loop-gate-pillar', 'gate_post', entryCx + s * 12.8, entryZ, 1.15, 11.5);
+      }
+      // Match exact buttress positions in MagicTownWorld.buildLoopTheLoop (i = 12, 24, 36, 48, 60 / 72)
+      const segs = 72;
+      for (const i of [12, 24, 36, 48, 60]) {
+        const angle = (2 * Math.PI * i) / segs;
+        const pz = loop.zEntry + loop.radius * Math.sin(angle);
+        if (i === 12 || i === 24) {
+          addStruct('loop-support', 'rock', cx - 13.4, pz, 1.45, 14);
+        } else if (i === 36) {
+          addStruct('loop-support', 'rock', cx - 13.8, pz, 1.55, 15);
+          addStruct('loop-support', 'rock', cx + 13.8, pz, 1.55, 15);
+        } else {
+          addStruct('loop-support', 'rock', cx + 13.4, pz, 1.45, 14);
+        }
+      }
+    }
+
+    // 8. Street-edge medieval buildings & cliff-opposite facades (keeps full street [-w, +w] clear)
+    const overlooks = this.track.cliffOverlooks ?? [];
+    for (let z = 148; z <= 1690; z += 18) {
+      if (Math.abs(z - 535) < 38 || Math.abs(z - 640) < 22 || Math.abs(z - 1525) < 34) continue;
+      if (z >= 710 && z <= 1035) continue; // ice piazza & market handled above
+      if (z >= 1280 && z <= 1360) continue; // loop boulevard handled above
+      const row = this.section(z);
+      for (const side of [-1, 1]) {
+        const isCliff = overlooks.some(c => c.side === side && z >= c.zStart - 10 && z <= c.zEnd + 10);
+        if (isCliff) continue;
+        addStruct('house-wall', 'rock', row.center + side * (row.width + 6.4), z, 2.8, 13);
+      }
+    }
+
+    // 9. Square perimeter canopy poles reachable before the finish line (z <= length + 12)
+    const sqZ = length + 44;
+    const sqX = this.section(sqZ).center;
+    const canopyPoles = 14;
+    const canopyR = 44;
+    for (let i = 0; i < canopyPoles; i++) {
+      const a = (i * 2 * Math.PI) / canopyPoles;
+      const px = sqX + Math.cos(a) * canopyR;
+      const pz = sqZ + Math.sin(a) * canopyR;
+      if (pz > length + 12) continue;
+      const row = this.section(pz);
+      if (Math.abs(px - row.center) < row.width + 6) continue;
+      addStruct('canopy-pole', 'gate_post', px, pz, 0.45, 14);
+    }
+
     this.obstacles.sort((a, b) => a.z - b.z);
   }
 

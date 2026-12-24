@@ -348,6 +348,7 @@ export interface SurfaceSampler {
   sampleSurface(x: number, z: number): SurfaceSample;
   getTrackLength(): number;
   getObstaclesNear(z: number, radiusZ: number): ObstacleCollider[];
+  registerObstacles?(extra: ObstacleCollider[]): void;
   getFenceSegments?(): FenceSegment[];
   getTunnels?(): TrackTunnel[];
   getRails?(): SlopeRail[];

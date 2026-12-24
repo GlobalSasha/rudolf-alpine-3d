@@ -1687,7 +1687,10 @@ export class MagicTownWorld {
     const fwBase = this.streetPos(950, -(this.halfWidth(950) + 19), 22);
     const radius = 16.0;
     for (const s of [-1, 1]) {
-      this.beam(SLATE, pt(fwBase.x, fwBase.y, fwBase.z), pt(fwBase.x + s * 10.5, fwBase.y - 25, fwBase.z), 1.5);
+      const footX = fwBase.x + s * 10.5;
+      const footY = this.height(footX, fwBase.z);
+      this.beam(SLATE, pt(fwBase.x, fwBase.y, fwBase.z), pt(footX, footY - 1.0, fwBase.z), 1.5);
+      this.box(WARM_STONE, footX, footY + 1.0, fwBase.z, 3.0, 3.4, 3.0);
     }
     this.actor(
       fwBase.x,
@@ -1822,18 +1825,30 @@ export class MagicTownWorld {
         prevL = railL;
         prevR = railR;
 
-        // Ornate alpine wrought-iron & stone support trestles anchoring the vertical circle to the ground
-        if (i > 4 && i < segs - 4 && i % 9 === 0) {
-          const groundY = this.height(p.x, p.z) - 1.5;
-          if (p.y - groundY > 3.5) {
-            const outerAnchor = center.clone().addScaledVector(upVec, -1.0);
-            for (const s of [-1, 1]) {
-              const top = outerAnchor.clone().addScaledVector(rightVec, s * (trackW * 0.48));
-              const bot = pt(top.x + s * 4.5, groundY, top.z);
-              this.beam(SLATE, top, bot, 0.55);
-              this.box(WARM_STONE, bot.x, groundY + 1.2, bot.z, 2.2, 3.0, 2.2);
-            }
+        // Ornate alpine wrought-iron & stone support trestles anchored STRICTLY OUTSIDE
+        // the wide entry/exit boulevard ([cx - 11.2, cx + 11.2]) so the ramp is 100% clear!
+        const loopCx = this.centerX(loop.zEntry);
+        const outerAnchor = center.clone().addScaledVector(upVec, -1.0);
+        if (i === 12 || i === 24) {
+          const botX = loopCx - 13.4;
+          const groundY = this.height(botX, p.z) - 1.2;
+          const top = outerAnchor.clone().addScaledVector(rightVec, -trackW * 0.48);
+          this.beam(SLATE, top, pt(botX, groundY, p.z), 0.62);
+          this.box(WARM_STONE, botX, groundY + 1.4, p.z, 2.6, 3.4, 2.6);
+        } else if (i === 36) {
+          for (const s of [-1, 1]) {
+            const botX = loopCx + s * 13.8;
+            const groundY = this.height(botX, p.z) - 1.2;
+            const top = outerAnchor.clone().addScaledVector(rightVec, s * (trackW * 0.48));
+            this.beam(SLATE, top, pt(botX, groundY, p.z), 0.68);
+            this.box(WARM_STONE, botX, groundY + 1.5, p.z, 2.8, 3.8, 2.8);
           }
+        } else if (i === 48 || i === 60) {
+          const botX = loopCx + 13.4;
+          const groundY = this.height(botX, p.z) - 1.2;
+          const top = outerAnchor.clone().addScaledVector(rightVec, trackW * 0.48);
+          this.beam(SLATE, top, pt(botX, groundY, p.z), 0.62);
+          this.box(WARM_STONE, botX, groundY + 1.4, p.z, 2.6, 3.4, 2.6);
         }
       }
 
@@ -1841,19 +1856,26 @@ export class MagicTownWorld {
       const apex = sampleLoop(this.surface, loop, 0.5);
       this.star(apex.x, apex.y + 4.2, apex.z, 3.2);
 
-      // Glowing golden entry gateway arch leading straight into the Loop-the-Loop!
+      // Wide glowing golden entry gateway arch + runway chevrons framing the clean entry lane!
       const entryZ = loop.zEntry - 32;
       const entryX = this.centerX(entryZ);
       const entryY = this.height(entryX, entryZ);
       this.withFrame(pt(entryX, entryY, entryZ), 0, () => {
         for (const s of [-1, 1]) {
-          this.box(WARM_STONE, s * 9.2, 5.0, 0, 2.0, 11.5, 2.0);
-          this.ball(GOLD, s * 9.2, 11.2, 0, 0.72);
+          this.box(WARM_STONE, s * 12.8, 5.0, 0, 2.2, 11.5, 2.2);
+          this.ball(GOLD, s * 12.8, 11.2, 0, 0.72);
         }
-        this.box(RED, 0, 10.6, 0, 19.6, 1.8, 1.4);
-        this.box(GOLD, 0, 10.6, -0.78, 18.6, 0.36, 0.14, true);
+        this.box(RED, 0, 10.6, 0, 26.8, 1.8, 1.4);
+        this.box(GOLD, 0, 10.6, -0.78, 25.8, 0.36, 0.14, true);
         this.star(0, 13.0, 0, 1.8);
       });
+      const laneX = this.centerX(loop.zEntry) - loop.shift * 0.5;
+      for (let k = 0; k < 4; k++) {
+        const gz = loop.zEntry - 26 + k * 5.2;
+        const gy = this.height(laneX, gz) + 0.14;
+        this.beam(GOLD, pt(laneX - 2.6, gy, gz - 1.2), pt(laneX, gy, gz + 1.0), 0.28, true);
+        this.beam(GOLD, pt(laneX + 2.6, gy, gz - 1.2), pt(laneX, gy, gz + 1.0), 0.28, true);
+      }
     }
   }
 

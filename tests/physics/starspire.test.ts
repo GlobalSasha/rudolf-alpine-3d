@@ -13,7 +13,7 @@ const weather: WeatherState = {
 };
 
 describe('Starspire (Twisty Alpine Castle Town + Cliff Overlooks + Broken Bridge + Loop-the-Loop)', () => {
-  it('places all gifts cleanly above the winding snow surface with zero blocking street obstacles', () => {
+  it('places all gifts cleanly above the winding snow surface and equips structures with solid non-blocking colliders', () => {
     const gifts = surface.getGifts();
     expect(gifts.length).toBeGreaterThanOrEqual(60);
     for (const g of gifts) {
@@ -21,7 +21,55 @@ describe('Starspire (Twisty Alpine Castle Town + Cliff Overlooks + Broken Bridge
       const s = surface.sampleSurface(g.x, g.z);
       expect(s.distanceToCenter).toBeLessThan(s.trackHalfWidth);
     }
-    expect(surface.getAllObstacles()).toEqual([]);
+
+    const obstacles = surface.getAllObstacles();
+    expect(obstacles.length).toBeGreaterThan(50);
+    expect(obstacles.some(o => o.id.includes('ferris-support'))).toBe(true);
+    expect(obstacles.some(o => o.id.includes('carousel'))).toBe(true);
+    expect(obstacles.some(o => o.id.includes('loop-support'))).toBe(true);
+    expect(obstacles.some(o => o.id.includes('loop-gate-pillar'))).toBe(true);
+    expect(obstacles.some(o => o.id.includes('market-stall'))).toBe(true);
+
+    // Zero colliders may block the loop entry or exit lanes!
+    const loop = TRACKS.starspire.loops![0]!;
+    const cx = surface.sampleSurface(0, loop.zEntry).centerX;
+    for (const o of obstacles) {
+      if (o.z >= loop.zEntry - 36 && o.z <= loop.zEntry + 24) {
+        const entryLaneDist = Math.abs(o.x - (cx - loop.shift * 0.5)) - o.radius;
+        const exitLaneDist = Math.abs(o.x - (cx + loop.shift * 0.5)) - o.radius;
+        expect(entryLaneDist).toBeGreaterThan(3.5);
+        expect(exitLaneDist).toBeGreaterThan(3.5);
+      }
+    }
+  });
+
+  it('collides solidly with Ferris wheel supports, carousel, and loop flank piers instead of passing through', () => {
+    for (const tag of ['ferris-support', 'carousel', 'loop-support'] as const) {
+      // Pick the track-facing support (closest to piste centerline, inside playable bounds)
+      const matches = surface.getAllObstacles().filter(o => o.id.includes(tag));
+      expect(matches.length).toBeGreaterThan(0);
+      const target = matches.sort(
+        (a, b) => surface.sampleSurface(a.x, a.z).distanceToCenter - surface.sampleSurface(b.x, b.z).distanceToCenter,
+      )[0]!;
+      const r = createInitialRiderState('ski', surface);
+      const startZ = target.z - target.radius - 2.2;
+      // Approach from the track-facing side of the cylinder so wide terraces stay inside playable bounds
+      const roadX = surface.sampleSurface(0, startZ).centerX;
+      const startX = tag === 'carousel' ? target.x - Math.sign(target.x - roadX) * 4.5 : target.x;
+      r.position = { x: startX, y: snow(startX, startZ), z: startZ };
+      const dx = target.x - startX;
+      const dz = target.z - startZ;
+      const d = Math.hypot(dx, dz);
+      r.heading = { x: dx / d, y: 0, z: dz / d };
+      r.velocity = { x: (dx / d) * 18, y: 0, z: (dz / d) * 18 };
+      r.speed = 18;
+      for (let i = 0; i < 60 && r.mode !== 'wipeout'; i++) {
+        stepRiderPhysics(r, neutral, surface, weather, 1 / 60);
+      }
+      expect(r.mode, tag).toBe('wipeout');
+      expect(r.wipeoutCount, tag).toBe(1);
+      expect(r.position.z, tag).toBeLessThan(target.z);
+    }
   });
 
   it('drops terrain dramatically on cliff overlooks while keeping the street surface smooth', () => {
