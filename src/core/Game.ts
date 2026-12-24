@@ -1282,16 +1282,28 @@ export class Game {
     if (penguinEv) {
       if (penguinEv.kind === 'entered') {
         this.audio.playPenguinChirp();
-        this.ui.showToast('Осторожно: пингвины на лыжах!', 2200);
+        this.ui.showToast(
+          penguinEv.mode === 'bobsled'
+            ? 'Осторожно: пингвины на бобслее!'
+            : 'Осторожно: банда пингвинов на склоне!',
+          2300,
+        );
       } else if (penguinEv.kind === 'bumped') {
         if (this.riderState.mode === 'ground') bounceSkater(this.riderState);
         this.audio.playPenguinChirp();
         this.audio.playSkaterBoing();
-        this.ui.showTrickPopup('Пингвин подрезал! Оп-ля!');
+        this.ui.showTrickPopup(
+          penguinEv.mode === 'bobsled' ? 'Бобслей пингвинов подрезал! Оп-ля!' : 'Пингвин подрезал! Оп-ля!',
+        );
       } else if (penguinEv.kind === 'dodged') {
-        this.score.addBonusPoints(200);
+        const pts = penguinEv.bonusPoints ?? 200;
+        this.score.addBonusPoints(pts);
         this.audio.playGiftPickup(1.4, true);
-        this.ui.showTrickPopup('Увернулся от пингвинов! +200');
+        this.ui.showTrickPopup(
+          penguinEv.mode === 'bobsled'
+            ? `Увернулся от бобслея! +${pts}`
+            : `Увернулся от пингвинов! +${pts}`,
+        );
       }
     }
     this.activeSlopeWorld.updateFenceStretch(this.riderState.fenceStretch, dt);
