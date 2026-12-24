@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -44,14 +44,16 @@ jobs:
 
       - name: Build Apple Silicon macOS App & DMG
         run: |
-          npx --yes @tauri-apps/cli@2 build --target aarch64-apple-darwin --bundles dmg
-          mkdir -p macos-dist
-          DMG=$(ls src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg | head -n 1)
-          if [ -z "$DMG" ]; then
-            echo "Expected DMG not found" >&2
+          npx --yes @tauri-apps/cli@2 build --target aarch64-apple-darwin --bundles app
+          mkdir -p macos-dist dmg-stage
+          APP=$(ls -d src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app | head -n 1)
+          if [ -z "$APP" ]; then
+            echo "Expected .app bundle not found" >&2
             exit 1
           fi
-          cp "$DMG" "macos-dist/Rudolf-Alpine-3D-AppleSilicon.dmg"
+          cp -R "$APP" dmg-stage/
+          ln -s /Applications dmg-stage/Applications
+          hdiutil create -volname "Rudolf Alpine 3D" -srcfolder dmg-stage -ov -format UDZO macos-dist/Rudolf-Alpine-3D-AppleSilicon.dmg
           ls -lh macos-dist/
 
       - name: Upload macOS DMG artifact
