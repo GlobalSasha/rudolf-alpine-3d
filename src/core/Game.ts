@@ -676,6 +676,7 @@ export class Game {
       // Hide chalet while skiing the mountain
       this.chaletWorld.group.visible = false;
       this.weather.setTwilight(this.activeTrack.twilight === true);
+      this.weather.setGoldenHour(this.activeTrack.goldenHour === true);
       this.weather.setChaletExclusion(false);
       this.weather.setWeather(this.activeTrack.defaultWeather, true);
       this.ui.setWeather(this.activeTrack.defaultWeather);
@@ -798,6 +799,7 @@ export class Game {
     this.chaletWorld.group.visible = true;
     this.postFX.invalidateSceneCache();
     this.weather.setTwilight(false);
+    this.weather.setGoldenHour(false);
     this.weather.setChaletExclusion(true);
 
     this.isSitting = false;

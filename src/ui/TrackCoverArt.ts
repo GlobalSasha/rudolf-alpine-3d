@@ -17,6 +17,8 @@ const shots: Record<TrackId, [Scene, number, number, number, number, string]> = 
   bellevarde: ['park', 396, 114, 282, -0.15, '#243758'],
   starspire: ['town', 280, 312, 264, -0.05, '#2c3262'],
   aiguille_midi: ['summit', 232, 179, 314, 0.09, '#225188'],
+  golden_valley: ['forest', 295, 430, 248, -0.06, '#5c6b94'],
+  taiga_glade: ['forest', 260, 210, 268, 0.04, '#4e6178'],
 };
 const cache = new Map<TrackId, string>();
 

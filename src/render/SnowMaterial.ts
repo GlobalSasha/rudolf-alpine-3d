@@ -479,37 +479,19 @@ export function createSnowMaterial(
         float absU = abs(uLat);
         float pisteLatM = sign(uLat) * (absU * 0.42 + pow(max(absU, 0.00001), 2.3) * 0.58) * 115.0;
 
-        // PistenBully groomer pass bands (~4.6m tiller width) + fine 0.22m parallel corduroy ribs
-        float passPos = pisteLatM / 4.6;
-        float passId = floor(passPos);
-        float passFrac = fract(passPos);
-        float passSeam = 1.0 - smoothstep(0.0, 0.058, min(passFrac, 1.0 - passFrac));
-        float passAlt = mod(passId, 2.0);
-        float passLaneTint = mix(0.978, 1.022, passAlt) * (1.0 - passSeam * 0.032);
-
-        float cordWaver = (snowNoise2(vec2(pisteLatM * 0.15, vSnowWorldPos.z * 0.038)) - 0.5) * 0.075;
-        float cordPhase = (pisteLatM + cordWaver + passId * 0.13) * (6.2831853 / 0.22);
+        // Subtle, velvety local corduroy (Astra 6.3 P0+P1): fine 10cm ribs visible only softly up close (5..18m)
+        // and strictly gated by per-vertex local grooming mask (vSnowUv.y: strong on kickers, faint on open piste).
+        float cordWaver = (snowNoise2(vec2(pisteLatM * 0.15, vSnowWorldPos.z * 0.038)) - 0.5) * 0.045;
+        float cordPhase = (pisteLatM + cordWaver) * (6.2831853 / 0.10);
         float cordFw = fwidth(cordPhase);
-        float cordAA = (1.0 - smoothstep(1.15, 2.95, cordFw)) * (1.0 - smoothstep(20.0, 66.0, viewDist));
+        float cordAA = (1.0 - smoothstep(1.15, 2.95, cordFw)) * (1.0 - smoothstep(5.0, 18.0, viewDist));
 
-        // Realistic corduroy tooth profile: crisp narrow trough, rounded velvet ridge
-        float cordHeight = cos(cordPhase) - 0.22 * cos(2.0 * cordPhase);
-        float cordNormalTilt = sin(cordPhase) - 0.44 * sin(2.0 * cordPhase);
+        // Soft rounded snow velvet profile (zero corrugated plastic ribs)
+        float cordHeight = cos(cordPhase) - 0.06 * cos(2.0 * cordPhase);
+        float cordNormalTilt = sin(cordPhase) - 0.12 * sin(2.0 * cordPhase);
 
-        // Subtle cross-groomed overlap (~7 deg) along tiller seams & piste edges
-        float crossPhase = (pisteLatM * 0.992 + vSnowWorldPos.z * 0.125) * (6.2831853 / 0.235);
-        float crossFw = fwidth(crossPhase);
-        float crossAA = (1.0 - smoothstep(1.15, 2.95, crossFw)) * (1.0 - smoothstep(16.0, 52.0, viewDist));
-        float crossMask = clamp(passSeam * 0.70 + smoothstep(0.70, 0.26, pisteMask) * 0.42, 0.0, 0.72);
-        float crossNormalTilt = sin(crossPhase) - 0.36 * sin(2.0 * crossPhase);
-
-        // Gentle natural wear variation so corduroy reads like a real skied Swiss/Austrian piste
-        #ifdef SNOW_FAST_PATH
-        float cordWear = mix(0.68, 1.0, snowNoise2(vec2(pisteLatM * 0.13, vSnowWorldPos.z * 0.052)));
-        #else
-        float cordWear = mix(0.64, 1.0, snowFbm(vec2(pisteLatM * 0.13, vSnowWorldPos.z * 0.052)));
-        #endif
-        float cordMask = smoothstep(0.24, 0.78, packedMask) * slopeFactor * cordWear;
+        // Local groomer mask precomputed once in SlopeWorld terrain UVs (0..0.20 open piste, 0.65..0.85 kickers)
+        float cordMask = smoothstep(0.24, 0.78, packedMask) * slopeFactor * clamp(vSnowUv.y, 0.0, 1.0);
 
         // Dual-scale rotated world-space UV sampling (zero tiling at 85 km/h)
         mat2 rotFar = mat2(0.80, -0.60, 0.60, 0.80);
@@ -568,13 +550,12 @@ export function createSnowMaterial(
           snowAlbedo *= mix(vec3(1.0), cavityTint, mix(0.62, 0.34, packedMask) * (1.0 - iceMask * 0.75));
         }
 
-        // Apply corduroy trough ambient occlusion darkening + cool trough tint + 4.6m lane ribboning
-        if (cordMask > 0.01) {
-          float cordCrest = clamp(cordHeight * 0.42 + 0.52, 0.0, 1.0);
-          float cordTroughAO = mix(0.895, 1.028, cordCrest);
-          vec3 cordTroughTint = mix(vec3(0.88, 0.94, 1.02), vec3(1.02, 1.015, 1.0), cordCrest);
-          snowAlbedo *= mix(vec3(1.0), cordTroughTint * cordTroughAO, cordMask * cordAA * 0.85);
-          snowAlbedo *= mix(1.0, passLaneTint, smoothstep(0.35, 0.85, packedMask) * slopeFactor * 0.75);
+        // Delicate near-field velvet trough tint (subtle 0.12 weight — never paints zebra stripes)
+        if (cordMask > 0.01 && cordAA > 0.005) {
+          float cordCrest = clamp(cordHeight * 0.45 + 0.52, 0.0, 1.0);
+          float cordTroughAO = mix(0.97, 1.005, cordCrest);
+          vec3 cordTroughTint = mix(vec3(0.95, 0.975, 1.01), vec3(1.008, 1.006, 1.0), cordCrest);
+          snowAlbedo *= mix(vec3(1.0), cordTroughTint * cordTroughAO, cordMask * cordAA * 0.12);
         }
 
         // Crystalline glacier ice: translucent cyan-blue depth, Voronoi micro-fractures & ski-edge scrapes
@@ -651,9 +632,9 @@ export function createSnowMaterial(
             deformDepth = dTex.r;
             deformRim = dTex.g;
             deformPack = dTex.b;
-            vec3 trenchTint = mix(vec3(0.68, 0.82, 0.98), uShadowTint * 1.15, 0.35);
-            snowAlbedo = mix(snowAlbedo, snowAlbedo * trenchTint, deformDepth * 0.62 * (1.0 - iceMask));
-            snowAlbedo *= 1.0 + deformRim * 0.075 * (1.0 - iceMask);
+            vec3 trenchTint = mix(vec3(0.76, 0.86, 0.98), uShadowTint * 1.15, 0.35);
+            snowAlbedo = mix(snowAlbedo, snowAlbedo * trenchTint, deformDepth * 0.30 * (1.0 - iceMask));
+            snowAlbedo *= 1.0 + deformRim * 0.055 * (1.0 - iceMask);
           }
         }
 
@@ -664,19 +645,14 @@ export function createSnowMaterial(
         '#include <roughnessmap_fragment>',
         /* glsl */ `
         #include <roughnessmap_fragment>
-        // Velvety matte powder (0.84-0.92), crisp groomed piste (0.50-0.66), glossy glacier ice (0.14-0.24)
-        float snowRough = mix(0.88, 0.56, packedMask);
+        // Velvety matte powder (0.86-0.93), soft matte groomed piste (0.72-0.84, Shredders look), glossy glacier ice (0.14-0.24)
+        float snowRough = mix(0.89, 0.76, packedMask);
         if (uHasSnowPhoto > 0.5) {
           float pRough = uMobileFast > 0.5
             ? texture2D(uSnowRoughMap, uvSnowNear).r
             : mix(texture2D(uSnowRoughMap, uvSnowFar).r, texture2D(uSnowRoughMap, uvSnowNear).r, 0.65 * photoNearFade);
-          float roughDelta = (pRough - 0.55) * mix(0.24, 0.34, packedMask);
-          snowRough = clamp(snowRough + roughDelta, mix(0.84, 0.44, packedMask), mix(0.92, 0.74, packedMask));
-        }
-        // Subtle groomer lane polish + slightly smoother corduroy crests
-        if (cordMask > 0.01) {
-          float cordRoughMod = mix(0.05, -0.04, clamp(cordHeight * 0.45 + 0.5, 0.0, 1.0)) * cordAA;
-          snowRough = clamp(snowRough + cordRoughMod * cordMask + (passAlt - 0.5) * 0.04 * packedMask, 0.44, 0.86);
+          float roughDelta = (pRough - 0.55) * mix(0.22, 0.24, packedMask);
+          snowRough = clamp(snowRough + roughDelta, mix(0.84, 0.66, packedMask), mix(0.93, 0.88, packedMask));
         }
         // Glossy glacier ice (0.14-0.24), roughened along frosted fracture veins & ski scrapes
         if (iceMask > 0.01) {
@@ -704,14 +680,14 @@ export function createSnowMaterial(
           float hX = snowHeightField(vSnowWorldPos.xz + vec2(eps, 0.0), pisteMask, iceMask);
           float hZ = snowHeightField(vSnowWorldPos.xz + vec2(0.0, eps), pisteMask, iceMask);
 
-          float bumpStrength = mix(0.44, 0.15, pisteMask) * (1.0 - iceMask * 0.55);
+          float bumpStrength = mix(0.44, 0.22, pisteMask) * (1.0 - iceMask * 0.55);
           float distFade = 1.0 - smoothstep(26.0, 148.0, viewDist);
           worldGrad = vec3((hC - hX) / eps, 0.0, (hC - hZ) / eps) * bumpStrength * distFade;
         }
         #endif
 
-        // Crisp PistenBully corduroy normal ridges perpendicular to the local piste curve
-        if (cordMask > 0.01 && (cordAA > 0.005 || crossAA > 0.005)) {
+        // Delicate local snow-velvet corduroy normal tilt perpendicular to piste curve (only visible up close)
+        if (cordMask > 0.01 && cordAA > 0.005) {
           vec2 dxW = dFdx(vSnowWorldPos.xz);
           vec2 dyW = dFdy(vSnowWorldPos.xz);
           vec2 dLat = vec2(dFdx(pisteLatM), dFdy(pisteLatM));
@@ -722,13 +698,8 @@ export function createSnowMaterial(
             float gLen = length(gradLat);
             if (gLen > 0.01) cordAxisXZ = gradLat / gLen;
           }
-          // Slightly angled cross-groomed overlap axis (~7 deg)
-          vec2 crossAxisXZ = normalize(vec2(cordAxisXZ.x * 0.992 - cordAxisXZ.y * 0.125, cordAxisXZ.x * 0.125 + cordAxisXZ.y * 0.992));
-
-          float primaryCord = cordNormalTilt * 0.44 * cordMask * cordAA;
-          float overlapCord = crossNormalTilt * 0.16 * cordMask * crossMask * crossAA;
-          vec2 cordGradXZ = cordAxisXZ * primaryCord + crossAxisXZ * overlapCord;
-          worldGrad += vec3(cordGradXZ.x, 0.0, cordGradXZ.y);
+          float primaryCord = cordNormalTilt * 0.055 * cordMask * cordAA;
+          worldGrad += vec3(cordAxisXZ.x * primaryCord, 0.0, cordAxisXZ.y * primaryCord);
         }
 
         // Dual-texture rotated photographic micro-normals (snow_02 fine frost + snow_03 wind-sculpted relief)
@@ -747,13 +718,13 @@ export function createSnowMaterial(
               vec2 nRipA = invRotRipA * (texture2D(uSnowRippleNorMap, uvRipA).xy * 2.0 - 1.0);
               vec2 nRipB = invRotRipB * (texture2D(uSnowRippleNorMap, uvRipB).xy * 2.0 - 1.0);
               vec2 nRipple = nRipA * 0.65 + nRipB * 0.35;
-              float rippleWeight = mix(0.56, 0.22, packedMask);
+              float rippleWeight = mix(0.58, 0.34, packedMask);
               nCombined = mix(nBase, nRipple, rippleWeight);
             }
           } else if (uHasSnowRipple > 0.5) {
             vec2 uvRipA = rotRipA * (vSnowWorldPos.xz * 0.155) + vec2(1.4, -2.8);
             vec2 nRipA = invRotRipA * (texture2D(uSnowRippleNorMap, uvRipA).xy * 2.0 - 1.0);
-            nCombined = mix(nNear, nRipA, mix(0.45, 0.18, packedMask));
+            nCombined = mix(nNear, nRipA, mix(0.48, 0.28, packedMask));
           }
 
           // Strong 0.86-1.02 effective normal relief on powder so low-angle Alpine sun carves every drift, crest & trough

@@ -195,6 +195,7 @@ export class WeatherSystem {
   private readonly clearGroundColor = new THREE.Color(0x466891);
   private readonly stormGroundColor = new THREE.Color(0x3a4d66);
   private twilight = false;
+  private goldenHour = false;
   private chaletExclusionEnabled = true;
   private shadowTexelSize = (SHADOW_HALF_EXTENT * 2) / SHADOW_MAP_SIZE;
   private elapsedTime = 0;
@@ -288,6 +289,12 @@ export class WeatherSystem {
     this.setWeather(this.target.kind, true);
   }
 
+  public setGoldenHour(enabled: boolean): void {
+    if (this.goldenHour === enabled) return;
+    this.goldenHour = enabled;
+    this.setWeather(this.target.kind, true);
+  }
+
   public setWeather(kind: WeatherKind, immediate = false): void {
     this.target = cloneWeatherState(WEATHER_PRESETS[kind]);
     if (this.twilight) {
@@ -298,6 +305,15 @@ export class WeatherSystem {
       this.target.ambientColorHex = 0xa8c2eb;
       this.target.sunIntensity = 0.78;
       this.target.fogDensity = Math.max(0.0022, Math.min(this.target.fogDensity, 0.0028));
+    } else if (this.goldenHour) {
+      // Warm honey-amber Alpine golden-hour sunset casting long sapphire shadows across valley snow
+      this.target.skyTopHex = 0x26528a;
+      this.target.skyHorizonHex = 0xffcf99;
+      this.target.sunColorHex = 0xffc878;
+      this.target.ambientColorHex = 0x7aa4db;
+      this.target.sunIntensity = Math.max(0.86, this.target.sunIntensity);
+      this.target.fogDensity = Math.max(0.00046, Math.min(this.target.fogDensity, 0.0014));
+      this.target.sparkleStrength = Math.max(0.85, this.target.sparkleStrength);
     }
     if (immediate) {
       Object.assign(this.current, cloneWeatherState(this.target));
@@ -371,6 +387,7 @@ export class WeatherSystem {
     // Update directional sun light & forward-biased 2048px texel-snapped shadow frustum
     if (sky) {
       sky.setTwilight(this.twilight);
+      sky.setGoldenHour(this.goldenHour && !this.twilight);
       this.sunDir.copy(sky.getSunDirection());
     }
     this.sunLight.color.setHex(this.current.sunColorHex);
@@ -419,6 +436,9 @@ export class WeatherSystem {
     if (this.twilight) {
       this.hemiLight.groundColor.setHex(0xffbf72);
       this.hemiLight.intensity = 0.90;
+    } else if (this.goldenHour) {
+      this.hemiLight.groundColor.setHex(0xffc98a);
+      this.hemiLight.intensity = 0.76;
     }
 
     // Update scene fog

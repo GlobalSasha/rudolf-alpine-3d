@@ -37,7 +37,9 @@ export type TrackId =
   | 'mausefalle'
   | 'bellevarde'
   | 'aiguille_midi'
-  | 'starspire';
+  | 'starspire'
+  | 'golden_valley'
+  | 'taiga_glade';
 
 export type FlipKind =
   | 'none' | 'backflip' | 'frontflip' | 'misty'
@@ -171,8 +173,9 @@ export interface TrackDefinition {
   jumps: TrackJump[];
   iceZones: Array<{ zStart: number; zEnd: number }>;
   tunnels?: TrackTunnel[];
-  theme?: 'magic_town';
+  theme?: 'magic_town' | 'golden_valley' | 'taiga_glade';
   twilight?: boolean;
+  goldenHour?: boolean;
   rooftops?: Array<{ zStart: number; zTop: number; zEnd: number; xOffset: number; width: number; height: number }>;
   funnels?: Array<{ zStart: number; zEnd: number; depth: number }>;
   loops?: Array<{ zEntry: number; radius: number; shift: number }>;

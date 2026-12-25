@@ -272,6 +272,9 @@ export class AlpineSky {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly material: THREE.ShaderMaterial;
   // Dramatic low-angle Alpine side-sun (~26 deg elevation, ~58 deg across the valley)
+  private readonly defaultSunDir = new THREE.Vector3(0.76, 0.44, 0.48).normalize();
+  // Low golden-hour sunset sun (~12 deg elevation) for dramatic long spruce shadows & honey-lit snow
+  private readonly goldenSunDir = new THREE.Vector3(0.84, 0.21, 0.50).normalize();
   private readonly sunDir = new THREE.Vector3(0.76, 0.44, 0.48).normalize();
 
   private readonly pmremGenerator: THREE.PMREMGenerator;
@@ -368,6 +371,11 @@ export class AlpineSky {
 
   public setTwilight(enabled: boolean): void {
     this.material.uniforms.uTwilight.value = enabled;
+  }
+
+  public setGoldenHour(enabled: boolean): void {
+    this.sunDir.copy(enabled ? this.goldenSunDir : this.defaultSunDir);
+    this.material.uniforms.uSunDir.value.copy(this.sunDir);
   }
 
   public getSunDirection(): THREE.Vector3 {

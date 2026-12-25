@@ -552,6 +552,9 @@ export class SlopeWorld {
       this.group.add(this.town.root);
     } else {
       this.buildObstaclesAndForest(spruceRoot, propsRoot);
+      if (this.track.theme === 'golden_valley') {
+        this.buildGoldenValleyVillage();
+      }
       this.buildTunnels();
       this.buildSpectatorWildlife(wildlifeRoot);
       this.buildPisteMarkers();
@@ -1404,8 +1407,34 @@ export class SlopeWorld {
         colors[vPtr + 1] = iceMask;
         colors[vPtr + 2] = hollowAO * bankAO;
 
+        // Local corduroy mask encoded in UV.y (Astra 6.3 P1):
+        // Open piste stays soft velvety snow (0..0.20), occasional fresh patches 0.35..0.52,
+        // kicker approaches/ramps 0.65..0.85, powder/ice 0.
+        let groomWeight = 0;
+        if (pisteMask > 0.15 && iceMask < 0.5) {
+          const seedPhase = (this.track.seed % 997) * 0.017;
+          const patchWave =
+            0.5 +
+            0.5 *
+              Math.sin(z * 0.018 + x * 0.045 + seedPhase) *
+              Math.cos(z * 0.007 - x * 0.025 + seedPhase * 1.7);
+          groomWeight =
+            patchWave > 0.72
+              ? THREE.MathUtils.lerp(0.34, 0.52, (patchWave - 0.72) / 0.28)
+              : patchWave * 0.18;
+          for (let j = 0; j < this.track.jumps.length; j++) {
+            const jmp = this.track.jumps[j]!;
+            if (z >= jmp.zStart - 18 && z <= jmp.zEnd + 14) {
+              const lateralDist = Math.abs(x - (centerX + jmp.xOffset));
+              if (lateralDist <= jmp.width * 0.85 + 3.0) {
+                groomWeight = Math.max(groomWeight, 0.78);
+              }
+            }
+          }
+        }
+
         uvs[uvPtr] = ix / segX;
-        uvs[uvPtr + 1] = tz;
+        uvs[uvPtr + 1] = groomWeight;
 
         vPtr += 3;
         uvPtr += 2;
@@ -1533,32 +1562,41 @@ export class SlopeWorld {
     }
 
     // Add rich multi-layered Alpine forest + understory shrubs + scenic granite cliff outcrops outside the playable corridor:
-    // - 3 dense depth layers of varied tall conifers/birches/rowans/cedars beyond pisteEdge + 16.5m
-    // - Snowy mugo pine shrubs + sculpted alpine granite crags with snow caps along valley flanks for dramatic terrain depth
-    const stepZ = 9.5;
+    // - On 'taiga_glade': towering dense snow-laden spruce corridor walls right up to the powder snowbanks!
+    // - On 'golden_valley': sweeping pine ridges framing the sunlit chalet village valley.
+    const isTaiga = this.track.theme === 'taiga_glade';
+    const isGoldenValley = this.track.theme === 'golden_valley';
+    const stepZ = isTaiga ? 6.2 : 9.5;
+    const layers = isTaiga ? 4 : 3;
     const cliffOutcrops: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; rx: number; rz: number }> = [];
     const snowMounds: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }> = [];
     for (let z = -14; z < this.track.length + 55; z += stepZ) {
       for (const side of [-1, 1]) {
-        // 3 lush depth layers of varied tall trees outside the 16m playable off-piste boundary
-        for (let l = 0; l < 3; l++) {
-          const tz = z + (nextRand() - 0.5) * 8.2;
+        for (let l = 0; l < layers; l++) {
+          const tz = z + (nextRand() - 0.5) * (isTaiga ? 5.2 : 8.2);
           if (isInsideTunnelBuffer(tz, 14)) continue;
+          // Leave open sunlit clearings on Golden Valley flanks where timber chalets cluster
+          if (isGoldenValley && l === 0 && tz > 240 && tz < 1460 && ((Math.floor(tz / 110) + (side > 0 ? 1 : 0)) % 2 === 0)) {
+            continue;
+          }
           const tCenter = this.surface.sampleSurface(0, THREE.MathUtils.clamp(tz, 0, this.track.length));
-          const offset = tCenter.trackHalfWidth + 16.5 + l * 13.0 + nextRand() * 14.5;
+          const offset = isTaiga
+            ? tCenter.trackHalfWidth + 3.4 + l * 8.2 + nextRand() * 6.5
+            : tCenter.trackHalfWidth + 16.5 + l * 13.0 + nextRand() * 14.5;
           const x = tCenter.centerX + side * offset;
           const s = this.surface.sampleSurface(x, tz);
-          const speciesIdx = pickSpecies(false);
-          const baseScale = 0.80 + nextRand() * 0.72;
+          // Taiga glade is dominated by towering snow-laden spruces & firs
+          const speciesIdx = isTaiga ? (nextRand() < 0.78 ? (nextRand() < 0.5 ? 0 : 1) : 2) : pickSpecies(false);
+          const baseScale = isTaiga ? 1.02 + nextRand() * 0.88 : 0.80 + nextRand() * 0.72;
           treeTransforms.push({
             x,
             y: s.height - 0.18,
             z: tz,
             scaleXZ: baseScale * (0.86 + nextRand() * 0.30),
-            scaleY: baseScale * (0.82 + nextRand() * 0.46),
+            scaleY: baseScale * (isTaiga ? 0.96 + nextRand() * 0.48 : 0.82 + nextRand() * 0.46),
             rotY: nextRand() * Math.PI * 2,
-            tiltX: (nextRand() - 0.5) * 0.12,
-            tiltZ: (nextRand() - 0.5) * 0.12,
+            tiltX: (nextRand() - 0.5) * (isTaiga ? 0.08 : 0.12),
+            tiltZ: (nextRand() - 0.5) * (isTaiga ? 0.08 : 0.12),
             speciesIdx,
             tint: 0.84 + nextRand() * 0.28,
           });
@@ -1650,6 +1688,166 @@ export class SlopeWorld {
     if (gateObstacles.length > 0) {
       this.buildSlalomGates(gateObstacles, propsRoot);
     }
+  }
+
+  /**
+   * Builds the sunlit Alpine Timber Village + Bell Tower nestled in the sweeping valley
+   * of 'golden_valley' (solid colliders registered so Rudolf never clips a chalet).
+   */
+  private buildGoldenValleyVillage(): void {
+    const village = new THREE.Group();
+    village.name = 'GoldenValleyVillage';
+
+    const woodSet = getPBRTextureSet('woodLog');
+    const stoneSet = getPBRTextureSet('stoneMasonry');
+    const timberMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x8a4b25,
+        map: woodSet.map,
+        normalMap: woodSet.normalMap,
+        roughnessMap: woodSet.roughnessMap,
+        roughness: 0.82,
+        metalness: 0.04,
+      }),
+    );
+    const darkTimberMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x5c3018,
+        map: woodSet.map,
+        normalMap: woodSet.normalMap,
+        roughness: 0.86,
+      }),
+    );
+    const plasterMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf0dfbe,
+        map: stoneSet.map,
+        normalMap: stoneSet.normalMap,
+        roughness: 0.88,
+      }),
+    );
+    const snowRoofMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf7fbff,
+        roughness: 0.84,
+        metalness: 0.02,
+      }),
+    );
+    const steepleMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b485c,
+        roughness: 0.65,
+        metalness: 0.18,
+      }),
+    );
+    const winGlowMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffdf96,
+        emissive: new THREE.Color(0xffaa38),
+        emissiveIntensity: 1.45,
+        roughness: 0.25,
+      }),
+    );
+
+    const bodyGeo = this.trackGeo(new THREE.BoxGeometry(1, 1, 1));
+    const roofGeo = this.trackGeo(new THREE.ConeGeometry(0.84, 0.56, 4));
+    roofGeo.rotateY(Math.PI * 0.25);
+    const winGeo = this.trackGeo(new THREE.PlaneGeometry(0.18, 0.22));
+    const chimneyGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.36, 0.14));
+
+    const colliders: ObstacleCollider[] = [];
+    const placements: Array<{ z: number; side: -1 | 1; extra: number; w: number; h: number; d: number; rot: number; tower?: boolean }> = [
+      // Upper-mid sunlit chalet cluster visible right from the crest
+      { z: 295, side: -1, extra: 9.5, w: 8.6, h: 4.8, d: 6.8, rot: 0.28 },
+      { z: 335, side: -1, extra: 15.5, w: 9.8, h: 5.2, d: 7.4, rot: 0.18 },
+      { z: 378, side: -1, extra: 10.5, w: 8.2, h: 4.6, d: 6.4, rot: 0.34 },
+      { z: 425, side: 1, extra: 12.0, w: 9.4, h: 5.0, d: 7.2, rot: -0.26 },
+      { z: 472, side: 1, extra: 18.5, w: 8.4, h: 4.8, d: 6.5, rot: -0.14 },
+      // Iconic Village Bell Tower & sunlit square cluster
+      { z: 585, side: -1, extra: 16.0, w: 5.2, h: 14.5, d: 5.2, rot: 0.12, tower: true },
+      { z: 560, side: -1, extra: 23.0, w: 10.2, h: 5.6, d: 7.8, rot: 0.20 },
+      { z: 615, side: -1, extra: 22.0, w: 9.0, h: 5.0, d: 7.0, rot: 0.08 },
+      { z: 650, side: 1, extra: 13.0, w: 9.5, h: 5.1, d: 7.2, rot: -0.22 },
+      // Mid-lower valley chalets flanking the sweeping golden curves
+      { z: 790, side: 1, extra: 11.5, w: 8.8, h: 4.9, d: 6.8, rot: -0.32 },
+      { z: 840, side: 1, extra: 18.0, w: 10.4, h: 5.4, d: 7.6, rot: -0.18 },
+      { z: 930, side: -1, extra: 12.5, w: 9.2, h: 5.0, d: 7.0, rot: 0.24 },
+      { z: 985, side: -1, extra: 19.5, w: 8.6, h: 4.7, d: 6.6, rot: 0.12 },
+      { z: 1120, side: 1, extra: 12.0, w: 9.6, h: 5.2, d: 7.2, rot: -0.28 },
+      { z: 1175, side: 1, extra: 17.5, w: 8.4, h: 4.6, d: 6.4, rot: -0.16 },
+      { z: 1290, side: -1, extra: 12.5, w: 9.4, h: 5.1, d: 7.2, rot: 0.22 },
+      { z: 1355, side: -1, extra: 18.5, w: 8.8, h: 4.9, d: 6.8, rot: 0.10 },
+      { z: 1455, side: 1, extra: 13.5, w: 10.2, h: 5.4, d: 7.6, rot: -0.20 },
+    ];
+
+    for (let i = 0; i < placements.length; i++) {
+      const p = placements[i]!;
+      const c = this.surface.sampleSurface(0, p.z);
+      const x = c.centerX + p.side * (c.trackHalfWidth + p.extra);
+      const s = this.surface.sampleSurface(x, p.z);
+      const g = new THREE.Group();
+      g.position.set(x, s.height - 0.65, p.z);
+      g.rotation.y = p.rot;
+
+      if (p.tower) {
+        const shaft = new THREE.Mesh(bodyGeo, plasterMat);
+        shaft.scale.set(p.w, p.h, p.d);
+        shaft.position.y = p.h * 0.5;
+        shaft.castShadow = true;
+        shaft.receiveShadow = true;
+        const spire = new THREE.Mesh(roofGeo, steepleMat);
+        spire.scale.set(p.w * 1.15, 11.5, p.d * 1.15);
+        spire.position.y = p.h + 3.2;
+        spire.castShadow = true;
+        const clockFace = new THREE.Mesh(winGeo, winGlowMat);
+        clockFace.scale.set(7.5, 7.5, 1);
+        clockFace.position.set(0, p.h - 2.4, -p.d * 0.51);
+        clockFace.rotation.y = Math.PI;
+        g.add(shaft, spire, clockFace);
+      } else {
+        const wall = new THREE.Mesh(bodyGeo, i % 3 === 0 ? darkTimberMat : timberMat);
+        wall.scale.set(p.w, p.h, p.d);
+        wall.position.y = p.h * 0.5;
+        wall.castShadow = true;
+        wall.receiveShadow = true;
+
+        const roof = new THREE.Mesh(roofGeo, snowRoofMat);
+        roof.scale.set(p.w * 1.16, p.h * 1.12, p.d * 1.16);
+        roof.position.y = p.h + p.h * 0.28;
+        roof.castShadow = true;
+        roof.receiveShadow = true;
+
+        const chimney = new THREE.Mesh(chimneyGeo, plasterMat);
+        chimney.scale.set(p.w * 0.7, p.h * 0.9, p.d * 0.7);
+        chimney.position.set(p.w * 0.24, p.h + p.h * 0.26, p.d * 0.14);
+
+        g.add(wall, roof, chimney);
+
+        // Warm glowing golden windows on the piste-facing wall
+        const faceSign = p.side > 0 ? -1 : 1;
+        for (const wx of [-0.26, 0.26]) {
+          const wMesh = new THREE.Mesh(winGeo, winGlowMat);
+          wMesh.scale.set(p.w * 0.85, p.h * 0.72, 1);
+          wMesh.position.set(faceSign * (p.w * 0.51), p.h * 0.54, wx * p.d);
+          wMesh.rotation.y = faceSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+          g.add(wMesh);
+        }
+      }
+
+      village.add(g);
+      colliders.push({
+        id: `golden-chalet-${i}`,
+        kind: 'rock',
+        x,
+        y: s.height,
+        z: p.z,
+        radius: Math.max(p.w, p.d) * 0.56,
+        height: p.h + 3,
+      });
+    }
+
+    this.group.add(village);
+    this.surface.registerObstacles?.(colliders);
   }
 
   /**
