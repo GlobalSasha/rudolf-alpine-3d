@@ -1,319 +1,859 @@
-import type { TrackDefinition, TrackId } from '../core/Contracts';
+import type { TrackDefinition, TrackDifficulty, TrackId } from '../core/Contracts';
+import { spline } from '../world/Surface';
 
-type Scene = 'town' | 'sun' | 'forest' | 'ice' | 'rock' | 'park' | 'summit';
-// Art direction: skyline, key light, rider position, camera bank and shadow palette.
-const shots: Record<TrackId, [Scene, number, number, number, number, string]> = {
-  sunnegga: ['sun', 356, 141, 223, -0.07, '#1965a9'],
-  vallee_blanche: ['sun', 176, 412, 310, 0.06, '#4485be'],
-  arlberg: ['forest', 345, 192, 238, -0.05, '#695a92'],
-  bellunese: ['forest', 190, 369, 305, 0.08, '#a35f68'],
-  saslong: ['forest', 295, 154, 198, -0.11, '#453f73'],
-  matterhorn: ['ice', 349, 387, 220, -0.08, '#155888'],
-  eiger: ['rock', 226, 151, 313, 0.08, '#3a425e'],
-  le_tunnel: ['rock', 330, 398, 200, -0.12, '#584560'],
-  streif: ['park', 362, 174, 231, -0.11, '#2e5186'],
-  lauberhorn: ['park', 159, 391, 317, 0.05, '#367eaa'],
-  mausefalle: ['park', 267, 424, 190, 0.14, '#564771'],
-  bellevarde: ['park', 396, 114, 282, -0.15, '#243758'],
-  starspire: ['town', 280, 312, 264, -0.05, '#2c3262'],
-  aiguille_midi: ['summit', 232, 179, 314, 0.09, '#225188'],
-  golden_valley: ['forest', 295, 430, 248, -0.06, '#5c6b94'],
-  taiga_glade: ['forest', 260, 210, 268, 0.04, '#4e6178'],
+/*
+ * Track covers: a relief model of the mountain seen at an angle, with the real piste laid over it.
+ * Centre line and elevation come from the same splines the ride uses, so a cover never promises
+ * a bend, a drop or a tunnel that the track does not have.
+ *
+ * Model axes: x across the slope, z down the piste (0 at the start, 1 at the finish),
+ * height 1 at the start and 0 at the finish.
+ */
+
+type RGB = readonly [number, number, number];
+type Point = readonly [number, number];
+type Noise = (x: number, y: number) => number;
+
+/** Points along the piste. */
+const STEPS = 160;
+/** Footprint of the model: half its width, the ground behind the start, the valley past the finish. */
+const HALF = 0.56;
+const BACK = -0.17;
+const FRONT = 1.1;
+const MID = (BACK + FRONT) / 2;
+/** Height of the valley floor, and the plinth that shows below it. */
+const FLOOR = 0.05;
+const PLINTH = 0.045;
+/** Cells of the height grid. */
+const COLS = 120;
+const ROWS = 136;
+const STRIDE = COLS + 1;
+/** Camera above the horizon, radians. */
+const TILT = 0.52;
+const CONTOUR_METRES = 40;
+/** Towards the sun, as seen in the picture: right, up, out to the viewer. */
+const SUN: RGB = [-0.66, 0.55, 0.51];
+const INK: RGB = [26, 66, 132];
+const DEEP: RGB = [18, 46, 96];
+const GOLD = '#ffd24d';
+const NAVY = '#12336a';
+const NBSP = String.fromCharCode(160);
+
+interface Mood {
+  sky: readonly [string, string, string];
+  lit: RGB;
+  shade: RGB;
+  rock: RGB;
+  sun: string;
+  tree: string;
+  flakes: number;
+}
+
+const MOODS: Record<'sun' | 'snow' | 'blizzard' | 'golden' | 'twilight' | 'taiga', Mood> = {
+  sun: {
+    sky: ['#0d47a1', '#3b8fe0', '#bfe4ff'],
+    lit: [255, 255, 255], shade: [88, 142, 214], rock: [92, 104, 134],
+    sun: '255, 244, 205', tree: '#16594f', flakes: 0,
+  },
+  snow: {
+    sky: ['#1c4585', '#5a8dc8', '#cfe3f6'],
+    lit: [247, 251, 255], shade: [100, 144, 202], rock: [88, 100, 128],
+    sun: '232, 243, 255', tree: '#1b5154', flakes: 70,
+  },
+  blizzard: {
+    sky: ['#172b4e', '#42638f', '#9db4d0'],
+    lit: [234, 241, 250], shade: [82, 116, 164], rock: [72, 84, 112],
+    sun: '214, 228, 244', tree: '#234657', flakes: 150,
+  },
+  golden: {
+    sky: ['#3a3f8a', '#b56a8d', '#ffc48c'],
+    lit: [255, 238, 212], shade: [120, 114, 188], rock: [106, 88, 114],
+    sun: '255, 206, 130', tree: '#2d584b', flakes: 0,
+  },
+  twilight: {
+    sky: ['#0b1236', '#2b3a80', '#8a7fc4'],
+    lit: [208, 224, 255], shade: [58, 80, 152], rock: [54, 62, 104],
+    sun: '190, 205, 255', tree: '#1b4560', flakes: 45,
+  },
+  taiga: {
+    sky: ['#1b3d6d', '#527fa9', '#cbdde8'],
+    lit: [244, 250, 252], shade: [94, 134, 178], rock: [80, 94, 108],
+    sun: '236, 246, 244', tree: '#15493b', flakes: 60,
+  },
 };
-const cache = new Map<TrackId, string>();
 
-export function trackCover(track: TrackDefinition): string {
-  const prior = cache.get(track.id);
-  if (prior) return prior;
-  const canvas = document.createElement('canvas');
-  canvas.width = 560;
-  canvas.height = 240;
-  const context = canvas.getContext('2d');
-  if (!context) return '';
-  const c = context;
-  const [scene, peak, sun, hero, bank, shadow] = shots[track.id];
-  const forest = scene === 'forest';
-  const cave = scene === 'ice' || scene === 'rock' || scene === 'summit';
-  const jump = scene === 'park' || scene === 'summit';
-  const warm = forest || scene === 'rock' || track.id === 'mausefalle';
-  const light = warm ? '#ffdaae' : '#faffff';
-  let seed = track.seed;
-  const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-  type Paint = string | CanvasGradient;
-  function fade(y: number, end: number, ...colors: string[]) {
-    const g = c.createLinearGradient(0, y, 0, end);
-    colors.forEach((v, i) => g.addColorStop(i / (colors.length - 1), v));
-    return g;
+const PISTES: Record<TrackDifficulty, { line: string; deep: string; glow: string }> = {
+  Green: { line: '#14cf8e', deep: '#04895f', glow: '#5dffc4' },
+  Blue: { line: '#2a94ff', deep: '#0a52bd', glow: '#7cc4ff' },
+  Red: { line: '#ff4254', deep: '#b3122f', glow: '#ff9aa2' },
+  Black: { line: '#6a2bd0', deep: '#2a1157', glow: '#d08bff' },
+};
+
+/** Share of the slope under spruce. The definitions do not say, and high glaciers stay bare. */
+const FOREST: Record<TrackId, number> = {
+  sunnegga: 0.3, vallee_blanche: 0.1, golden_valley: 0.7, arlberg: 1,
+  matterhorn: 0.12, bellunese: 0.3, saslong: 0.85, taiga_glade: 1.35,
+  streif: 0.55, eiger: 0.2, lauberhorn: 0.45, le_tunnel: 0.12,
+  mausefalle: 0.5, bellevarde: 0.25, aiguille_midi: 0.08, starspire: 0.35,
+};
+
+const clamp = (v: number, min = 0, max = 1): number => Math.max(min, Math.min(max, v));
+const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
+const smooth = (from: number, to: number, v: number): number => {
+  const t = clamp((v - from) / (to - from));
+  return t * t * (3 - 2 * t);
+};
+const bell = (v: number): number => Math.exp(-v * v);
+
+function seeded(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+/** Smooth value noise, 0..1. */
+function makeNoise(seed: number): Noise {
+  const corner = (x: number, y: number): number => {
+    let n = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ seed;
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  };
+  return (x, y) => {
+    const x0 = Math.floor(x);
+    const y0 = Math.floor(y);
+    const u = smooth(0, 1, x - x0);
+    const v = smooth(0, 1, y - y0);
+    return mix(
+      mix(corner(x0, y0), corner(x0 + 1, y0), u),
+      mix(corner(x0, y0 + 1), corner(x0 + 1, y0 + 1), u),
+      v,
+    );
+  };
+}
+
+function moodOf(track: TrackDefinition): Mood {
+  if (track.twilight) return MOODS.twilight;
+  if (track.goldenHour) return MOODS.golden;
+  if (track.theme === 'taiga_glade') return MOODS.taiga;
+  return MOODS[track.defaultWeather];
+}
+
+interface Route {
+  /** Centre line in model units. */
+  x: number[];
+  /** Elevation, 1 at the start and 0 at the finish. */
+  e: number[];
+  /** Gradient of every step, percent. */
+  grade: number[];
+}
+
+function readRoute(track: TrackDefinition): Route {
+  const { turns, length, verticalDrop } = track;
+  const stations = turns.map((p) => p.t * length);
+  // The relative grades are integrated exactly as TrackSurface does it.
+  const fallen = [0];
+  for (let i = 1; i < turns.length; i++) {
+    const steepness = (turns[i - 1].steepness + turns[i].steepness) / 2;
+    fallen.push(fallen[i - 1] + steepness * (stations[i] - stations[i - 1]));
   }
-  function glow(x: number, y: number, r: number, color: string) {
-    const g = c.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, color);
-    g.addColorStop(1, color.slice(0, 7) + '00');
-    c.fillStyle = g;
-    c.fillRect(x-r, y-r, 2*r, 2*r);
+  const total = fallen[fallen.length - 1];
+  const centre = spline(stations, turns.map((p) => p.x));
+  const drop = spline(stations, fallen.map((d) => d / total));
+  const lateral: number[] = [];
+  const e: number[] = [];
+  let knot = 0;
+  for (let i = 0; i <= STEPS; i++) {
+    const at = (i / STEPS) * length;
+    while (knot < stations.length - 2 && stations[knot + 1] < at) knot++;
+    lateral.push(centre.at(knot, at));
+    e.push(1 - drop.at(knot, at));
   }
-  function poly(color: Paint, ...xy: number[]) {
+  // Bends are tens of metres wide on a run of two kilometres, so they are stretched until they read.
+  const widest = Math.max(...lateral.map((v) => Math.abs(v)));
+  const stretch = (0.15 + 0.11 * clamp(widest / 46)) / widest;
+  return {
+    x: lateral.map((v) => v * stretch),
+    e,
+    grade: e.slice(1).map((v, i) => ((e[i] - v) * verticalDrop * STEPS * 100) / length),
+  };
+}
+
+interface Relief {
+  heights: Float32Array;
+  /** Distance of every node to the piste. */
+  away: Float32Array;
+  at(x: number, z: number): number;
+  /** How far the ground rises above a ray that leaves (x, z, h) towards (dx, dz), climbing `slope` per unit. */
+  rise(x: number, z: number, h: number, dx: number, dz: number, slope: number): number;
+}
+
+/** The mountain: a ridge that follows the piste down from a rocky summit, with a second crest behind it. */
+function buildRelief(track: TrackDefinition, route: Route, noise: Noise, random: () => number): Relief {
+  const heights = new Float32Array(STRIDE * (ROWS + 1));
+  const away = new Float32Array(heights.length);
+  const summitX = mix(0.1, 0.18, random());
+  const summit = track.theme === 'magic_town' ? 0.2 : mix(0.56, 0.76, random());
+  const tunnels = (track.tunnels ?? []).map((t) => [t.zStart / track.length, t.zEnd / track.length]);
+
+  /** Sharp-crested noise that runs downhill: ribs and gullies. */
+  const ribs = (x: number, z: number): number => {
+    let sum = 0;
+    let weight = 0.5;
+    let f = 5;
+    for (let octave = 0; octave < 4; octave++) {
+      const crest = 1 - Math.abs(2 * noise(x * f * 1.4 + octave * 17, z * f * 0.8) - 1);
+      sum += weight * crest * crest;
+      weight /= 2;
+      f *= 2.1;
+    }
+    return sum;
+  };
+
+  for (let row = 0, n = 0; row <= ROWS; row++) {
+    const z = mix(BACK, FRONT, row / ROWS);
+    const along = clamp(z) * STEPS;
+    const i = Math.min(STEPS - 1, Math.floor(along));
+    const e = mix(route.e[i], route.e[i + 1], along - i);
+    const pisteX = mix(route.x[i], route.x[i + 1], along - i);
+    const behindStart = 0.2 + 0.8 * smooth(BACK, -0.02, z);
+    const first = Math.max(0, Math.floor((z - 0.3) * STEPS));
+    const last = Math.min(STEPS, Math.ceil((z + 0.3) * STEPS));
+    // A tunnel needs a mountain on top of it.
+    const tunnel = tunnels.find(([from, to]) => z > from && z < to);
+    const spur = tunnel
+      ? 0.075 * Math.sqrt(Math.sin((Math.PI * (z - tunnel[0])) / (tunnel[1] - tunnel[0])))
+      : 0;
+    for (let col = 0; col <= COLS; col++, n++) {
+      const x = mix(-HALF, HALF, col / COLS);
+      let nearest = 1;
+      for (let s = first; s <= last; s += 2) {
+        const dx = x - route.x[s];
+        const dz = z - s / STEPS;
+        nearest = Math.min(nearest, dx * dx + dz * dz);
+      }
+      const d = Math.sqrt(nearest);
+      const rim = 1 - smooth(0.78, 1, Math.abs(x) / HALF);
+      const body = (1 - smooth(0.03, 0.36, d)) * rim;
+      let h = FLOOR + e * behindStart * (0.14 + 0.86 * body);
+      // The viewer looks from the -x side, so the second crest and the summit never hide the piste.
+      h += 0.24 * e * rim * bell((x - 0.4) / 0.09);
+      h += summit * Math.max(0, 1 - Math.hypot((x - summitX) / 0.25, (z + 0.07) / 0.15));
+      h += 0.22 * (0.2 + 0.8 * e) * (ribs(x, z) - 0.46);
+      // The groomed run keeps its surveyed height, whatever the rock around it does.
+      h = mix(h, FLOOR + e, 1 - smooth(0.02, 0.09, d));
+      h += spur * bell((x - pisteX) / 0.12);
+      heights[n] = Math.max(0.012, h);
+      away[n] = d;
+    }
+  }
+
+  const at = (x: number, z: number): number => {
+    const gx = clamp((x + HALF) / (2 * HALF)) * COLS;
+    const gz = clamp((z - BACK) / (FRONT - BACK)) * ROWS;
+    const col = Math.min(COLS - 1, Math.floor(gx));
+    const row = Math.min(ROWS - 1, Math.floor(gz));
+    const n = row * STRIDE + col;
+    return mix(
+      mix(heights[n], heights[n + 1], gx - col),
+      mix(heights[n + STRIDE], heights[n + STRIDE + 1], gx - col),
+      gz - row,
+    );
+  };
+  const rise = (x: number, z: number, h: number, dx: number, dz: number, slope: number): number => {
+    let most = 0;
+    for (let s = 0.015; s < 0.34; s += 0.015) {
+      const px = x + dx * s;
+      const pz = z + dz * s;
+      if (Math.abs(px) > HALF || pz < BACK || pz > FRONT) break;
+      most = Math.max(most, at(px, pz) - h - slope * s);
+    }
+    return most;
+  };
+  return { heights, away, at, rise };
+}
+
+function paintSky(c: CanvasRenderingContext2D, W: number, H: number, mood: Mood, noise: Noise): void {
+  const sky = c.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, mood.sky[0]);
+  sky.addColorStop(0.42, mood.sky[1]);
+  sky.addColorStop(0.78, mood.sky[2]);
+  sky.addColorStop(1, mood.sky[1]);
+  c.fillStyle = sky;
+  c.fillRect(0, 0, W, H);
+
+  const sun = c.createRadialGradient(W * 0.1, H * 0.06, 0, W * 0.1, H * 0.06, Math.max(W, H) * 0.6);
+  sun.addColorStop(0, `rgba(${mood.sun}, 0.85)`);
+  sun.addColorStop(0.18, `rgba(${mood.sun}, 0.34)`);
+  sun.addColorStop(1, `rgba(${mood.sun}, 0)`);
+  c.fillStyle = sun;
+  c.fillRect(0, 0, W, H);
+
+  // Two far ranges, the nearer one lower and darker
+  for (const [base, tall, alpha] of [[0.5, 0.2, 0.3], [0.62, 0.17, 0.42]]) {
     c.beginPath();
-    for (let i = 0; i < xy.length; i += 2) c.lineTo(xy[i], xy[i+1]);
-    c.fillStyle = color;
+    c.moveTo(0, H);
+    for (let x = 0; x <= W + 8; x += 8) {
+      const crest = 1 - Math.abs(2 * noise((x / W) * 6 + base * 40, 3.5) - 1);
+      const detail = noise((x / W) * 26 + base * 90, 9.5);
+      c.lineTo(x, H * (base - tall * (0.7 * crest + 0.3 * detail)));
+    }
+    c.lineTo(W + 8, H);
+    c.closePath();
+    c.fillStyle = `rgba(${mood.shade.join(', ')}, ${alpha})`;
     c.fill();
   }
-  function line(color: Paint, width: number, path: string) {
-    c.strokeStyle = color;
-    c.lineWidth = width;
-    c.stroke(new Path2D(path));
+}
+
+function paintStarsAndAurora(c: CanvasRenderingContext2D, W: number, H: number, random: () => number): void {
+  for (let i = 0; i < 70; i++) {
+    const size = mix(0.6, 1.8, random() ** 3);
+    c.fillStyle = `rgba(255, 252, 232, ${mix(0.35, 0.95, random())})`;
+    c.fillRect(random() * W, random() * H * 0.45, size, size);
   }
-  function dot(x: number, y: number, radius: number, color: Paint) {
-    c.fillStyle = color;
+  c.lineCap = 'round';
+  c.strokeStyle = 'rgba(96, 240, 190, 0.06)';
+  for (let band = 0; band < 6; band++) {
+    c.lineWidth = H * (0.2 - band * 0.028);
     c.beginPath();
-    c.arc(x, y, radius, 0, 2*Math.PI);
-    c.fill();
+    c.moveTo(W * 0.24, H * 0.3);
+    c.bezierCurveTo(W * 0.46, H * 0.02, W * 0.62, H * 0.34, W * 1.02, H * 0.06);
+    c.stroke();
   }
+}
 
-  function townScene() {
-    // Deep indigo twilight with warm peach-gold alpenglow sunset behind castle spires
-    c.fillStyle = fade(0, 148, '#141c44', '#394c88', '#e6a07e');
-    c.fillRect(0, 0, 560, 240);
-    glow(410, 82, 130, '#ffb46899');
-    for (let i = 0; i < 110; i++) dot(rnd() * 560, rnd() * 92, rnd() ** 3 + 0.25, '#fffde8');
-    // Distant alpine mountains
-    for (let x = -25; x < 610; x += 78) {
-      const y = 58 + rnd() * 36;
-      poly('#2e3c6b', x - 110, 148, x, y, x + 102, 148);
-      poly('#8db5ea', x - 110, 148, x, y, x + 32, y + 30, x + 4, y + 12, x - 18, y + 38, x - 9, y + 18);
-    }
-    // Fairytale Mountain Castle crowning the summit (center-top)
-    function spire(x: number, baseY: number, w: number, h: number) {
-      poly('#3c4466', x - w * 0.5, baseY, x - w * 0.5, baseY - h * 0.55, x + w * 0.5, baseY - h * 0.55, x + w * 0.5, baseY);
-      poly('#222a49', x - w * 0.62, baseY - h * 0.54, x, baseY - h, x + w * 0.62, baseY - h * 0.54);
-      glow(x, baseY - h * 0.34, w * 0.9, '#ffaa44aa');
-      c.fillStyle = '#ffe588';
-      c.fillRect(x - w * 0.14, baseY - h * 0.44, w * 0.28, h * 0.22);
-    }
-    spire(242, 114, 15, 58);
-    spire(260, 112, 18, 72);
-    spire(282, 112, 24, 92);
-    spire(306, 113, 17, 68);
-    spire(324, 115, 14, 52);
-    poly('#595670', 238, 118, 238, 84, 326, 84, 326, 118);
-    glow(282, 102, 58, '#ff9c3888');
+function paintCover(c: CanvasRenderingContext2D, track: TrackDefinition, W: number, H: number, scale: number): void {
+  const mood = moodOf(track);
+  const piste = PISTES[track.difficulty];
+  const castle = track.theme === 'magic_town';
+  const random = seeded(track.seed);
+  const noise = makeNoise(track.seed);
+  const route = readRoute(track);
+  const relief = buildRelief(track, route, noise, random);
+  const { heights, away } = relief;
 
-    // Snow-covered mountainside + warm glowing zigzagging street ribbon
-    poly(fade(112, 240, '#8baee8', '#e6f6ff', '#6c9be0'), 0, 112, 560, 114, 560, 240, 0, 240);
-    const zigzag = 'M282 114 C165 130 398 148 188 172 C108 184 368 196 280 238';
-    c.shadowColor = '#ffaa3b';
-    c.shadowBlur = 14;
-    line('#ffb24c', 11, zigzag);
-    line('#fff3c4', 4, zigzag);
-    c.shadowBlur = 0;
+  // ---- View. A steeper run makes a taller model, a wider cover shows it more from the side. ----
+  const strip = clamp(H * 0.17, 36, 60);
+  const area = { x: W * 0.04, y: H * 0.05, w: W * 0.92, h: H * 0.95 - strip * 0.55 };
+  const yaw = mix(0.34, 0.74, clamp((area.w / area.h - 0.8) / 1.1));
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  const steepness = mix(0.34, 0.62, clamp((track.verticalDrop / track.length - 0.15) / 0.2));
+  const flat = Math.sin(TILT);
+  const tall = Math.cos(TILT) * steepness;
+  const across = (x: number, z: number): number => x * cos + (z - MID) * sin;
+  const towards = (x: number, z: number): number => (z - MID) * cos - x * sin;
 
-    function cottage(x: number, y: number, w: number) {
-      c.save();
-      c.translate(x, y);
-      c.scale(w, w);
-      poly('#2a284c', -1, 0, -1, -1.15, 0, -2.32, 1, -1.15, 1, 0);
-      poly('#784458', -0.85, 0, -0.85, -1.18, 0, -2.08, 0.85, -1.18, 0.85, 0);
-      poly('#eef6ff', -1.2, -1.08, 0, -2.55, 1.2, -1.08, 0, -2.25);
-      for (const [a, b] of [[-0.48, -0.6], [0, -0.6], [0.48, -0.6], [0, -1.38]]) {
-        glow(a, b, 0.56, '#ff9830b5');
-        c.fillStyle = '#ffe17a';
-        c.fillRect(a - 0.14, b - 0.24, 0.28, 0.46);
-      }
-      c.restore();
-    }
-    // Cascading terraced houses flanking the zigzags
-    for (let x = 25; x < 540; x += 24) cottage(x, 128 + rnd() * 14, 9 + rnd() * 6);
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < 4; i++) cottage(280 + side * (118 + 38 * i), 165 + 15 * i, 15 + 6 * i);
-    }
-
-    // Blazing Christmas Tree at the bottom Celebration Square
-    const tx = 280, ty = 228;
-    glow(tx, ty - 28, 48, '#ffd268aa');
-    for (let t = 0; t < 4; t++) {
-      const tw = 26 - t * 5;
-      const topY = ty - 22 - t * 11;
-      poly('#14694f', tx - tw, topY + 20, tx, topY, tx + tw, topY + 20);
-    }
-    for (let i = 0; i < 14; i++) {
-      dot(tx + (rnd() - 0.5) * 26, ty - 10 - rnd() * 34, 2.2, i % 3 ? '#ffeb8c' : '#ff5f74');
-    }
-    dot(tx, ty - 58, 5, '#fff6b0');
-
-    // Overhead festive string of lights
-    line('#38245c', 1.6, 'M0 32 Q128 118 242 54');
-    for (let i = 0; i < 15; i++) {
-      const t = i / 14, x = 242 * t, y = 32 + 135 * t - 113 * t * t;
-      glow(x, y, 9, '#ffc554b5');
-      dot(x, y, 2.6, i % 3 ? '#ffed91' : '#ff6f72');
+  let left = Infinity;
+  let right = -Infinity;
+  let top = Infinity;
+  let bottom = -Infinity;
+  for (let row = 0, n = 0; row <= ROWS; row++) {
+    const z = mix(BACK, FRONT, row / ROWS);
+    for (let col = 0; col <= COLS; col++, n++) {
+      const x = mix(-HALF, HALF, col / COLS);
+      const ground = towards(x, z) * flat;
+      left = Math.min(left, across(x, z));
+      right = Math.max(right, across(x, z));
+      top = Math.min(top, ground - heights[n] * tall);
+      bottom = Math.max(bottom, ground + PLINTH);
     }
   }
+  // Room above the summit for the start flag or the castle
+  top -= castle ? 0.15 : 0.05;
+  const S = Math.min(area.w / (right - left), area.h / (bottom - top));
+  const ox = area.x + (area.w - S * (left + right)) / 2;
+  const oy = area.y + area.h - S * bottom - (area.h - S * (bottom - top)) * 0.4;
+  const project = (x: number, z: number, h: number): Point => [
+    ox + S * across(x, z),
+    oy + S * (towards(x, z) * flat - h * tall),
+  ];
 
-  if (scene === 'town') townScene();
-  else alpineScene();
+  paintSky(c, W, H, mood, noise);
+  if (track.twilight) paintStarsAndAurora(c, W, H, random);
 
-  function alpineScene() {
-    c.fillStyle = fade(0, 153, warm ? '#564e89' : jump ? shadow : '#0561b5',
-      warm ? '#ff9f87' : '#63caff', light);
-    c.fillRect(0, 0, 560, 240);
-    c.save();
-    c.translate(280, 120);
-    c.rotate(bank * 0.45);
-    c.translate(-280, -120);
-    const sunY = cave ? 88 : warm ? 75 : 62;
-    glow(sun, sunY, 138, light);
-    for (let i = 0; i < 65; i++) {
-      const x = rnd()*600, y = 8+rnd()*96;
-      poly('#ffffff24', x-60, y+4, x, y, x+85*rnd(), y-1, x+8, y+2);
-    }
+  // The model stands on a soft pool of shadow
+  c.save();
+  c.translate(ox, oy + S * PLINTH);
+  c.scale(1, flat);
+  const pool = c.createRadialGradient(0, 0, 0, 0, 0, S);
+  pool.addColorStop(0, 'rgba(6, 22, 58, 0.62)');
+  pool.addColorStop(0.62, 'rgba(6, 22, 58, 0.4)');
+  pool.addColorStop(1, 'rgba(6, 22, 58, 0)');
+  c.fillStyle = pool;
+  c.fillRect(-S, -S, 2 * S, 2 * S);
+  c.restore();
 
-    // Broken ridgelines with long illuminated snow gullies and shaded rock strata.
-    function mountain(x: number, y: number, width: number, foot: number, distant: boolean) {
-      const ridge: number[] = [];
-      for (let i = -36; i <= 36; i++) {
-        const t = i/36;
-        const h = forest && !distant ? Math.pow(Math.abs(t), 1.8) : Math.abs(t);
-        ridge.push(x+t*width, y+(foot-y)*h + (i ? (rnd()-0.45)*9 + Math.sin(i*0.68)*3 : 0));
+  // ---- Colour of every node: sun, cast shadow, sharp crests, bare rock on the steep parts ----
+  const sunX = SUN[0] * cos - SUN[2] * sin;
+  const sunZ = SUN[0] * sin + SUN[2] * cos;
+  const sunReach = Math.hypot(sunX, sunZ);
+  const cellX = (2 * HALF) / COLS;
+  const cellZ = (FRONT - BACK) / ROWS;
+  const rugged = { Green: 0.45, Blue: 0.7, Red: 1, Black: 1.15 }[track.difficulty];
+  const tint = new Float32Array(heights.length * 3);
+  for (let row = 0, n = 0; row <= ROWS; row++) {
+    const z = mix(BACK, FRONT, row / ROWS);
+    for (let col = 0; col <= COLS; col++, n++) {
+      const x = mix(-HALF, HALF, col / COLS);
+      const h = heights[n];
+      const west = heights[col ? n - 1 : n];
+      const east = heights[col < COLS ? n + 1 : n];
+      const north = heights[row ? n - STRIDE : n];
+      const south = heights[row < ROWS ? n + STRIDE : n];
+      const gx = (east - west) / (2 * cellX);
+      const gz = (south - north) / (2 * cellZ);
+      // Lit as if half as steep again, the way relief maps are shaded
+      const nx = -gx * steepness * 1.5;
+      const nz = -gz * steepness * 1.5;
+      const excess = relief.rise(x, z, h, sunX / sunReach, sunZ / sunReach, SUN[1] / sunReach / steepness);
+      const shadow = clamp((excess * steepness) / 0.025);
+      const facing = (nx * sunX + SUN[1] + nz * sunZ) / Math.sqrt(nx * nx + 1 + nz * nz);
+      const lum = smooth(0.06, 0.84, facing * (1 - 0.7 * shadow));
+      const hollow = (west + east + north + south) / 4 - h;
+      const bare = smooth(0.85, 1.5, Math.sqrt(gx * gx + gz * gz) * steepness);
+      const rock = clamp(bare * (0.35 + 0.65 * noise(x * 38, z * 38)) * rugged) * 0.85;
+      const groomed = 0.45 * (1 - smooth(0.012, 0.03, away[n]));
+      for (let k = 0; k < 3; k++) {
+        let v = mix(mood.shade[k], mood.lit[k], lum);
+        v = mix(v, mood.lit[k], 0.45 * clamp(-hollow * 60)) * (1 - 0.22 * clamp(hollow * 60));
+        v = mix(v, mood.rock[k] * (0.55 + 0.75 * lum), rock);
+        tint[n * 3 + k] = mix(v, mood.lit[k], groomed);
       }
-      const dark = distant ? '#6496bb' : shadow;
-      poly(fade(y,foot,dark,distant ? '#beddec' : '#86a9c8'), ...ridge,x+width,foot+38,x-width,foot+38);
-      const dir = x > sun ? 1 : -1;
-      for (let i=0; i<ridge.length-2; i+=2) {
-        const a = ridge[i], b = ridge[i+1], h = foot-b+18;
-        const lit = (a-x)*dir < 0;
-        const dx = (a-x)*0.46 + dir*(rnd()-0.35)*h*0.45;
-        const snow = lit ? light : '#b5d7f0';
-        poly(lit ? snow : rnd()<0.34 ? '#19305788' : '#edfaff66',
-          a,b,ridge[i+2]+0.6,ridge[i+3],a+dx*0.55+4,b+h*0.58,a+dx,foot+14,a+dx*0.48-4,b+h*0.53);
-        for (let k=0;k<6;k++) {
-          const f=rnd()*0.85, px=a+dx*f, py=b+h*f;
-          poly(rnd()<0.46 ? dark+'aa' : snow+'aa',px,py,px+2+rnd()*6,py-2,px+dx*0.17,py+rnd()*h*0.28);
+    }
+  }
+
+  // ---- Relief, column by column from the front to the back. Whatever is already painted hides what follows. ----
+  const pw = Math.round(W * scale);
+  const ph = Math.round(H * scale);
+  const image = new ImageData(pw, ph);
+  const px = image.data;
+  /** Fills a vertical run. Its ends may fall inside a pixel, which keeps every skyline smooth. */
+  const fill = (col: number, from: number, to: number, r: number, g: number, b: number): void => {
+    const end = Math.min(ph, Math.ceil(to));
+    for (let y = Math.max(0, Math.floor(from)); y < end; y++) {
+      const cover = Math.min(y + 1, to) - Math.max(y, from);
+      const k = (y * pw + col) * 4;
+      const had = px[k + 3] / 255;
+      const share = had ? cover / (had + cover) : 1;
+      px[k] += (r - px[k]) * share;
+      px[k + 1] += (g - px[k + 1]) * share;
+      px[k + 2] += (b - px[k + 2]) * share;
+      px[k + 3] = (had + cover) * 255;
+    }
+  };
+  /** One device pixel, in model units along the ground. */
+  const pixel = 1 / (S * scale);
+  const contours = track.verticalDrop / CONTOUR_METRES;
+  for (let col = 0; col < pw; col++) {
+    const sx = ((col + 0.5) / scale - ox) / S;
+    // Where this column enters the footprint, through its long side or its front, and where it leaves
+    const side = (sx * cos + HALF) / sin;
+    const front = (FRONT - MID - sx * sin) / cos;
+    const near = Math.min(side, front);
+    const far = Math.max((sx * cos - HALF) / sin, (BACK - MID - sx * sin) / cos);
+    let skyline = 0;
+    let lastY = 0;
+    let lastLevel = 0;
+    for (let depth = near; depth > far; depth -= pixel / flat) {
+      const gx = ((sx * cos - depth * sin + HALF) / (2 * HALF)) * COLS;
+      const gz = ((MID + sx * sin + depth * cos - BACK) / (FRONT - BACK)) * ROWS;
+      const q = clamp(Math.floor(gx), 0, COLS - 1);
+      const r = clamp(Math.floor(gz), 0, ROWS - 1);
+      const u = gx - q;
+      const v = gz - r;
+      const n = r * STRIDE + q;
+      const h00 = heights[n];
+      const h10 = heights[n + 1];
+      const h01 = heights[n + STRIDE];
+      const h = mix(mix(h00, h10, u), mix(h01, heights[n + STRIDE + 1], u), v);
+      const y = (oy + S * (depth * flat - h * tall)) * scale;
+      const level = (h - FLOOR) * contours;
+
+      if (depth === near) {
+        // The cut face of the model: a snow cap over layers of rock
+        const foot = (oy + S * (depth * flat + PLINTH)) * scale;
+        const light = side < front ? 1 : 0.72;
+        for (let at = Math.floor(y); at < foot; at++) {
+          const snow = at - y < 2.5 * scale;
+          const down = 0.25 + 0.75 * clamp((at - y) / (foot - y));
+          const layer = Math.sin((at / scale) * 0.85 + gx * 0.1 + gz * 0.07) > 0.75 ? 0.88 : 1;
+          const face = (k: number): number =>
+            (snow ? mood.lit[k] : mix(mood.shade[k], DEEP[k], down) * layer) * light;
+          fill(col, Math.max(at, y), Math.min(at + 1, foot), face(0), face(1), face(2));
         }
+        skyline = y;
+      } else if (y < skyline) {
+        // Contour line: how far this run is from the nearest level, measured on the screen, so that
+        // a line stays equally thin on flats and on cliffs
+        const upright = (level - lastLevel) / (y - lastY);
+        const sideways = (((h10 - h00) / cellX) * cos + ((h01 - h00) / cellZ) * sin) * contours * pixel;
+        const slant = sideways * (1 + (upright * tall) / (contours * pixel));
+        const middle = (level + lastLevel) / 2;
+        const nearestLine = Math.round(middle);
+        const distance = Math.abs(middle - nearestLine) / (Math.sqrt(upright * upright + slant * slant) + 1e-6);
+        const thick = (nearestLine % 5 ? 0.9 : 1.2) * scale;
+        const run = Math.max(1, skyline - y);
+        const ink = nearestLine < 1
+          ? 0
+          : (clamp((thick + run) / 2 - distance, 0, Math.min(thick, run)) / run) * (nearestLine % 5 ? 0.34 : 0.55);
+        const a = n * 3;
+        const b = a + STRIDE * 3;
+        const w00 = (1 - u) * (1 - v);
+        const w10 = u * (1 - v);
+        const w01 = (1 - u) * v;
+        const w11 = u * v;
+        fill(
+          col, y, skyline,
+          mix(tint[a] * w00 + tint[a + 3] * w10 + tint[b] * w01 + tint[b + 3] * w11, INK[0], ink),
+          mix(tint[a + 1] * w00 + tint[a + 4] * w10 + tint[b + 1] * w01 + tint[b + 4] * w11, INK[1], ink),
+          mix(tint[a + 2] * w00 + tint[a + 5] * w10 + tint[b + 2] * w01 + tint[b + 5] * w11, INK[2], ink),
+        );
+        skyline = y;
       }
+      lastY = y;
+      lastLevel = level;
     }
-    for (let x=-40;x<680;x+=84) mountain(x,58+rnd()*44,112,148,true);
-    mountain(peak<280 ? 455 : 89,47+rnd()*28,192,162,false);
-    mountain(peak,cave ? 77 + rnd()*8 : track.id === 'sunnegga' ? 32 : 34+rnd()*18,track.id === 'sunnegga' ? 117 : 175,159,false);
-    c.fillStyle=fade(70,160,'#c7eaff00','#d4edffcf');
-    c.fillRect(-60,70,680,100);
-    glow(sun,sunY,78,light+'dc');
-    dot(sun,sunY,9,'#fffff8');
-    for(let i=0;i<12;i++){
-      c.save(); c.translate(sun,sunY); c.rotate(i*Math.PI/6);
-      poly('#fffde980',0,-2, i%3 ? 21 : 34,0,0,2); c.restore();
-    }
+  }
+  const layer = document.createElement('canvas');
+  layer.width = pw;
+  layer.height = ph;
+  layer.getContext('2d')?.putImageData(image, 0, 0);
+  c.drawImage(layer, 0, 0, W, H);
 
-    const horizon = jump ? 158 : 134;
-    poly(fade(horizon,255,light,'#d7efff','#76afe1'),-60,horizon-22,252,horizon,620,horizon-20,620,300,-60,300);
-    for(let i=-100;i<=100;i++){
-      const x=268+i*6;
-      line(i%2 ? '#ffffff64' : '#4579aa30',0.85,'M268 '+horizon+' Q'+(260+i*1.1)+' 185 '+x+' 282');
+  // ---- Everything below is drawn over the relief ----
+  const line = route.x.map((x, i) => project(x, i / STEPS, FLOOR + route.e[i]));
+  const ribbon = clamp(S * 0.023, 3.4, 7);
+  const mark = clamp(S * 0.05, 8, 15);
+  const step = (metres: number): number => Math.round(clamp(metres / track.length) * STEPS);
+  const tunnels = (track.tunnels ?? []).map((t) => ({
+    from: step(t.zStart),
+    to: step(t.zEnd),
+    ice: t.kind === 'ice',
+  }));
+  const stroke = (style: string | CanvasGradient, width: number): void => {
+    c.strokeStyle = style;
+    c.lineWidth = width;
+    c.stroke();
+  };
+  const shape = (style: string, ...xy: number[]): void => {
+    c.beginPath();
+    for (let i = 0; i < xy.length; i += 2) c.lineTo(xy[i], xy[i + 1]);
+    c.closePath();
+    c.fillStyle = style;
+    c.fill();
+  };
+  const lit = `rgb(${mood.lit.join(', ')})`;
+
+  // Spruces and houses, far ones first
+  const props: Array<{ depth: number; paint: () => void }> = [];
+  const seen = (x: number, z: number): boolean =>
+    relief.rise(x, z, relief.at(x, z), -sin, cos, flat / tall) < 0.012;
+  const clear = (x: number, y: number, gap: number): boolean =>
+    !line.some(([lx, ly]) => Math.hypot(lx - x, ly - y) < gap);
+  const spruce = (x: number, y: number, s: number): void => {
+    for (let tier = 0; tier < 3; tier++) {
+      const tip = y - s * (1 - tier * 0.24);
+      const half = s * (0.15 + tier * 0.075);
+      const hem = tip + s * 0.42;
+      shape(mood.tree, x, tip, x - half, hem, x + half, hem);
+      shape(lit, x, tip, x - half, hem, x - half * 0.3, hem - s * 0.1);
     }
-    for (const shift of [0,6,36,39]) {
-      const path='M262 '+horizon+' C435 152 67 178 '+(145+shift)+' 272';
-      line('#2568a655',2.5,path); line('#ffffffbc',1,path);
+  };
+  const chalet = (x: number, y: number, s: number, steeple: boolean): void => {
+    if (steeple) {
+      shape('#8a6a55', x + s * 0.5, y, x + s * 0.5, y - s * 1.7, x + s * 0.95, y - s * 1.7, x + s * 0.95, y);
+      shape(NAVY, x + s * 0.4, y - s * 1.65, x + s * 0.72, y - s * 2.7, x + s * 1.05, y - s * 1.65);
     }
-    function fir(x:number,y:number,h:number) {
-      poly('#29588444',x-h*0.13,y,x+h*0.16,y,x+(x-sun)*h*0.005,y+h*0.13);
-      for(let i=0;i<8;i++){
-        const top=y-h+i*h*0.094,w=h*(0.035+i*0.021);
-        const base=top+h*0.32;
-        poly('#103655',x,top,x-w,base,x,base-h*0.06,x+w,base+1);
-        poly(i%2 ? '#bfdcf2' : '#f5ffff',x,top,x-w,base-3,x-w*0.25,base-h*0.1,x+w*0.7,base-h*0.05);
-      }
-    }
-    for (let i=0;i<96;i++){
-      const t=i/96, side=i%2 ? 1 : -1;
-      fir(280+side*(85+180*t+rnd()*66),horizon+t*57, (9+t*t*(forest ? 174 : 96))*(0.55+rnd()*0.6));
-    }
-    if (forest) for (let i=0;i<5;i++){
-      const x=272+(i%2 ? 1 : -1)*(50+i*29),y=144+i*i*4,h=12+i*11;
-      line('#15385b',2,'M'+x+' '+y+'v-'+h);
-      poly(i%2 ? '#037aff' : '#ff353e',x,y-h,x+h*0.58,y-h*0.96,x+h*0.53,y-h*0.67,x,y-h*0.71);
-    }
-    if(cave){
-      const neon=scene==='rock' ? '#ffbe50' : '#4bffff';
-      const arch = 'M-60 238L-60 -55H620V242L479 146L462 106L401 49L287 35L174 62L98 99L65 188Z';
-      c.fillStyle=fade(0,196,'#0b1936',shadow,'#0d2949');
-      c.fill(new Path2D(arch));
-      c.save(); c.clip(new Path2D(arch));
-      for(let i=0;i<280;i++){
-        const x=rnd()*660-50,y=rnd()*230-30;
-        poly(i%3 ? '#07153062' : '#abebff44',x,y,x+12+rnd()*54,y-27,x+(280-x)*0.22,y+62*rnd());
-      }
-      c.restore();
-      c.shadowColor=neon; c.shadowBlur=12;
-      line(neon,4,'M56 178L90 95 170 54 286 27 405 42 469 101 487 142');
-      c.shadowBlur=0;
-      for (const x of [65,495]) glow(x,160,91,neon+'cc');
-      poly(neon+'66',48,176,77,174,205,269,109,270);
-    }
+    shape('#7a4a35', x - s * 0.45, y, x - s * 0.45, y - s * 0.55, x, y - s, x + s * 0.45, y - s * 0.55, x + s * 0.45, y);
+    c.beginPath();
+    c.moveTo(x - s * 0.62, y - s * 0.46);
+    c.lineTo(x, y - s * 1.06);
+    c.lineTo(x + s * 0.62, y - s * 0.46);
+    c.lineJoin = 'round';
+    c.lineCap = 'round';
+    stroke(lit, s * 0.2);
+    c.fillStyle = '#ffd98a';
+    c.fillRect(x - s * 0.15, y - s * 0.42, s * 0.3, s * 0.26);
+  };
+
+  const woods = FOREST[track.id];
+  const treeline = FLOOR + mix(0.42, 1, clamp(woods));
+  for (let i = 0; i < 420 * woods; i++) {
+    const x = mix(-0.94, 0.94, random()) * HALF;
+    const z = mix(-0.02, 1.07, random());
+    const s = S * mix(0.034, 0.056, random());
+    const h = relief.at(x, z);
+    const sheer = Math.abs(relief.at(x + 0.02, z) - relief.at(x - 0.02, z)) * 25 * steepness;
+    const [tx, ty] = project(x, z, h);
+    if (h > treeline || sheer > 1.1 || !seen(x, z) || !clear(tx, ty - s * 0.5, s * 0.55 + ribbon)) continue;
+    props.push({ depth: towards(x, z), paint: () => spruce(tx, ty, s) });
+  }
+  const homes: Array<[number, number]> = [[0.13, 1.04], [0.2, 0.99], [-0.14, 1.05]];
+  if (track.theme === 'golden_valley') {
+    homes.push([0.28, 1.05], [0.3, 0.94], [-0.23, 1], [-0.29, 1.06], [0.37, 1.01], [-0.33, 0.93]);
+  }
+  if (castle) {
+    for (let i = 16; i < STEPS; i += 8) homes.push([route.x[i] + (i % 16 ? 0.07 : -0.07), i / STEPS]);
+  }
+  homes.forEach(([x, z], i) => {
+    const s = Math.max(6, S * 0.038);
+    const [hx, hy] = project(x, z, relief.at(x, z));
+    if (!seen(x, z) || !clear(hx, hy - s * 0.4, s * 0.5 + ribbon)) return;
+    const steeple = track.theme === 'golden_valley' && i === 3;
+    props.push({ depth: towards(x, z), paint: () => chalet(hx, hy, s, steeple) });
+  });
+  if (castle) {
+    const [kx, ky] = project(0.05, -0.05, relief.at(0.05, -0.05));
+    const s = S * 0.05;
+    props.push({
+      depth: -9,
+      paint: () => {
+        for (const [dx, w, h] of [[-0.95, 0.42, 1], [1.1, 0.4, 1.05], [-0.45, 0.5, 1.4], [0.65, 0.48, 1.5], [0.1, 0.62, 2]]) {
+          const mid = kx + dx * s;
+          const roof = ky - h * s;
+          shape('#525b8c', mid - (w * s) / 2, ky, mid - (w * s) / 2, roof, mid + (w * s) / 2, roof, mid + (w * s) / 2, ky);
+          shape('#2b3160', mid - w * s * 0.66, roof, mid, roof - s * 0.75, mid + w * s * 0.66, roof);
+          c.fillStyle = '#ffd98a';
+          c.fillRect(mid - w * s * 0.16, roof + s * 0.28, w * s * 0.32, s * 0.32);
+        }
+      },
+    });
+  }
+  props.sort((a, b) => a.depth - b.depth).forEach((p) => p.paint());
+
+  // ---- The piste ----
+  c.lineJoin = 'round';
+  c.lineCap = 'round';
+  const trace = (from: number, to: number): void => {
+    c.beginPath();
+    for (let i = from; i <= to; i++) c.lineTo(line[i][0], line[i][1]);
+  };
+  const glow = (color: string, blur: number, dy = 0): void => {
+    // Canvas shadows ignore the transform, hence the scale
+    c.shadowColor = color;
+    c.shadowBlur = blur * scale;
+    c.shadowOffsetY = dy * scale;
+  };
+  const portal = (i: number, ice: boolean): void => {
+    const [x, y] = line[i];
+    const half = mark * 0.62;
+    const spring = y + mark * 0.25 - mark * 0.62;
+    c.beginPath();
+    c.moveTo(x - half, y + mark * 0.25);
+    c.lineTo(x - half, spring);
+    c.arc(x, spring, half, Math.PI, 0);
+    c.lineTo(x + half, y + mark * 0.25);
+    c.closePath();
+    c.fillStyle = '#0a1430';
+    c.fill();
+    stroke(ice ? '#8ff0ff' : '#ffc45a', 2);
+  };
+
+  for (const t of tunnels) {
+    portal(t.from, t.ice);
+    c.save();
+    c.lineCap = 'butt';
+    c.setLineDash([ribbon * 0.9, ribbon * 0.8]);
+    trace(t.from, t.to);
+    stroke('rgba(255, 255, 255, 0.82)', ribbon * 0.55);
     c.restore();
   }
 
-  // Keep the ramp and rail level and clear of the route inset at lower right.
-  if(jump){
-    poly('#2769b5',42,210,136,157,191,164,211,219,42,219);
-    poly('#f5fdff',42,204,131,150,191,157,79,216,42,216);
-    for(let i=0;i<3;i++){
-      const x=74+i*30,y=201-i*15;
-      poly(i===1?'#1371ff':'#ffb214',x-17,y-4,x+13,y-12,x+6,y+9,x-3,y+11,x+1,y-4,x-26,y+3);
-    }
-    line('#143860',6,'M239 207v-22M350 216v-21M223 181L365 195');
-    line('#ffbe26',4,'M223 178L365 192');
+  const paint = c.createLinearGradient(0, line[0][1], 0, line[STEPS][1]);
+  paint.addColorStop(0, piste.line);
+  paint.addColorStop(1, piste.deep);
+  let open = 0;
+  for (const until of [...tunnels.map((t) => t.from), STEPS]) {
+    trace(open, until);
+    c.save();
+    glow('rgba(9, 30, 70, 0.6)', 4, 1.5);
+    stroke('#ffffff', ribbon + 2.6);
+    glow(piste.glow, 9);
+    stroke(paint, ribbon);
+    c.restore();
+    stroke('rgba(255, 255, 255, 0.38)', ribbon * 0.22);
+    open = tunnels.find((t) => t.from === until)?.to ?? STEPS;
+  }
+  for (const zone of track.iceZones) {
+    trace(step(zone.zStart), step(zone.zEnd));
+    stroke('#b8f6ff', ribbon * 0.46);
   }
 
-  // Rudolf, seen in profile against the bright valley.
+  // Chevrons where the run drops away
+  const average = (track.verticalDrop / track.length) * 100;
+  const steepest = Math.max(...route.grade);
+  const steepFrom = Math.max(average * 1.25, steepest * 0.8);
+  const inTunnel = (i: number): boolean => tunnels.some((t) => i >= t.from && i <= t.to);
+  for (let i = 2, previous = -9; i < STEPS - 2; i++) {
+    if (route.grade[i] < steepFrom || i - previous < 4 || inTunnel(i)) continue;
+    previous = i;
+    const arm = ribbon * 0.34;
+    c.save();
+    c.translate(line[i][0], line[i][1]);
+    c.rotate(Math.atan2(line[i + 1][1] - line[i - 1][1], line[i + 1][0] - line[i - 1][0]));
+    c.beginPath();
+    c.moveTo(-arm, -arm);
+    c.lineTo(arm * 0.7, 0);
+    c.lineTo(-arm, arm);
+    stroke('#ffffff', 1.5);
+    c.restore();
+  }
+
+  // Tunnel exits stand in front of the ribbon that leaves them
+  for (const t of tunnels) portal(t.to, t.ice);
+
+  // Jumps: a gold kicker and the flight over it
+  for (const jump of track.jumps) {
+    const i = step(jump.zPeak);
+    const [x, y] = line[i];
+    const way = line[Math.min(STEPS, i + 5)][0] >= x ? 1 : -1;
+    shape(GOLD, x - way * mark * 0.6, y + 1, x + way * mark * 0.2, y + 1, x + way * mark * 0.2, y - mark * 0.45);
+    stroke('#ffffff', 1.2);
+    c.beginPath();
+    c.moveTo(x + way * mark * 0.25, y - mark * 0.55);
+    c.quadraticCurveTo(x + way * mark * 0.8, y - mark * 1.4, x + way * mark * 1.35, y - mark * 0.35);
+    stroke('rgba(10, 32, 78, 0.6)', 3.4);
+    stroke(GOLD, 1.8);
+  }
+
+  // Loops: a golden ring standing on the run
+  for (const loop of track.loops ?? []) {
+    const [x, y] = line[step(loop.zEntry)];
+    c.save();
+    glow('#ffd65d', 10);
+    c.beginPath();
+    c.ellipse(x, y - mark, mark * 0.82, mark, 0, 0, Math.PI * 2);
+    stroke('rgba(10, 32, 78, 0.6)', 5.4);
+    stroke(GOLD, 3.4);
+    c.restore();
+    stroke('#fff8da', 1);
+  }
+
+  // Start flag
+  const [startX, startY] = line[0];
+  c.beginPath();
+  c.arc(startX, startY, ribbon * 0.75, 0, Math.PI * 2);
+  c.fillStyle = '#ffffff';
+  c.fill();
+  stroke(piste.line, 2);
+  c.beginPath();
+  c.moveTo(startX, startY);
+  c.lineTo(startX, startY - mark * 1.9);
+  stroke('#ffffff', 3);
+  stroke(NAVY, 1.4);
   c.save();
-  c.translate(hero,jump ? 119 : 151);
-  c.scale(hero>280 ? -1 : 1,1);
-  c.rotate(jump ? bank*3-0.18 : -0.2);
-  c.lineCap='round'; c.lineJoin='round';
-  const ink='#0b1933';
-  const red=fade(-31,11,'#ff5533','#c41031','#670f32');
-  if(!jump) {
-    glow(-33,28,69,'#ffffffea');
-    poly('#ffffffbb',-15,37,-143,-1,-83,32,-156,43);
-  }
-  line(ink,8,'M-57 28 Q-53 36 -39 36 L45 36 Q53 36 59 28');
-  line('#ffe54b',2,'M-55 32 Q-50 39 -39 39 H45 L56 34');
-  line(ink,14,'M-9 7L-29 16 -21 31M-3 7L20 12 16 31');
-  line('#325681',4,'M-4 5L22 11 19 23M-11 5L-28 14');
-  const arms = jump && bank > 0
-    ? 'M-1 -15L-30 -5 -44 27M7 -13L31 -20 39 -45'
-    : forest ? 'M-1 -15L-32 1 -47 23M7 -13L29 -8 52 -22'
-    : cave ? 'M-1 -15L-30 -12 -51 1M7 -13L34 -4 54 -19'
-    : 'M-1 -15L-30 -6 -54 -14M7 -13L32 0 51 -7';
-  line(ink,13,arms);
-  line('#ef3826',9,arms);
-  const hands = jump && bank > 0 ? [-44,27,39,-45] : forest ? [-47,23,52,-22]
-    : cave ? [-51,1,54,-19] : [-54,-14,51,-7];
-  dot(hands[0],hands[1],6,ink);
-  dot(hands[2],hands[3],6,ink);
-  poly(red,-19,7,-13,-18,4,-28,16,-14,8,10);
-  line('#ffae52',2,'M4 -23L14 -13 8 4');
-  dot(9,-33,14,'#713524');
-  dot(19,-28,8,'#ffc177'); dot(26,-29,4,'#ff1837');
-  line(ink,10,'M6 -35L20 -35'); line('#7ff5ff',4,'M10 -37L21 -37');
-  line('#522b25',3,'M1 -40L-10 -52 -11 -62M-9 -52L-18 -53 -21 -59M13 -43L21 -56 21 -62M21 -56L28 -59');
-  dot(7,-45,11,'#ec1835'); dot(3,-56,4,'#fff8de');
-  line('#fff6de',4,'M-4 -45L17 -43');
-  line('#ff2442',6,'M-5 -41L19 -40');
-  line('#ff243c',7,'M13 -22Q-6 -19 -19 -29T-50 -33L-74 -44');
-  line('#fff7cf',4,'M-18 -26L-15 -31M-39 -30L-40 -35M-58 -34L-56 -39');
-  for(let i=0;i<430;i++){
-    const t=rnd(),x=-14-t*149,y=36-(jump?13:58)*rnd()*t+14*rnd();
-    dot(x,y,rnd()*1.75,'#ffffffbd');
-  }
+  glow(piste.glow, 7);
+  shape(piste.line, startX, startY - mark * 1.9, startX + mark * 1.2, startY - mark * 1.5, startX, startY - mark * 1.1);
   c.restore();
-  for(let i=0;i<(jump?420:120);i++){
-    const x=rnd()*560,y=rnd()*240,r=rnd()**3;
-    poly('#ffffffab',x,y,x+r*(jump?13:3),y-r*3,x+r*2,y+1);
+  stroke('#ffffff', 1.2);
+
+  // Finish arch
+  const [endX, endY] = line[STEPS];
+  const post = mark * 1.1;
+  const beam = endY - mark * 1.3;
+  c.save();
+  glow(GOLD, 10);
+  c.beginPath();
+  c.moveTo(endX - post, endY + 2);
+  c.lineTo(endX - post, beam);
+  c.lineTo(endX + post, beam);
+  c.lineTo(endX + post, endY + 2);
+  stroke(NAVY, 4.4);
+  c.restore();
+  stroke('#ffffff', 2);
+  const square = (2 * post) / 8;
+  for (let i = 0; i < 16; i++) {
+    c.fillStyle = (i + (i >> 3)) % 2 ? NAVY : '#ffffff';
+    c.fillRect(endX - post + (i % 8) * square, beam - square + (i >> 3) * square, square, square);
   }
-  const vignette=c.createRadialGradient(280,108,112,280,108,312);
-  vignette.addColorStop(0,'#061b4200'); vignette.addColorStop(1,'#061b4277');
-  c.fillStyle=vignette; c.fillRect(0,0,560,240);
-  const url=canvas.toDataURL('image/jpeg',0.92);
-  cache.set(track.id,url);
+  c.beginPath();
+  c.rect(endX - post, beam - square, 2 * post, 2 * square);
+  stroke(GOLD, 1.2);
+
+  // Weather in front of the model
+  c.fillStyle = 'rgba(255, 255, 255, 0.78)';
+  c.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+  for (let i = 0; i < mood.flakes; i++) {
+    const x = random() * W;
+    const y = random() * H;
+    const size = mix(0.5, 1.7, random() ** 2);
+    c.beginPath();
+    if (track.defaultWeather === 'blizzard') {
+      c.lineWidth = size * 0.7;
+      c.moveTo(x, y);
+      c.lineTo(x + size * 9, y + size * 3);
+      c.stroke();
+    } else {
+      c.arc(x, y, size, 0, Math.PI * 2);
+      c.fill();
+    }
+  }
+
+  // ---- Elevation profile along the bottom edge, start on the left ----
+  const veil = c.createLinearGradient(0, H - strip - 14, 0, H);
+  veil.addColorStop(0, 'rgba(6, 18, 48, 0)');
+  veil.addColorStop(0.42, 'rgba(6, 18, 48, 0.74)');
+  veil.addColorStop(1, 'rgba(6, 18, 48, 0.92)');
+  c.fillStyle = veil;
+  c.fillRect(0, H - strip - 14, W, strip + 14);
+  const profile = (i: number): Point => [mix(12, W - 12, i / STEPS), mix(H - 7, H - strip + 15, route.e[i])];
+  const follow = (from: number, to: number): void => {
+    c.beginPath();
+    for (let i = from; i <= to; i++) c.lineTo(...profile(i));
+  };
+  follow(0, STEPS);
+  c.lineTo(W - 12, H);
+  c.lineTo(12, H);
+  c.closePath();
+  const wash = c.createLinearGradient(0, H - strip + 15, 0, H);
+  wash.addColorStop(0, piste.glow);
+  wash.addColorStop(1, piste.deep);
+  c.save();
+  c.globalAlpha = 0.42;
+  c.fillStyle = wash;
+  c.fill();
+  c.restore();
+  follow(0, STEPS);
+  stroke('#ffffff', 1.8);
+  for (let i = 0; i < STEPS; i++) {
+    if (route.grade[i] < steepFrom) continue;
+    follow(i, i + 1);
+    stroke(GOLD, 2.8);
+  }
+
+  const label = (text: string, x: number, align: CanvasTextAlign, font: string): void => {
+    c.font = `${font} Manrope, -apple-system, "Segoe UI", sans-serif`;
+    c.textAlign = align;
+    c.fillText(text, x, H - strip + 7);
+  };
+  c.save();
+  glow('rgba(4, 14, 40, 0.95)', 4);
+  c.fillStyle = '#ffffff';
+  label(`↓ ${track.verticalDrop}${NBSP}м`, 12, 'left', '800 13px');
+  label(`ср. ${Math.round(average)}% · макс. ${Math.round(steepest)}%`, W - 12, 'right', '700 11px');
+  c.restore();
+}
+
+/** The last cover of every track. A stage of another size, after a rotation for example, replaces it. */
+const cache = new Map<TrackId, { size: string; url: string }>();
+
+/** Cover for a stage of `width` × `height` CSS pixels, as a data URL. */
+export function trackCover(track: TrackDefinition, width: number, height: number): string {
+  const size = `${width}x${height}`;
+  const ready = cache.get(track.id);
+  if (ready?.size === size) return ready.url;
+
+  const scale = Math.min(Math.max(1, window.devicePixelRatio || 1), 2, Math.max(1, 960 / width));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  const c = canvas.getContext('2d');
+  if (!c) return '';
+  c.scale(scale, scale);
+  paintCover(c, track, width, height, scale);
+  const url = canvas.toDataURL('image/jpeg', 0.9);
+  cache.set(track.id, { size, url });
   return url;
 }

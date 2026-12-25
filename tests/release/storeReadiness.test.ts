@@ -10,7 +10,7 @@ describe('Store-readiness (RuStore & Google Play) Stage 1 invariants', () => {
     const chalet = new ChaletWorld();
     const labels = chalet.getInteractables().map((i) => i.label).join(' | ');
     expect(labels).not.toMatch(/гринч/i);
-    expect(labels).toMatch(/ёлкин/i);
+    expect(labels).toMatch(/грумм/i);
     chalet.dispose();
 
     const uiSrc = readFileSync(resolve(ROOT, 'src/ui/UIManager.ts'), 'utf8');
@@ -20,7 +20,7 @@ describe('Store-readiness (RuStore & Google Play) Stage 1 invariants', () => {
 
     const snowballSrc = readFileSync(resolve(ROOT, 'src/gameplay/SnowballFight.ts'), 'utf8');
     expect(snowballSrc).not.toMatch(/Гринч/);
-    expect(snowballSrc).toMatch(/Ёлкин/);
+    expect(snowballSrc).toMatch(/Грумм/);
 
     const gameSrc = readFileSync(resolve(ROOT, 'src/core/Game.ts'), 'utf8');
     expect(gameSrc).not.toMatch(/Гринч/);

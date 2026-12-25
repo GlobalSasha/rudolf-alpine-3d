@@ -39,6 +39,19 @@ export function isTouchDevice(win: Window = window): boolean {
 }
 
 /**
+ * iPhone/iPad Safari lacks the standard Fullscreen API (`requestFullscreen`) on canvas/root,
+ * so when running in browser mode (not installed via «На экран „Домой“»), we offer a fullscreen
+ * button that opens a concise 3-step guide modal to launch edge-to-edge standalone mode.
+ */
+export function isIOSBrowserNotStandalone(win: Window = window): boolean {
+  const native = (win as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  if (!isIOSDevice(win) || native?.isNativePlatform?.()) return false;
+  const navStandalone = Boolean((win.navigator as Navigator & { standalone?: boolean }).standalone);
+  const displayStandalone = Boolean(win.matchMedia?.('(display-mode: standalone), (display-mode: fullscreen)').matches);
+  return !navStandalone && !displayStandalone;
+}
+
+/**
  * iPhone Safari has fullscreen for video only, and an installed app already runs without browser chrome.
  * Ask once at startup: `display-mode: fullscreen` also matches while the page itself is fullscreen.
  */

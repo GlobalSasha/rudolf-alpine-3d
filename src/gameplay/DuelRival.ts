@@ -392,7 +392,7 @@ export function finalizeDuelResult(
     : Math.round(state.score + remainingDist * 1.9 + (state.wipeouts === 0 ? 1200 : 0));
 
   return {
-    name: 'Ёлкин',
+    name: 'Грумм',
     gear: state.gear,
     finished: true,
     winner,

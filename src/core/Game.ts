@@ -239,9 +239,6 @@ export class Game {
       onNewGame: () => {
         this.startFreshChaletSession();
       },
-      onStartDuel: () => {
-        this.openDuelWizardFromMenu();
-      },
       onContinueGame: () => {
         this.continueSavedSession();
       },
@@ -306,6 +303,7 @@ export class Game {
         this.audio.playUIClick();
         this.returnToChalet();
       },
+      onPauseRun: () => this.setPaused(true),
       onResumeRun: () => {
         this.audio.playUIClick();
         this.setPaused(false);
@@ -416,7 +414,7 @@ export class Game {
     const progress = onProgress && new AssetProgress(CHALET_ASSET_BYTES, onProgress);
     await Promise.all([
       this.chaletWorld.load(this.snowUniforms, progress),
-      this.rudolf.loadModel('./assets/rudolf.glb?v=6'),
+      this.rudolf.loadModel('./assets/rudolf.glb?v=7'),
     ]);
     // Silently warm slope GLB models in background on desktop/Android; on iOS Safari load on demand to stay under Jetsam RAM limits
     if (!this.isIOS) {
@@ -631,18 +629,6 @@ export class Game {
     this.walkYaw = pose.sitYaw;
   }
 
-  private openDuelWizardFromMenu(): void {
-    this.hasEntered = true;
-    this.input.setEnabled(true);
-    if (this.soundEnabled) {
-      this.audio.unlock();
-      this.audio.playUIClick();
-    }
-    this.activeRunMode = 'duel';
-    this.ui.setRunMode('duel');
-    this.setMode('GEAR_SELECT');
-  }
-
   private clearDuelRival(): void {
     if (this.duelVisual) {
       this.scene.remove(this.duelVisual.root);
@@ -769,7 +755,7 @@ export class Game {
         sled: 'Санки',
         saucer: 'Ледянка',
       };
-      this.ui.showToast(`⚔ ДУЭЛЬ! Ёлкин выбрал: ${gearNames[this.duelState.gear]}`, 3200);
+      this.ui.showToast(`⚔ ДУЭЛЬ! Грумм выбрал: ${gearNames[this.duelState.gear]}`, 3200);
     }
 
     this.persistSession();
@@ -1056,7 +1042,7 @@ export class Game {
           this.handleInteraction(nearest.id);
         }
 
-        // Yard Snowball Fight: press Space outside the chalet to scoop, pack & throw a snowball at Ёлкин!
+        // Yard Snowball Fight: press Space outside the chalet to scoop, pack & throw a snowball at Грумм!
         if (!inChalet && this.input.consumeJump()) {
           if (this.rudolf.triggerSnowballThrow()) {
             this.chaletWorld.startYardSnowballFight();
@@ -1203,7 +1189,7 @@ export class Game {
       this.rudolf.triggerSnowballPickup();
       this.chaletWorld.startYardSnowballFight();
       this.audio.playUIClick();
-      this.ui.showToast(`Рудольф лепит снежок! Нажмите ${isTouchDevice() ? '«Снежок»' : 'Пробел'}, чтобы бросить в Ёлкина`);
+      this.ui.showToast(`Рудольф лепит снежок! Нажмите ${isTouchDevice() ? '«Снежок»' : 'Пробел'}, чтобы бросить в Грумма`);
     }
   }
 
@@ -1293,7 +1279,7 @@ export class Game {
     if (this.activeSlopeWorld.updateTown(dt, position) && this.riderState.mode === 'ground') {
       bounceSkater(this.riderState);
       this.audio.playSkaterBoing();
-      this.ui.showTrickPopup('ОЙ, ЁЛКИН НА КАТКЕ!');
+      this.ui.showTrickPopup('ОЙ, ГРУММ НА КАТКЕ!');
     }
     this.activeSlopeWorld.highlightRail(this.riderState.railId ?? null);
     if (!wasGrinding && this.riderState.grinding) {
@@ -1503,7 +1489,7 @@ export class Game {
       if (duelEv.justFinished && !this.duelNotifiedGrinchFinish && !this.riderState.finished) {
         this.duelNotifiedGrinchFinish = true;
         this.audio.playClockChime();
-        this.ui.showTrickPopup('😈 Ёлкин финишировал первым! Жми к финишу!');
+        this.ui.showTrickPopup('😈 Грумм финишировал первым! Жми к финишу!');
       }
     }
     this.updateContactShadow();

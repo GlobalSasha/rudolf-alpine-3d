@@ -354,6 +354,7 @@ export class AlpineResortProps {
     footingInst.name = 'Rock_LiftFooting';
     footingInst.castShadow = true;
     footingInst.receiveShadow = true;
+    footingInst.frustumCulled = false;
 
     // --- 1B. Galvanized Steel Lattice Towers (InstancedMesh) ---
     const latticeGeo = this.trackGeo(this.createLiftLatticeTowerGeo());
@@ -361,6 +362,7 @@ export class AlpineResortProps {
     latticeInst.name = 'Metal_LiftTowerLattice';
     latticeInst.castShadow = true;
     latticeInst.receiveShadow = true;
+    latticeInst.frustumCulled = false;
 
     // --- 1C. Cross-Arms & Maintenance Catwalk (InstancedMesh) ---
     const crossArmGeo = this.trackGeo(this.createLiftCrossArmGeo());
@@ -368,12 +370,14 @@ export class AlpineResortProps {
     crossArmInst.name = 'Metal_LiftCrossArm';
     crossArmInst.castShadow = true;
     crossArmInst.receiveShadow = true;
+    crossArmInst.frustumCulled = false;
 
     // --- 1D. Roller Sheave Batteries (InstancedMesh: 2 per tower) ---
     const sheaveGeo = this.trackGeo(this.createSheaveBatteryGeo());
     const sheaveInst = new THREE.InstancedMesh(sheaveGeo, darkSteelMat, towers.length * 2);
     sheaveInst.name = 'Metal_LiftSheaves';
     sheaveInst.castShadow = true;
+    sheaveInst.frustumCulled = false;
 
     const dummy = new THREE.Object3D();
     for (let i = 0; i < towers.length; i++) {
@@ -1111,6 +1115,7 @@ export class AlpineResortProps {
       const inst = new THREE.InstancedMesh(postGeo, mat, list.length);
       inst.name = name;
       inst.castShadow = true;
+      inst.frustumCulled = false;
       const dummy = new THREE.Object3D();
       for (let i = 0; i < list.length; i++) {
         const p = list[i];
@@ -2292,10 +2297,12 @@ export class AlpineResortProps {
       logInst.name = 'Wood_FallenLog';
       logInst.castShadow = true;
       logInst.receiveShadow = true;
+      logInst.frustumCulled = false;
 
       const logSnowInst = new THREE.InstancedMesh(logSnowGeo, snowMat, logTransforms.length);
       logSnowInst.name = 'Snow_FallenLogCap';
       logSnowInst.receiveShadow = true;
+      logSnowInst.frustumCulled = false;
 
       for (let i = 0; i < logTransforms.length; i++) {
         const l = logTransforms[i];
@@ -2326,10 +2333,12 @@ export class AlpineResortProps {
       stumpInst.name = 'Wood_TreeStump';
       stumpInst.castShadow = true;
       stumpInst.receiveShadow = true;
+      stumpInst.frustumCulled = false;
 
       const capInst = new THREE.InstancedMesh(capGeo, snowMat, stumpTransforms.length);
       capInst.name = 'Snow_StumpCap';
       capInst.receiveShadow = true;
+      capInst.frustumCulled = false;
 
       for (let i = 0; i < stumpTransforms.length; i++) {
         const st = stumpTransforms[i];
@@ -2402,13 +2411,16 @@ export class AlpineResortProps {
     const postInst = new THREE.InstancedMesh(postGeo, postMat, placements.length);
     postInst.name = 'Wood_SignPost';
     postInst.castShadow = true;
+    postInst.frustumCulled = false;
 
     const bladeInst = new THREE.InstancedMesh(bladesGeo, bladeMat, placements.length);
     bladeInst.name = 'Wood_SignBlade';
     bladeInst.castShadow = true;
+    bladeInst.frustumCulled = false;
 
     const capInst = new THREE.InstancedMesh(snowCapGeo, snowMat, placements.length);
     capInst.name = 'Snow_SignCap';
+    capInst.frustumCulled = false;
 
     const dummy = new THREE.Object3D();
     for (let i = 0; i < placements.length; i++) {
@@ -2539,10 +2551,12 @@ export class AlpineResortProps {
     rockInst.name = 'Rock_SteepClusterGranite';
     rockInst.castShadow = true;
     rockInst.receiveShadow = true;
+    rockInst.frustumCulled = false;
 
     const snowInst = new THREE.InstancedMesh(rockSnowGeo, snowCapMat, placements.length);
     snowInst.name = 'Snow_RockClusterCap';
     snowInst.receiveShadow = true;
+    snowInst.frustumCulled = false;
 
     const dummy = new THREE.Object3D();
     const tint = new THREE.Color();

@@ -389,7 +389,7 @@ export class SlopeGrinchAmbush {
         freeBall(b);
         const e = this.event;
         e.hit = true; e.dodged = false; e.bonusPoints = 0;
-        e.message = 'Ёлкин попал снежком! Ха-ха!';
+        e.message = 'Грумм попал снежком! Ха-ха!';
         e.position.x = cx; e.position.y = cy; e.position.z = cz;
         e.stationIndex = b.owner;
         result = e;
@@ -421,7 +421,7 @@ export class SlopeGrinchAmbush {
       const e = this.event;
       e.hit = false; e.dodged = true; e.bonusPoints = 150;
       e.missDistance = this.pendingMissDistance;
-      e.message = 'Увернулся от снежка Ёлкина! +150';
+      e.message = 'Увернулся от снежка Грумма! +150';
       e.position.x = this.pendingDodgePos.x; e.position.y = this.pendingDodgePos.y; e.position.z = this.pendingDodgePos.z;
       e.stationIndex = this.pendingDodgeStation;
       result = e;
@@ -754,7 +754,7 @@ export class YardSnowballFight {
       this.phase += dt / GRINCH_WINDUP_TIME;
       if (!this.scooped && this.phase >= 0.18) {
         this.scooped = true;
-        // Fluffy ground snow scoop puff right in front of Ёлкин's hands
+        // Fluffy ground snow scoop puff right in front of Грумм's hands
         const sx = g.x + Math.sin(this.yaw) * 0.42;
         const sz = g.z + Math.cos(this.yaw) * 0.42;
         this.puffs.burst(sx, this.getGroundY(sx, sz) + 0.08, sz, 8, 1.5);
@@ -768,7 +768,7 @@ export class YardSnowballFight {
       if (!this.released && this.phase >= FriendlyGrinchRig.YARD_RELEASE_PHASE) {
         this.released = true;
         if (fighting && this.launchGrinchBall(playerPos)) {
-          result = this.emit('grinch_throw', 'Ёлкин бросает снежок!', this.hand.x, this.hand.y, this.hand.z);
+          result = this.emit('grinch_throw', 'Грумм бросает снежок!', this.hand.x, this.hand.y, this.hand.z);
         }
       }
       if (this.phase >= 1) this.phase = 0;
@@ -802,7 +802,7 @@ export class YardSnowballFight {
           }
           this.puffs.burst(p.x, p.y, p.z, 30, 4.8);
           freeBall(b);
-          result = this.emit('player_hit_grinch', `Попал в Ёлкина! Счёт ${this.score.playerHits}:${this.score.grinchHits}`, p.x, p.y, p.z);
+          result = this.emit('player_hit_grinch', `Попал в Грумма! Счёт ${this.score.playerHits}:${this.score.grinchHits}`, p.x, p.y, p.z);
           continue;
         }
         // Splat on the snow fort wall.
@@ -816,7 +816,7 @@ export class YardSnowballFight {
         this.laugh = 1.9;
         this.puffs.burst(pcx, pcy, pcz, 30, 4.8);
         freeBall(b);
-        result = this.emit('grinch_hit_player', `Ёлкин попал снежком! Счёт ${this.score.playerHits}:${this.score.grinchHits}`, pcx, pcy, pcz);
+        result = this.emit('grinch_hit_player', `Грумм попал снежком! Счёт ${this.score.playerHits}:${this.score.grinchHits}`, pcx, pcy, pcz);
         continue;
       }
 

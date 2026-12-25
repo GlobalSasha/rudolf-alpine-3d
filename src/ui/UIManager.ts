@@ -26,18 +26,17 @@ import {
 import { countTrophies, getMedal, getMedalThresholds, type Medal } from '../gameplay/Medals';
 import { CHALET_TRACKS } from '../audio/AudioEngine';
 import type { InputManager } from '../core/Input';
-import { canGoFullscreen, isTouchDevice, toggleFullscreen } from '../core/Device';
+import { canGoFullscreen, isIOSBrowserNotStandalone, isTouchDevice, toggleFullscreen } from '../core/Device';
 import { paintSpeedLines } from './SpeedLines';
 import { TouchControls } from './TouchControls';
 import { MenuBackdrop } from './MenuBackdrop';
-import { LOOP_ICON, TrackMiniMap, renderRunReplaySvg } from './TrackMiniMap';
+import { TrackMiniMap, renderRunReplaySvg } from './TrackMiniMap';
 import { GearPreview3D } from './GearPreview3D';
 import { TRACK_LIST } from '../data/tracks';
 
 export interface UICallbacks {
   onEnterChalet: () => void;
   onNewGame?: () => void;
-  onStartDuel?: () => void;
   onContinueGame?: () => void;
   onOpenMainMenu?: () => void;
   onSetSoundEnabled?: (enabled: boolean) => void;
@@ -51,6 +50,7 @@ export interface UICallbacks {
   onSkipFinish: () => void;
   onRetryRun: () => void;
   onReturnToChalet: () => void;
+  onPauseRun?: () => void;
   onResumeRun?: () => void;
   /** `persist` is false while a slider is still being dragged. */
   onSettingsChange?: (patch: Partial<GameSettings>, persist: boolean) => void;
@@ -98,11 +98,9 @@ const GEAR_META: Record<
   {
     icon: string;
     title: string;
-    ribbon: string;
     short: string;
-    badge: string;
     badgeClass: string;
-    trickHint: string;
+    tricks: string[];
     tagline: string;
     desc: string;
     carve: number;
@@ -117,11 +115,9 @@ const GEAR_META: Record<
   ski: {
     icon: '⛷',
     title: 'Лыжи Alpine ACE',
-    ribbon: 'Лыжи ACE',
     short: 'Лыжи',
-    badge: 'Точный карвинг',
     badgeClass: 'alpine-badge-green',
-    trickHint: '✨ Бэкфлип · Мисти-флип · Инди Грэб',
+    tricks: ['Бэкфлип', 'Мисти-флип', 'Инди-грэб'],
     tagline: 'Быстрые и точные!',
     desc: 'Острый вход в дугу, уверенное торможение и стабильная скорость на жёстком склоне.',
     carve: 92,
@@ -135,11 +131,9 @@ const GEAR_META: Record<
   snowboard: {
     icon: '🏂',
     title: 'Сноуборд Alpine',
-    ribbon: 'Сноуборд',
     short: 'Сноуборд',
-    badge: 'Фрирайд и трюки',
     badgeClass: 'alpine-badge-blue',
-    trickHint: '✨ Метод · Мисти 540° · Тейл Грэб',
+    tricks: ['Метод', 'Мисти 540°', 'Тейл-грэб'],
     tagline: 'Свободный фристайл и трюки!',
     desc: 'Широкие дуги, глубокий дрифт в пухляке и зрелищные флипы с мега-трамплинов.',
     carve: 78,
@@ -153,11 +147,9 @@ const GEAR_META: Record<
   sled: {
     icon: '🛷',
     title: 'Альпийские санки',
-    ribbon: 'Санки',
     short: 'Санки',
-    badge: 'Быстрые полозья',
     badgeClass: 'alpine-badge-green',
-    trickHint: '✨ Мёртвая петля · Супермен',
+    tricks: ['Мёртвая петля', 'Супермен'],
     tagline: 'Молниеносный разгон на полозьях!',
     desc: 'Деревянные санки на стальных полозьях: стремительный разгон и азартный занос хвоста.',
     carve: 62,
@@ -171,11 +163,9 @@ const GEAR_META: Record<
   saucer: {
     icon: '🥏',
     title: 'Новогодняя ледянка',
-    ribbon: 'Ледянка',
     short: 'Ледянка',
-    badge: 'Безумный дрифт',
     badgeClass: 'alpine-badge-red',
-    trickHint: '✨ Вертолёт-штопор · Руки вверх!',
+    tricks: ['Вертолёт-штопор', 'Руки вверх!'],
     tagline: 'Весёлый вихрь и заносы!',
     desc: 'Сверхскользкий круглый диск: весёлое раскручивание в виражах и лёгкое скольжение по пухляку!',
     carve: 48,
@@ -188,23 +178,108 @@ const GEAR_META: Record<
   },
 };
 
-function toyStarSvg(filled: boolean, tone: 'gold' | 'cyan' = 'gold', size = 24): string {
-  const fill = !filled
-    ? '#d8e9fa'
-    : tone === 'cyan'
-      ? '#38bdf8'
-      : '#fbbf24';
-  const stroke = !filled ? '#9cc2e6' : tone === 'cyan' ? '#0284c7' : '#b45309';
-  const gloss = !filled ? 'none' : 'rgba(255,255,255,0.58)';
-  return `<svg class="toy-star ${filled ? 'is-on' : 'is-off'} tone-${tone}" width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+function toyStarSvg(filled: boolean, size = 24): string {
+  const fill = filled ? '#fbbf24' : '#d8e9fa';
+  const stroke = filled ? '#b45309' : '#9cc2e6';
+  return `<svg class="toy-star ${filled ? 'is-on' : 'is-off'}" width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" aria-hidden="true">
     <path d="M20 3.5L25 13.8L36.3 15.4L28.1 23.4L30 34.7L20 29.4L10 34.7L11.9 23.4L3.7 15.4L15 13.8Z" fill="${fill}" stroke="${stroke}" stroke-width="2.6" stroke-linejoin="round"/>
-    ${filled ? `<path d="M20 8L22.6 14.2L17.4 15.5Z" fill="${gloss}"/>` : ''}
+    ${filled ? '<path d="M20 8L22.6 14.2L17.4 15.5Z" fill="rgba(255,255,255,0.58)"/>' : ''}
   </svg>`;
 }
 
-function renderStarRow(count: number, tone: 'gold' | 'cyan'): string {
-  return Array.from({ length: 5 }, (_, i) => toyStarSvg(i < count, tone, 24)).join('');
+function renderStars(count: number, total: number): string {
+  return Array.from({ length: total }, (_, i) => toyStarSvg(i < count)).join('');
 }
+
+/** Russian plural: 1 трамплин, 2 трамплина, 5 трамплинов. */
+function plural(n: number, one: string, few: string, many: string): string {
+  const tens = n % 100;
+  const units = n % 10;
+  if (units === 1 && tens !== 11) return one;
+  if (units >= 2 && units <= 4 && (tens < 12 || tens > 14)) return few;
+  return many;
+}
+
+type WizardStep = 'mode' | 'gear' | 'tracks';
+
+const WIZARD_STEPS: ReadonlyArray<{ id: WizardStep; label: string }> = [
+  { id: 'mode', label: 'Режим' },
+  { id: 'gear', label: 'Снаряжение' },
+  { id: 'tracks', label: 'Трассы' },
+];
+
+/** Medallion on the same gold-rimmed snowy pedestal the 3D gear stands on. */
+function modeEmblemSvg(id: string, behind: string, face: string): string {
+  return `<svg class="gs-mode-art" viewBox="56 0 208 220" aria-hidden="true">
+    <defs>
+      <linearGradient id="${id}-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffeaa0"/><stop offset="0.55" stop-color="#f7b02c"/><stop offset="1" stop-color="#c67a0c"/></linearGradient>
+      <linearGradient id="${id}-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1757b4"/><stop offset="1" stop-color="#a5e0ff"/></linearGradient>
+      <clipPath id="${id}-face"><circle cx="160" cy="96" r="66"/></clipPath>
+    </defs>
+    <ellipse cx="160" cy="201" rx="92" ry="12" fill="#061635" opacity="0.45"/>
+    <path d="M78 181v8c0 9 37 16 82 16s82-7 82-16v-8z" fill="url(#${id}-gold)"/>
+    <ellipse cx="160" cy="181" rx="82" ry="15" fill="#fff0b8"/>
+    <ellipse cx="160" cy="179" rx="75" ry="12" fill="#ffffff"/>
+    <ellipse cx="160" cy="178" rx="48" ry="6" fill="#bfdcf6"/>
+    ${behind}
+    <circle cx="160" cy="96" r="78" fill="url(#${id}-gold)" stroke="#7a4304" stroke-width="2.5"/>
+    <circle cx="160" cy="96" r="69" fill="#7a4304"/>
+    <g clip-path="url(#${id}-face)">${face}</g>
+    <path d="M112 52a66 66 0 0 1 60-21" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="5" stroke-linecap="round"/>
+  </svg>`;
+}
+
+const MODE_ORDER: RunMode[] = ['solo', 'duel'];
+
+const MODE_META: Record<
+  RunMode,
+  { icon: string; title: string; short: string; text: string; chips: string[]; art: string }
+> = {
+  solo: {
+    icon: '🎿',
+    title: 'Одиночное катание',
+    short: 'Соло',
+    text: `Собирай подарки, крути трюки и&nbsp;бей рекорды на&nbsp;${TRACK_LIST.length}&nbsp;трассах`,
+    chips: ['🎁 Подарки и&nbsp;трюки', `🏆 ${TRACK_LIST.length * 3}&nbsp;звёзд`, `${TRACK_LIST.length}&nbsp;трасс`],
+    art: modeEmblemSvg(
+      'gs-solo',
+      `<g stroke="#7d1026" stroke-width="2"><rect x="86" y="149" width="32" height="30" rx="4" fill="#e5384f"/><rect x="82" y="142" width="40" height="11" rx="4" fill="#ff5a6e"/></g>
+      <path d="M98 142h8v37h-8z" fill="#ffd24d"/>
+      <path d="M102 142c-15-15-22 0 0 0 22 0 15-15 0 0z" fill="#ffd24d" stroke="#a5650a" stroke-width="1.5"/>
+      <g stroke="#1d5b22" stroke-width="2"><rect x="207" y="153" width="28" height="26" rx="4" fill="#4fae3c"/><rect x="203" y="146" width="36" height="11" rx="4" fill="#74cf5c"/></g>
+      <path d="M217 146h8v33h-8z" fill="#ffffff"/>
+      <path d="M221 146c-14-14-20 0 0 0 20 0 14-14 0 0z" fill="#ffffff" stroke="#8fb3a0" stroke-width="1.5"/>`,
+      `<rect x="90" y="26" width="140" height="140" fill="url(#gs-solo-sky)"/>
+      <circle cx="198" cy="60" r="12" fill="#fff2c2"/>
+      <path d="M86 144l32-54 24 26 26-42 26 42 14-16 30 44v30H86z" fill="#78abe8"/>
+      <path d="M90 168l62-106 68 106z" fill="#f4faff"/>
+      <path d="M152 62l68 106h-56l-18-38 14-22z" fill="#a6cbf3"/>
+      <path d="M152 78c-16 16 26 20 12 38s-36 20-14 50" fill="none" stroke="#ffffff" stroke-width="13" stroke-linecap="round"/>
+      <path d="M152 78c-16 16 26 20 12 38s-36 20-14 50" fill="none" stroke="#ff4254" stroke-width="7" stroke-linecap="round"/>
+      <path d="M114 148l11-27 11 27zM184 150l12-30 12 30z" fill="#17604f"/>`,
+    ),
+  },
+  duel: {
+    icon: '⚔',
+    title: 'Дуэль с Груммом',
+    short: 'Дуэль',
+    text: 'Гонка до&nbsp;финиша с&nbsp;Груммом! Его снаряд выпадает случайно',
+    chips: ['⚔ Гонка 1&nbsp;на&nbsp;1', '🎲 Случайный снаряд', '📊 Таблица итогов'],
+    art: modeEmblemSvg(
+      'gs-duel',
+      `<g fill="none" stroke-linecap="round">
+        <path d="M78 178L244 12" stroke="#7d1026" stroke-width="18"/><path d="M78 178L244 12" stroke="#ff4d63" stroke-width="13"/>
+        <path d="M78 178L244 12" stroke="#ffffff" stroke-opacity="0.65" stroke-width="3"/>
+        <path d="M242 178L76 12" stroke="#2c5d14" stroke-width="18"/><path d="M242 178L76 12" stroke="#7fd13b" stroke-width="13"/>
+        <path d="M242 178L76 12" stroke="#ffffff" stroke-opacity="0.65" stroke-width="3"/>
+      </g>`,
+      `<path d="M90 26h86l-26 140H90z" fill="#e0314b"/>
+      <path d="M176 26h54v140h-80z" fill="#4fa52a"/>
+      <path d="M176 22l-16 66 13 6-23 76" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round"/>
+      <g fill="#ffffff" stroke="#12264d" stroke-width="7" stroke-linejoin="round" paint-order="stroke" text-anchor="middle"><text x="125" y="117">V</text><text x="199" y="117">S</text></g>`,
+    ),
+  },
+};
 
 const GEAR_ART_SVG: Record<GearType, string> = {
   ski: `<svg viewBox="0 0 88 88" width="68" height="68" fill="none" aria-hidden="true">
@@ -235,15 +310,6 @@ const GEAR_ART_SVG: Record<GearType, string> = {
     <circle cx="44" cy="44" r="6" fill="#ef4444"/>
   </svg>`,
 };
-
-const HOLLY_CORNER_SVG = `<svg class="toy-holly" viewBox="0 0 46 46" width="40" height="40" fill="none" aria-hidden="true">
-  <path d="M22 20 C12 10 4 14 7 25 C12 27 17 24 22 20Z" fill="#16a34a" stroke="#14532d" stroke-width="2"/>
-  <path d="M24 20 C34 10 42 15 39 26 C34 28 29 24 24 20Z" fill="#22c55e" stroke="#14532d" stroke-width="2"/>
-  <path d="M23 22 C16 32 20 42 29 39 C31 33 27 27 23 22Z" fill="#15803d" stroke="#14532d" stroke-width="2"/>
-  <circle cx="20" cy="21" r="4.5" fill="#ef4444" stroke="#fff" stroke-width="1.4"/>
-  <circle cx="26" cy="22" r="4.5" fill="#dc2626" stroke="#fff" stroke-width="1.4"/>
-  <circle cx="23" cy="17" r="4.2" fill="#f87171" stroke="#fff" stroke-width="1.4"/>
-</svg>`;
 
 const MEDAL_META: Record<Exclude<Medal, 'none'>, { icon: string; label: string }> = {
   bronze: { icon: '🥉', label: 'Бронза' },
@@ -296,7 +362,7 @@ function renderSettingsPanel(): string {
     </div>`;
 }
 
-/** Shown on touch devices only, and only where the browser can do it. */
+/** Shown on touch devices only: where the browser can do it, and on iPhones, where it opens a guide. */
 const FULLSCREEN_BUTTON = `
   <button type="button" class="alpine-icon-btn alpine-fullscreen-btn alpine-hidden" data-action="toggle-fullscreen" aria-label="На весь экран">
     <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>
@@ -304,6 +370,10 @@ const FULLSCREEN_BUTTON = `
 
 /** Desktop shortcut next to a button label. The styles hide it on touch devices. */
 const keyHint = (keys: string) => ` <span class="alpine-key-hint">[${keys}]</span>`;
+
+/** Far jumps and wrap-arounds land at once: a flight past every card in between tells the player nothing. */
+const glide = (steps: number): ScrollBehavior =>
+  steps > 2 || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 
 const RIDING_HINT_SECONDS = 8;
 
@@ -328,125 +398,6 @@ const WEATHER_ICONS: Record<WeatherKind, string> = {
   blizzard: '🌨',
 };
 
-function renderTrackThumbSvg(
-  def: TrackDefinition | undefined,
-  difficulty: TrackDifficulty,
-  weather: WeatherKind = 'sun',
-): string {
-  const accent =
-    difficulty === 'Green'
-      ? '#00c48c'
-      : difficulty === 'Red'
-        ? '#ff4757'
-        : difficulty === 'Black'
-          ? '#a855f7'
-          : '#0088ff';
-  const skyTop =
-    weather === 'blizzard' ? '#1c335e' : weather === 'snow' ? '#2c68b8' : '#1276e8';
-  const w = 280;
-  const h = 114;
-  if (!def || def.turns.length < 2) {
-    return `<svg class="gs-track-svg" viewBox="0 0 ${w} ${h}" aria-hidden="true"><rect width="${w}" height="${h}" fill="${skyTop}"/><path d="M18,62 Q140,22 262,64" fill="none" stroke="${accent}" stroke-width="5" stroke-linecap="round"/></svg>`;
-  }
-
-  const pts = def.turns;
-  let maxAbsX = 18;
-  for (const p of pts) maxAbsX = Math.max(maxAbsX, Math.abs(p.x));
-  const padX = 22;
-  const padY = 20;
-  const usableW = w - padX * 2;
-  const usableH = h - padY * 2;
-
-  const sampleAtT = (t: number): { sx: number; sy: number } => {
-    const tc = Math.max(0, Math.min(1, t));
-    let i = 0;
-    while (i < pts.length - 2 && pts[i + 1].t < tc) i++;
-    const p0 = pts[Math.max(0, i - 1)];
-    const p1 = pts[i];
-    const p2 = pts[Math.min(pts.length - 1, i + 1)];
-    const p3 = pts[Math.min(pts.length - 1, i + 2)];
-    const span = Math.max(1e-4, p2.t - p1.t);
-    const u = Math.max(0, Math.min(1, (tc - p1.t) / span));
-    const u2 = u * u;
-    const u3 = u2 * u;
-    const xVal =
-      0.5 *
-      (2 * p1.x +
-        (-p0.x + p2.x) * u +
-        (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * u2 +
-        (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * u3);
-    const sx = padX + tc * usableW;
-    const sy = padY + (0.5 + (xVal / (maxAbsX * 1.15)) * 0.5) * usableH;
-    return { sx, sy };
-  };
-
-  const samples = 40;
-  const coords: string[] = [];
-  for (let k = 0; k <= samples; k++) {
-    const p = sampleAtT(k / samples);
-    coords.push(`${p.sx.toFixed(1)},${p.sy.toFixed(1)}`);
-  }
-  const pathD = `M${coords.join(' L')}`;
-
-  // Ice highlight segments
-  const icePaths = def.iceZones
-    .map((iz) => {
-      const t0 = iz.zStart / def.length;
-      const t1 = iz.zEnd / def.length;
-      const segPts: string[] = [];
-      for (let k = 0; k <= 6; k++) {
-        const p = sampleAtT(t0 + ((t1 - t0) * k) / 6);
-        segPts.push(`${p.sx.toFixed(1)},${p.sy.toFixed(1)}`);
-      }
-      return `<path d="M${segPts.join(' L')}" fill="none" stroke="#67e8f9" stroke-width="10" stroke-linecap="round" opacity="0.72"/>`;
-    })
-    .join('');
-
-  // Tunnel highlight arches
-  const tunnelPaths = (def.tunnels ?? [])
-    .map((tn) => {
-      const t0 = tn.zStart / def.length;
-      const t1 = tn.zEnd / def.length;
-      const segPts: string[] = [];
-      for (let k = 0; k <= 6; k++) {
-        const p = sampleAtT(t0 + ((t1 - t0) * k) / 6);
-        segPts.push(`${p.sx.toFixed(1)},${p.sy.toFixed(1)}`);
-      }
-      const strokeCol = tn.kind === 'ice' ? '#a5f3fc' : '#fbbf24';
-      return `<path d="M${segPts.join(' L')}" fill="none" stroke="${strokeCol}" stroke-width="12" stroke-linecap="round" opacity="0.9"/>`;
-    })
-    .join('');
-
-  // Jump kicker markers
-  const jumpDots = def.jumps
-    .map((j) => {
-      const p = sampleAtT(j.zPeak / def.length);
-      return `<circle cx="${p.sx.toFixed(1)}" cy="${p.sy.toFixed(1)}" r="4.6" fill="#ffd43b" stroke="#0f2342" stroke-width="1.6"/>`;
-    })
-    .join('');
-
-  const loopPaths = (def.loops ?? []).map(loop => {
-    const p = sampleAtT(loop.zEntry / def.length);
-    return `<path transform="translate(${p.sx},${p.sy}) scale(2.5)" d="${LOOP_ICON}" fill="none" stroke="#ffd65d" stroke-width="2.2"/>`;
-  }).join('');
-
-  const startP = sampleAtT(0);
-  const endP = sampleAtT(1);
-  return `
-    <svg class="gs-track-svg" viewBox="0 0 ${w} ${h}" aria-hidden="true">
-      <path d="${pathD}" fill="none" stroke="rgba(15,35,66,0.45)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="${pathD}" fill="none" stroke="rgba(255,255,255,0.88)" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round"/>
-      ${icePaths}
-      ${tunnelPaths}
-      <path d="${pathD}" fill="none" stroke="${accent}" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
-      ${loopPaths}
-      ${jumpDots}
-      <circle cx="${startP.sx.toFixed(1)}" cy="${startP.sy.toFixed(1)}" r="6.2" fill="#ffffff" stroke="${accent}" stroke-width="2.6"/>
-      <circle cx="${endP.sx.toFixed(1)}" cy="${endP.sy.toFixed(1)}" r="6.6" fill="#ffd43b" stroke="#0f2342" stroke-width="2.2"/>
-    </svg>
-  `;
-}
-
 const GEAR_SHORT_LABELS: Record<GearType, string> = {
   ski: 'Лыжи',
   snowboard: 'Сноуборд',
@@ -463,12 +414,12 @@ const GEAR_FULL_LABELS: Record<GearType, string> = {
 
 const DIFFICULTY_INFO: Record<
   TrackDifficulty,
-  { label: string; shortLabel: string; badgeClass: string; dotColor: string }
+  { label: string; shortLabel: string; filterLabel: string; badgeClass: string; dotColor: string }
 > = {
-  Green: { label: 'Зелёная · Лёгкая', shortLabel: 'Зелёная', badgeClass: 'alpine-badge-green', dotColor: '#00c48c' },
-  Blue: { label: 'Синяя · Средняя', shortLabel: 'Синяя', badgeClass: 'alpine-badge-blue', dotColor: '#0088ff' },
-  Red: { label: 'Красная · Сложная', shortLabel: 'Красная', badgeClass: 'alpine-badge-red', dotColor: '#ff4757' },
-  Black: { label: 'Чёрная · Экстрим', shortLabel: 'Экстрим', badgeClass: 'alpine-badge-black', dotColor: '#9333ea' },
+  Green: { label: 'Зелёная · Лёгкая', shortLabel: 'Зелёная', filterLabel: 'Лёгкие', badgeClass: 'alpine-badge-green', dotColor: '#00c48c' },
+  Blue: { label: 'Синяя · Средняя', shortLabel: 'Синяя', filterLabel: 'Средние', badgeClass: 'alpine-badge-blue', dotColor: '#0088ff' },
+  Red: { label: 'Красная · Сложная', shortLabel: 'Красная', filterLabel: 'Сложные', badgeClass: 'alpine-badge-red', dotColor: '#ff4757' },
+  Black: { label: 'Чёрная · Экстрим', shortLabel: 'Экстрим', filterLabel: 'Экстрим', badgeClass: 'alpine-badge-black', dotColor: '#9333ea' },
 };
 
 function formatTime(seconds: number): string {
@@ -557,32 +508,40 @@ export class UIManager {
   private countdownEl!: HTMLElement;
   private countdownNumEl!: HTMLElement;
 
+  private iosGuideEl!: HTMLElement;
+  private iosGuideOpen = false;
+
   private gearModalEl!: HTMLElement;
+  private wizardEl!: HTMLElement;
   private gearStageEl!: HTMLElement;
   private gearPreview3D: GearPreview3D | null = null;
-  private gearStep: 'gear' | 'tracks' = 'gear';
-  private gearStepSectionEl!: HTMLElement;
-  private tracksStepSectionEl!: HTMLElement;
-  private stepGearTabEl!: HTMLButtonElement;
-  private stepTracksTabEl!: HTMLButtonElement;
+  private gearStillsRequested = false;
+  private gearStep: WizardStep = 'mode';
+  private wizardPaneEls: HTMLElement[] = [];
+  private stepTabEls: HTMLButtonElement[] = [];
+  private modeCardEls: HTMLElement[] = [];
   private gearSliderEl!: HTMLElement;
   private gearDotsEl!: HTMLElement;
   private gearCounterEl!: HTMLElement;
   private gearScrollTimer: number | null = null;
   private ignoreGearScrollUntil = 0;
-  private footerCloseBtnEl!: HTMLButtonElement;
-  private footerBackGearBtnEl!: HTMLButtonElement;
-  private footerNextTracksBtnEl!: HTMLButtonElement;
-  private footerStartBtnEl!: HTMLButtonElement;
+  private wizardBackBtnEl!: HTMLButtonElement;
+  private wizardNextBtnEl!: HTMLButtonElement;
+  /** Where the first step leads back to: the yard, the pause or the results. */
+  private wizardExitLabel = 'Назад во двор';
+  /** What drove the wizard last. After Tab, Enter belongs to the focused control and not to the wizard. */
+  private wizardInput: 'pointer' | 'keys' | 'tab' = 'pointer';
   private selectedRunMode: RunMode = 'solo';
-  private runModeBtns: HTMLButtonElement[] = [];
   private selectionSummaryEl!: HTMLElement;
   private trophyCountEl!: HTMLElement;
   private finishMedalEl!: HTMLElement;
   private trackDiffFilter: TrackDifficulty | 'all' = 'all';
   private trackDiffFilterBtns: HTMLButtonElement[] = [];
   private trackGridEl!: HTMLElement;
-  private coverObserver?: IntersectionObserver;
+  private coverResizeObserver?: ResizeObserver;
+  private coverTimer: number | undefined;
+  /** Slider size the covers were last drawn for. */
+  private coveredSize = '';
   private sliderDotsEl!: HTMLElement;
   private slideCounterEl!: HTMLElement;
   private visibleTrackIds: TrackId[] = [];
@@ -666,6 +625,10 @@ export class UIManager {
   }
 
   public handleBackAction(): boolean {
+    if (this.iosGuideOpen) {
+      this.closeIosGuide();
+      return true;
+    }
     if (this.leaderboardOpen) {
       this.closeLeaderboardModal();
       return true;
@@ -742,12 +705,15 @@ export class UIManager {
       this.paused = false;
     }
     if (mode === 'GEAR_SELECT') {
-      this.footerCloseBtnEl.textContent = this.pausedGearOrigin
+      this.wizardExitLabel = this.pausedGearOrigin
         ? 'Назад к паузе'
         : previousMode === 'FINISH' ? 'К результатам' : 'Назад во двор';
-      this.gearStep = 'gear';
-      this.renderTrackCards(true);
-      this.syncGearStepUI(true);
+      this.wizardInput = 'pointer';
+      this.wizardEl.classList.remove('gs-animated');
+      this.gearStep = 'mode';
+      this.renderTrackCards();
+      this.syncGearStepUI();
+      this.requestGearStills();
     }
     this.syncVisibility();
   }
@@ -872,16 +838,16 @@ export class UIManager {
       let statusText: string;
       let leadClass: string;
       if (duel.grinchFinished) {
-        statusText = `😈 Ёлкин (${gearShort}) · Финишировал!`;
+        statusText = `😈 Грумм (${gearShort}) · Финишировал!`;
         leadClass = 'is-behind';
       } else if (duel.gapMeters >= 2) {
-        statusText = `⚔ Ёлкин (${gearShort}) · Ты впереди +${duel.gapMeters} м`;
+        statusText = `⚔ Грумм (${gearShort}) · Ты впереди +${duel.gapMeters} м`;
         leadClass = 'is-ahead';
       } else if (duel.gapMeters <= -2) {
-        statusText = `⚔ Ёлкин (${gearShort}) · Впереди на ${Math.abs(duel.gapMeters)} м!`;
+        statusText = `⚔ Грумм (${gearShort}) · Впереди на ${Math.abs(duel.gapMeters)} м!`;
         leadClass = 'is-behind';
       } else {
-        statusText = `⚔ Ёлкин (${gearShort}) · Ноздря в ноздрю!`;
+        statusText = `⚔ Грумм (${gearShort}) · Ноздря в ноздрю!`;
         leadClass = 'is-even';
       }
       this.duelPillEl.textContent = statusText;
@@ -987,7 +953,7 @@ export class UIManager {
       ? duel!.winner === 'rudolf'
         ? '🏆 ПОБЕДА В ДУЭЛИ!'
         : duel!.winner === 'grinch'
-          ? '😈 ЁЛКИН ПОБЕДИЛ!'
+          ? '😈 ГРУММ ПОБЕДИЛ!'
           : '🤝 НИЧЬЯ В ДУЭЛИ!'
       : stamps[medal];
     this.finishSubtitleEl.textContent = isDuel
@@ -1005,7 +971,7 @@ export class UIManager {
         const lit = idx < starCount;
         const size = idx === 1 ? 82 : 68;
         const cls = `toy-finish-star ${idx === 1 ? 'is-mid' : ''} ${lit ? 'is-lit' : 'is-empty'}`;
-        return `<span class="${cls}" style="--star-delay:${160 + idx * 170}ms">${toyStarSvg(lit, 'gold', size)}</span>`;
+        return `<span class="${cls}" style="--star-delay:${160 + idx * 170}ms">${toyStarSvg(lit, size)}</span>`;
       })
       .join('');
     for (let i = 0; i < starCount; i++) {
@@ -1018,9 +984,9 @@ export class UIManager {
       const diffSec = Math.abs(result.timeSeconds - duel.timeSeconds).toFixed(1);
       const timeSummary =
         duel.winner === 'rudolf'
-          ? `Ты приехал быстрее Ёлкина на ${diffSec} с!`
+          ? `Ты приехал быстрее Грумма на ${diffSec} с!`
           : duel.winner === 'grinch'
-            ? `Ёлкин опередил тебя на ${diffSec} с — возьми реванш!`
+            ? `Грумм опередил тебя на ${diffSec} с — возьми реванш!`
             : 'Финишировали одновременно!';
       this.finishStarHintEl.textContent = timeSummary;
       this.finishMedalEl.classList.add('alpine-hidden');
@@ -1051,7 +1017,7 @@ export class UIManager {
           </div>
           <span class="toy-duel-vs">VS</span>
           <div class="toy-duel-racer is-g ${duel.winner === 'grinch' ? 'is-champ' : ''}">
-            <span class="toy-duel-who">${duel.winner === 'grinch' ? '👑 ' : ''}😈 Ёлкин</span>
+            <span class="toy-duel-who">${duel.winner === 'grinch' ? '👑 ' : ''}😈 Грумм</span>
             <span class="toy-duel-gear">${GEAR_META[duel.gear].icon} ${GEAR_META[duel.gear].short}</span>
           </div>
         </div>
@@ -1184,7 +1150,8 @@ export class UIManager {
     cancelAnimationFrame(this.totalFrame);
     for (const id of this.starChimeTimers) window.clearTimeout(id);
     this.starChimeTimers.length = 0;
-    this.coverObserver?.disconnect();
+    this.coverResizeObserver?.disconnect();
+    window.clearTimeout(this.coverTimer);
     this.touchControls?.dispose();
     this.touchControls = null;
     window.removeEventListener('keydown', this.handleMenuKeydown, true);
@@ -1249,15 +1216,7 @@ export class UIManager {
                 <span class="ny-btn-arrow" aria-hidden="true">＋</span>
               </button>
 
-              <button type="button" class="ny-menu-btn ny-btn-duel" data-action="open-duel" data-menu-item="2">
-                <span class="ny-btn-main">
-                  <span class="ny-btn-title">⚔ Дуэль с Ёлкиным</span>
-                  <span class="ny-btn-meta">Гонка до финиша · случайный снаряд</span>
-                </span>
-                <span class="ny-btn-arrow" aria-hidden="true">⚔</span>
-              </button>
-
-              <button type="button" class="ny-menu-btn ny-btn-glass" data-action="open-leaderboard" data-menu-item="3">
+              <button type="button" class="ny-menu-btn ny-btn-glass" data-action="open-leaderboard" data-menu-item="2">
                 <span class="ny-btn-main">
                   <span class="ny-btn-title">Рейтинг</span>
                   <span class="ny-btn-meta">Рекорды трасс</span>
@@ -1445,124 +1404,148 @@ export class UIManager {
         <div class="alpine-countdown-num" data-role="countdown-num">3</div>
       </div>
 
-      <!-- 2-Step Astro Bot PS5 Modal: Step 1 Gear Slider -> Step 2 Track Slider -->
+      <!-- Ski-rack wizard: mode, then gear, then track -->
       <div class="alpine-modal-backdrop alpine-hidden" data-role="gear-modal">
-        <div class="alpine-modal gs-modal" role="dialog" aria-label="Выбор снаряжения и трассы">
+        <div class="alpine-modal gs-modal" data-role="wizard" data-step="mode" role="dialog" aria-modal="true" aria-label="Выбор режима, снаряжения и трассы">
           <div class="gs-header">
-            <div class="gs-header-left">
-              <div class="gs-stepper" role="tablist" aria-label="Этапы выбора">
-                <button type="button" class="gs-step-pill active" data-step-tab="gear" role="tab" aria-selected="true">
-                  <span class="gs-step-num">1</span>
-                  <span data-role="step-gear-label">Снаряжение</span>
-                </button>
-                <span class="gs-step-sep" aria-hidden="true">›</span>
-                <button type="button" class="gs-step-pill" data-step-tab="tracks" role="tab" aria-selected="false">
-                  <span class="gs-step-num">2</span>
-                  <span>Трассы</span>
-                </button>
-              </div>
-              <span class="gs-trophies" data-role="trophy-count">🏆 0 / ${TRACK_LIST.length * 3}</span>
-              <div class="gs-mode-switch" role="group" aria-label="Режим заезда">
-                <button type="button" class="gs-mode-btn active" data-run-mode="solo" aria-pressed="true">🎿 Соло</button>
-                <button type="button" class="gs-mode-btn" data-run-mode="duel" aria-pressed="false">⚔ Дуэль</button>
+            <nav class="gs-stepper" aria-label="Этапы выбора">
+              ${WIZARD_STEPS.map(
+                (step, i) => `${i > 0 ? '<span class="gs-step-sep" aria-hidden="true">›</span>' : ''}
+              <button type="button" class="gs-btn gs-step-pill" data-step-tab="${step.id}">
+                <span class="gs-step-num">${i + 1}</span><span class="gs-step-label">${step.label}</span>
+              </button>`,
+              ).join('')}
+            </nav>
+            <span class="gs-trophies" data-role="trophy-count">🏆 0 / ${TRACK_LIST.length * 3}</span>
+            <button type="button" class="gs-btn gs-round" data-action="close-gear" aria-label="Закрыть выбор" title="Закрыть (Esc)">✕</button>
+          </div>
+
+          <section class="gs-pane" data-pane="mode" aria-label="Режим заезда">
+            <div class="gs-bar"><h2 class="gs-heading">Выбери режим заезда</h2></div>
+            <div class="gs-shell">
+              <div class="gs-modes" role="radiogroup" aria-label="Режим заезда">
+                ${MODE_ORDER.map((mode) => {
+                  const m = MODE_META[mode];
+                  return `
+                    <div class="gs-card gs-mode" data-mode-card="${mode}" role="radio" aria-checked="false" tabindex="0">
+                      <div class="gs-visual">${m.art}<span class="gs-check" aria-hidden="true">✓</span></div>
+                      <div class="gs-panel">
+                        <h3 class="gs-title">${m.title}</h3>
+                        <p class="gs-text">${m.text}</p>
+                        <div class="gs-chips">${m.chips.map((chip) => `<span class="gs-chip">${chip}</span>`).join('')}</div>
+                      </div>
+                    </div>`;
+                }).join('')}
               </div>
             </div>
-            <button type="button" class="alpine-icon-btn" data-action="close-gear" aria-label="Закрыть выбор" title="Закрыть (Esc)">✕</button>
-          </div>
+          </section>
 
-          <div class="gs-body gs-wizard-body">
-            <!-- Step 1: Large Swipeable Astro Bot PS5 Gear Slider -->
-            <section class="gs-step-pane gs-gear-step" data-role="gear-step" aria-label="Выбор снаряжения">
-              <div class="gs-step-bar">
-                <span class="gs-step-heading">Выбери снаряжение для спуска</span>
-                <span class="gs-slide-counter" data-role="gear-counter">1 / ${GEAR_ORDER.length}</span>
-              </div>
-              <div class="gs-slider-shell">
-                <button type="button" class="gs-slider-arrow prev" data-action="gear-prev" aria-label="Предыдущее снаряжение">‹</button>
-                <div class="gs-gear-slider" data-role="gear-slider">
-                  ${GEAR_ORDER.map((g) => {
-                    const m = GEAR_META[g];
-                    return `
-                      <div class="gs-gear-slide ${g === 'ski' ? 'selected' : ''}" data-gear-slide="${g}" role="button" tabindex="0">
-                        <span class="toy-holly-tl" aria-hidden="true">${HOLLY_CORNER_SVG}</span>
-                        <span class="toy-holly-tr" aria-hidden="true">${HOLLY_CORNER_SVG}</span>
-                        <div class="gs-gear-visual">
-                          <div class="gs-gear-emblem" aria-hidden="true">
-                            <span class="gs-gear-emblem-art">${GEAR_ART_SVG[g]}</span>
-                            <span class="gs-gear-emblem-name">${m.short}</span>
-                          </div>
-                          <div class="gs-gear-stage-slot" data-gear-stage-slot="${g}"></div>
-                          <span class="gs-stage-hint">↻ Крути 3D</span>
+          <section class="gs-pane alpine-hidden" data-pane="gear" aria-label="Снаряжение">
+            <div class="gs-bar">
+              <h2 class="gs-heading">Выбери снаряжение для&nbsp;спуска</h2>
+              <span class="gs-counter" data-role="gear-counter">1 / ${GEAR_ORDER.length}</span>
+            </div>
+            <div class="gs-shell">
+              <button type="button" class="gs-btn gs-round gs-arrow prev" data-action="gear-prev" aria-label="Предыдущее снаряжение">‹</button>
+              <div class="gs-slider gs-gear-slider" data-role="gear-slider">
+                ${GEAR_ORDER.map((g) => {
+                  const m = GEAR_META[g];
+                  const traits: Array<[string, number]> = [
+                    ['Скорость', m.starsSpeed],
+                    ['Поворот', m.starsTurn],
+                    ['Трюки', m.starsTricks],
+                  ];
+                  return `
+                    <div class="gs-card gs-slide" data-gear-slide="${g}" role="button" tabindex="0">
+                      <div class="gs-visual gs-gear-visual">
+                        <div class="gs-gear-stage-slot" data-gear-stage-slot="${g}">
+                          <img class="gs-gear-thumb" data-gear-thumb="${g}" alt="" draggable="false">
                         </div>
-                        <div class="gs-gear-details">
-                          <div class="toy-ribbon toy-ribbon-sm"><span>${m.ribbon}</span></div>
-                          <p class="gs-gear-tagline">${m.tagline}</p>
-                          <div class="toy-star-traits">
-                            <div class="toy-star-row">
-                              <span class="toy-star-label">Скорость</span>
-                              <span class="toy-star-icons" aria-label="Скорость ${m.starsSpeed} из 5">${renderStarRow(m.starsSpeed, 'gold')}</span>
-                            </div>
-                            <div class="toy-star-row">
-                              <span class="toy-star-label">Поворот</span>
-                              <span class="toy-star-icons" aria-label="Поворот ${m.starsTurn} из 5">${renderStarRow(m.starsTurn, 'cyan')}</span>
-                            </div>
-                            <div class="toy-star-row">
-                              <span class="toy-star-label">Трюки</span>
-                              <span class="toy-star-icons" aria-label="Трюки ${m.starsTricks} из 5">${renderStarRow(m.starsTricks, 'gold')}</span>
-                            </div>
-                          </div>
-                          <div class="gs-gear-trick-pill">${m.trickHint}</div>
+                        <span class="gs-stage-hint">↻ Крути 3D</span>
+                      </div>
+                      <div class="gs-panel">
+                        <h3 class="gs-title">${m.title}</h3>
+                        <p class="gs-text gs-lead">${m.tagline}</p>
+                        <p class="gs-text gs-more">${m.desc}</p>
+                        <div class="gs-traits">
+                          ${traits
+                            .map(
+                              ([label, stars]) => `
+                          <div class="gs-trait">
+                            <span>${label}</span>
+                            <span class="gs-stars" role="img" aria-label="${stars} из 5">${renderStars(stars, 5)}</span>
+                          </div>`,
+                            )
+                            .join('')}
                         </div>
-                      </div>`;
-                  }).join('')}
-                </div>
-                <button type="button" class="gs-slider-arrow next" data-action="gear-next" aria-label="Следующее снаряжение">›</button>
+                        <div class="gs-chips">${m.tricks.map((trick) => `<span class="gs-chip">${trick}</span>`).join('')}</div>
+                      </div>
+                    </div>`;
+                }).join('')}
               </div>
-              <div class="gs-slider-dots" data-role="gear-dots" aria-label="Навигация по снаряжению">
-                ${GEAR_ORDER.map(
-                  (g, idx) =>
-                    `<button type="button" class="gs-dot ${g === 'ski' ? 'active' : ''}" data-dot-gear="${g}" aria-label="${GEAR_META[g].title} (${idx + 1}/${GEAR_ORDER.length})"></button>`,
-                ).join('')}
-              </div>
-            </section>
+              <button type="button" class="gs-btn gs-round gs-arrow next" data-action="gear-next" aria-label="Следующее снаряжение">›</button>
+            </div>
+            <div class="gs-dots" data-role="gear-dots" role="group" aria-label="Навигация по снаряжению">
+              ${GEAR_ORDER.map(
+                (g, idx) =>
+                  `<button type="button" class="gs-dot" data-dot-gear="${g}" aria-label="${GEAR_META[g].title} (${idx + 1}/${GEAR_ORDER.length})"></button>`,
+              ).join('')}
+            </div>
+          </section>
 
-            <!-- Step 2: Full-Width Astro Bot PS5 Hero Track Slider -->
-            <section class="gs-step-pane gs-tracks-pane alpine-hidden" data-role="tracks-step" aria-label="Выбор трассы">
-              <div class="gs-tracks-bar">
-                <div class="gs-diff-tabs" role="tablist" aria-label="Сложность трасс">
-                  <button type="button" class="gs-diff-tab active" data-diff-filter="all">Все (${TRACK_LIST.length})</button>
-                  <button type="button" class="gs-diff-tab" data-diff-filter="Green">
-                    <span class="alpine-diff-dot" style="background:#00c48c;color:#00c48c"></span>Лёгкие
-                  </button>
-                  <button type="button" class="gs-diff-tab" data-diff-filter="Blue">
-                    <span class="alpine-diff-dot" style="background:#0088ff;color:#0088ff"></span>Средние
-                  </button>
-                  <button type="button" class="gs-diff-tab" data-diff-filter="Red">
-                    <span class="alpine-diff-dot" style="background:#ff4757;color:#ff4757"></span>Сложные
-                  </button>
-                  <button type="button" class="gs-diff-tab" data-diff-filter="Black">
-                    <span class="alpine-diff-dot" style="background:#9333ea;color:#9333ea"></span>Экстрим ⚡
-                  </button>
-                </div>
-                <span class="gs-slide-counter" data-role="slide-counter">1 / ${TRACK_LIST.length}</span>
+          <section class="gs-pane alpine-hidden" data-pane="tracks" aria-label="Трассы">
+            <div class="gs-bar">
+              <div class="gs-filters" role="group" aria-label="Сложность трасс">
+                <button type="button" class="gs-btn gs-diff-tab active" data-diff-filter="all" aria-pressed="true">Все (${TRACK_LIST.length})</button>
+                ${(['Green', 'Blue', 'Red', 'Black'] as const)
+                  .map((d) => {
+                    const { dotColor, filterLabel } = DIFFICULTY_INFO[d];
+                    return `<button type="button" class="gs-btn gs-diff-tab" data-diff-filter="${d}" aria-pressed="false"><span class="alpine-diff-dot" style="background:${dotColor};color:${dotColor}"></span>${filterLabel}</button>`;
+                  })
+                  .join('')}
               </div>
-              <div class="gs-slider-shell">
-                <button type="button" class="gs-slider-arrow prev" data-action="track-prev" aria-label="Предыдущая трасса">‹</button>
-                <div class="gs-track-grid gs-track-slider" data-role="track-grid"></div>
-                <button type="button" class="gs-slider-arrow next" data-action="track-next" aria-label="Следующая трасса">›</button>
-              </div>
-              <div class="gs-slider-dots" data-role="slider-dots" aria-label="Навигация по трассам"></div>
-            </section>
-          </div>
+              <span class="gs-counter" data-role="slide-counter">1 / ${TRACK_LIST.length}</span>
+            </div>
+            <div class="gs-shell">
+              <button type="button" class="gs-btn gs-round gs-arrow prev" data-action="track-prev" aria-label="Предыдущая трасса">‹</button>
+              <div class="gs-slider gs-track-slider" data-role="track-grid"></div>
+              <button type="button" class="gs-btn gs-round gs-arrow next" data-action="track-next" aria-label="Следующая трасса">›</button>
+            </div>
+            <div class="gs-dots" data-role="slider-dots" role="group" aria-label="Навигация по трассам"></div>
+          </section>
 
           <div class="gs-footer">
-            <div class="gs-summary" data-role="selection-summary">⛷ Лыжи Alpine ACE · Точный карвинг</div>
-            <div class="gs-footer-actions">
-              <button type="button" class="alpine-btn alpine-btn-secondary" data-action="close-gear" data-role="footer-close-gear">Назад во двор</button>
-              <button type="button" class="alpine-btn alpine-btn-secondary alpine-hidden" data-action="back-to-gear" data-role="footer-back-gear">← Снаряжение${keyHint('Backspace')}</button>
-              <button type="button" class="alpine-btn alpine-btn-primary" data-action="next-to-tracks" data-role="footer-next-tracks">Выбрать трассу →${keyHint('Enter / Пробел')}</button>
-              <button type="button" class="alpine-btn alpine-btn-primary alpine-hidden" data-action="start-run" data-role="footer-start-run">На старт!${keyHint('Enter / Пробел')}</button>
-            </div>
+            <button type="button" class="gs-btn" data-action="wizard-back">Назад во двор</button>
+            <div class="gs-summary" data-role="selection-summary" aria-live="polite"></div>
+            <button type="button" class="gs-btn gs-next" data-action="wizard-next">Выбрать снаряжение →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- iPhone: a page in Safari cannot go fullscreen, but an icon on the home screen can -->
+      <div class="alpine-modal-backdrop alpine-hidden" data-role="ios-fs-modal">
+        <div class="alpine-modal gs-modal gs-guide" role="dialog" aria-modal="true" aria-label="Как открыть игру на весь экран">
+          <div class="gs-header">
+            <h2 class="gs-heading">Игра на&nbsp;весь экран</h2>
+            <button type="button" class="gs-btn gs-round" data-action="close-ios-guide" aria-label="Закрыть">✕</button>
+          </div>
+          <ol class="gs-guide-steps" role="list">
+            <li>
+              <span>Нажми «Поделиться» внизу Safari</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 6.5 12 3l4 3.5M7 10H5v11h14V10h-2"/></svg>
+            </li>
+            <li>
+              <span>Выбери «На&nbsp;экран „Домой“» → «Добавить»</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8M8 12h8"/></svg>
+            </li>
+            <li>
+              <span>Запусти иконку «Альпы Рудольфа» — игра откроется на&nbsp;весь экран без&nbsp;панелей браузера</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 19 9 7l4.5 7 2.5-4 6 9H2ZM7 10.5l2 1.5 2-1.5"/></svg>
+            </li>
+          </ol>
+          <p class="gs-guide-tip">Играешь прямо в&nbsp;Safari? Поверни телефон горизонтально: панели займут меньше места.</p>
+          <div class="gs-footer">
+            <button type="button" class="gs-btn gs-next" data-action="close-ios-guide">Понятно</button>
           </div>
         </div>
       </div>
@@ -1688,17 +1671,16 @@ export class UIManager {
     this.countdownNumEl = this.q('[data-role="countdown-num"]');
 
     this.gearModalEl = this.q('[data-role="gear-modal"]');
-    this.gearStepSectionEl = this.q('[data-role="gear-step"]');
-    this.tracksStepSectionEl = this.q('[data-role="tracks-step"]');
-    this.stepGearTabEl = this.q<HTMLButtonElement>('[data-step-tab="gear"]');
-    this.stepTracksTabEl = this.q<HTMLButtonElement>('[data-step-tab="tracks"]');
+    this.wizardEl = this.q('[data-role="wizard"]');
+    this.wizardPaneEls = Array.from(this.wizardEl.querySelectorAll<HTMLElement>('[data-pane]'));
+    this.stepTabEls = Array.from(this.wizardEl.querySelectorAll<HTMLButtonElement>('[data-step-tab]'));
+    this.modeCardEls = Array.from(this.wizardEl.querySelectorAll<HTMLElement>('[data-mode-card]'));
     this.gearSliderEl = this.q('[data-role="gear-slider"]');
     this.gearDotsEl = this.q('[data-role="gear-dots"]');
     this.gearCounterEl = this.q('[data-role="gear-counter"]');
-    this.footerCloseBtnEl = this.q<HTMLButtonElement>('[data-role="footer-close-gear"]');
-    this.footerBackGearBtnEl = this.q<HTMLButtonElement>('[data-role="footer-back-gear"]');
-    this.footerNextTracksBtnEl = this.q<HTMLButtonElement>('[data-role="footer-next-tracks"]');
-    this.footerStartBtnEl = this.q<HTMLButtonElement>('[data-role="footer-start-run"]');
+    this.wizardBackBtnEl = this.q<HTMLButtonElement>('[data-action="wizard-back"]');
+    this.wizardNextBtnEl = this.q<HTMLButtonElement>('[data-action="wizard-next"]');
+    this.iosGuideEl = this.q('[data-role="ios-fs-modal"]');
     this.selectionSummaryEl = this.q('[data-role="selection-summary"]');
     this.trophyCountEl = this.q('[data-role="trophy-count"]');
     this.finishMedalEl = this.q('[data-role="finish-medal"]');
@@ -1709,16 +1691,19 @@ export class UIManager {
     this.sliderDotsEl = this.q('[data-role="slider-dots"]');
     this.slideCounterEl = this.q('[data-role="slide-counter"]');
 
-    // Create single reusable live 3D gear showcase mounted inside the currently centered gear card
+    // One live 3D showcase for all gear cards: it sits on the selected one, the others show stills of the same scene
     this.gearStageEl = document.createElement('div');
-    this.gearStageEl.className = 'gs-stage';
-    const initialSlot = this.gearSliderEl.querySelector<HTMLElement>('[data-gear-stage-slot="ski"]');
-    initialSlot?.appendChild(this.gearStageEl);
-
+    this.mountGearStageIntoSelected();
     try {
       this.gearPreview3D = new GearPreview3D(this.gearStageEl);
+      this.gearStageEl.className = 'gs-stage';
     } catch {
+      // No second WebGL context on this device: the cards fall back to drawings
       this.gearPreview3D = null;
+      for (const g of GEAR_ORDER) {
+        const art = GEAR_ART_SVG[g].replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ');
+        this.setGearStill(g, `data:image/svg+xml,${encodeURIComponent(art)}`);
+      }
     }
 
     this.finishModalEl = this.q('[data-role="finish-modal"]');
@@ -1730,7 +1715,6 @@ export class UIManager {
     this.finishStatsEl = this.q('[data-role="finish-stats"]');
     this.finishDuelCompareEl = this.q('[data-role="finish-duel-compare"]');
     this.finishRetryBtnEl = this.q<HTMLButtonElement>('.toy-finish-retry');
-    this.runModeBtns = Array.from(this.root.querySelectorAll<HTMLButtonElement>('[data-run-mode]'));
     this.finishStarsEl = this.q('[data-role="finish-stars"]');
     this.finishScoreEl = this.q('[data-role="finish-score"]');
     this.finishStarHintEl = this.q('[data-role="finish-star-hint"]');
@@ -1771,25 +1755,6 @@ export class UIManager {
       } else {
         this.callbacks.onEnterChalet();
       }
-    });
-
-    this.q('[data-action="open-duel"]').addEventListener('click', (ev) => {
-      this.menuBackdrop?.triggerSparkleBurst((ev as MouseEvent).clientX, (ev as MouseEvent).clientY);
-      this.setRunMode('duel');
-      this.hideMainMenu();
-      if (this.callbacks.onStartDuel) {
-        this.callbacks.onStartDuel();
-      } else {
-        this.callbacks.onEnterChalet();
-      }
-    });
-
-    this.runModeBtns.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const mode = (btn.dataset.runMode as RunMode) || 'solo';
-        this.setRunMode(mode);
-        this.callbacks.onUiTick?.();
-      });
     });
 
     this.q('[data-action="open-leaderboard"]').addEventListener('click', (ev) => {
@@ -1895,31 +1860,58 @@ export class UIManager {
       });
     });
 
-    if (canGoFullscreen()) {
+    // Asked once: canGoFullscreen() turns false while the page itself is fullscreen.
+    const fullscreen = canGoFullscreen();
+    if (fullscreen || isIOSBrowserNotStandalone()) {
       this.root.querySelectorAll('[data-action="toggle-fullscreen"]').forEach((btn) => {
         btn.classList.remove('alpine-hidden');
-        btn.addEventListener('click', () => toggleFullscreen());
+        btn.addEventListener('click', () => (fullscreen ? toggleFullscreen() : this.openIosGuide()));
       });
       document.addEventListener('fullscreenchange', this.syncFullscreenButtons);
     }
+    this.iosGuideEl.querySelectorAll('[data-action="close-ios-guide"]').forEach((el) => {
+      el.addEventListener('click', () => this.closeIosGuide());
+    });
+    this.iosGuideEl.addEventListener('click', (ev) => {
+      if (ev.target === this.iosGuideEl) this.closeIosGuide();
+    });
 
-    this.stepGearTabEl.addEventListener('click', () => this.setGearStep('gear'));
-    this.stepTracksTabEl.addEventListener('click', () => this.setGearStep('tracks'));
-    this.footerNextTracksBtnEl.addEventListener('click', () => this.setGearStep('tracks'));
-    this.footerBackGearBtnEl.addEventListener('click', () => this.setGearStep('gear'));
+    this.wizardEl.addEventListener('pointerdown', () => {
+      this.wizardInput = 'pointer';
+    });
+    this.stepTabEls.forEach((tab) => {
+      tab.addEventListener('click', () => this.setGearStep(tab.dataset.stepTab as WizardStep));
+    });
+    this.wizardBackBtnEl.addEventListener('click', () => this.wizardBack());
+    this.wizardNextBtnEl.addEventListener('click', (ev) => {
+      // The second half of a double click must not skip a step.
+      if (ev.detail < 2) this.wizardNext();
+    });
+    this.modeCardEls.forEach((card) => {
+      card.addEventListener('click', () => {
+        const mode = card.dataset.modeCard as RunMode;
+        if (mode === this.selectedRunMode) {
+          this.setGearStep('gear');
+        } else {
+          this.setRunMode(mode);
+          this.callbacks.onUiTick?.();
+        }
+      });
+    });
 
     this.q('[data-action="gear-prev"]').addEventListener('click', () => this.stepGearSlide(-1));
     this.q('[data-action="gear-next"]').addEventListener('click', () => this.stepGearSlide(1));
     this.gearSliderEl.querySelectorAll<HTMLElement>('[data-gear-slide]').forEach((slide) => {
-      slide.addEventListener('click', () => {
+      slide.addEventListener('click', (ev) => {
         const g = slide.dataset.gearSlide as GearType;
-        this.selectGear(g, 'smooth');
+        // Skips the end of a 3D drag, and a double click that began on a mode card.
+        if (g !== this.selectedGear && ev.detail < 2) this.selectGear(g);
       });
     });
     this.gearDotsEl.querySelectorAll<HTMLButtonElement>('[data-dot-gear]').forEach((dot) => {
       dot.addEventListener('click', () => {
         const g = dot.dataset.dotGear as GearType;
-        this.selectGear(g, 'smooth');
+        this.selectGear(g);
       });
     });
     this.gearSliderEl.addEventListener('scroll', () => {
@@ -1934,8 +1926,11 @@ export class UIManager {
       btn.addEventListener('click', () => {
         const diff = (btn.dataset.diffFilter as TrackDifficulty | 'all') || 'all';
         this.trackDiffFilter = diff;
-        this.trackDiffFilterBtns.forEach((b) => b.classList.toggle('active', b === btn));
-        this.renderTrackCards(true);
+        this.trackDiffFilterBtns.forEach((b) => {
+          b.classList.toggle('active', b === btn);
+          b.setAttribute('aria-pressed', String(b === btn));
+        });
+        this.renderTrackCards();
       });
     });
 
@@ -1948,14 +1943,15 @@ export class UIManager {
         this.syncSelectedFromSliderScroll();
       }, 95);
     }, { passive: true });
-
-    this.root.querySelectorAll('[data-action="close-gear"]').forEach((el) => {
-      el.addEventListener('click', () => this.closeGearSelect());
+    // Covers are drawn for the exact stage they fill, so a rotated phone needs new ones.
+    this.coverResizeObserver = new ResizeObserver(() => {
+      if (this.trackGridSize() === this.coveredSize) return;
+      window.clearTimeout(this.coverTimer);
+      this.coverTimer = window.setTimeout(() => this.hydrateVisibleTrackCovers(), 160);
     });
+    this.coverResizeObserver.observe(this.trackGridEl);
 
-    this.q('[data-action="start-run"]').addEventListener('click', () => {
-      this.triggerStartRunFromUI();
-    });
+    this.q('[data-action="close-gear"]').addEventListener('click', () => this.closeGearSelect());
 
     this.q('[data-role="finish-skip"]').addEventListener('click', () => this.callbacks.onSkipFinish());
     this.q('[data-action="next-track"]').addEventListener('click', () => this.callbacks.onNextTrack());
@@ -2003,6 +1999,7 @@ export class UIManager {
       this.showToast(`♪ ${CHALET_TRACKS[next].title}`);
     });
     this.renderTrackCards();
+    this.setRunMode(this.selectedRunMode);
     this.setWeather(this.currentWeather);
   }
 
@@ -2097,32 +2094,100 @@ export class UIManager {
 
   public setRunMode(mode: RunMode): void {
     this.selectedRunMode = mode;
-    this.runModeBtns.forEach((btn) => {
-      const on = btn.dataset.runMode === mode;
-      btn.classList.toggle('active', on);
-      btn.setAttribute('aria-pressed', String(on));
+    this.modeCardEls.forEach((card) => {
+      const on = card.dataset.modeCard === mode;
+      card.classList.toggle('selected', on);
+      card.setAttribute('aria-checked', String(on));
     });
-    if (!this.runLoading) {
-      this.footerStartBtnEl.innerHTML =
-        (mode === 'duel' ? '⚔ В дуэль!' : 'На старт!') + keyHint('Enter / Пробел');
-    }
+    this.syncStepper();
+    this.syncWizardFooter();
     this.updateSelectionSummary();
   }
 
   public setRunLoading(loading: boolean): void {
     this.runLoading = loading;
-    this.footerStartBtnEl.disabled = loading;
-    this.footerStartBtnEl.innerHTML = loading
-      ? 'Загрузка трассы…'
-      : (this.selectedRunMode === 'duel' ? '⚔ В дуэль!' : 'На старт!') + keyHint('Enter / Пробел');
+    this.syncWizardFooter();
   }
 
-  private triggerStartRunFromUI(): void {
+  private wizardNext(): void {
     if (this.runLoading) return;
-    this.callbacks.onStartRun(this.selectedTrackId, this.selectedGear, this.selectedRunMode);
+    if (this.gearStep === 'mode') this.setGearStep('gear');
+    else if (this.gearStep === 'gear') this.setGearStep('tracks');
+    else this.callbacks.onStartRun(this.selectedTrackId, this.selectedGear, this.selectedRunMode);
+  }
+
+  private wizardBack(): void {
+    if (this.gearStep === 'mode') this.closeGearSelect();
+    else this.setGearStep(this.gearStep === 'tracks' ? 'gear' : 'mode');
+  }
+
+  private handleWizardKey(ev: KeyboardEvent): void {
+    // Leave Alt+Enter, Cmd+A and the like to the game and the browser.
+    if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (this.wizardInput === 'pointer') this.wizardInput = 'keys';
+    const left = ev.key === 'ArrowLeft' || ev.code === 'KeyA';
+    if (ev.key === 'Tab') {
+      this.wizardInput = 'tab';
+    } else if (ev.key === 'Escape') {
+      if (this.pausedGearOrigin) {
+        // Consume Escape before the game input handler resumes the run.
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        this.closeGearSelect();
+      }
+    } else if (left || ev.key === 'ArrowRight' || ev.code === 'KeyD') {
+      ev.preventDefault();
+      if (this.gearStep === 'gear') this.stepGearSlide(left ? -1 : 1);
+      else if (this.gearStep === 'tracks') this.stepTrackSlide(left ? -1 : 1);
+      else if (!ev.repeat) {
+        this.setRunMode(this.selectedRunMode === 'solo' ? 'duel' : 'solo');
+        this.callbacks.onUiTick?.();
+      }
+    } else if (ev.key === 'Backspace') {
+      ev.preventDefault();
+      if (!ev.repeat && this.gearStep !== 'mode') this.wizardBack();
+    } else if (ev.key === 'Enter' || ev.code === 'Space') {
+      // Repeats are swallowed as well, or a held key would press the focused button through every step.
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (ev.repeat) return;
+      const focused = document.activeElement;
+      if (
+        this.wizardInput === 'tab' &&
+        focused instanceof HTMLElement &&
+        this.wizardEl.contains(focused) &&
+        !focused.classList.contains('selected')
+      ) {
+        focused.click();
+      } else {
+        this.wizardNext();
+      }
+    }
+  }
+
+  private openIosGuide(): void {
+    this.callbacks.onUiClick?.();
+    // The run must not go on behind the instructions.
+    this.callbacks.onPauseRun?.();
+    this.iosGuideOpen = true;
+    this.iosGuideEl.classList.remove('alpine-hidden');
+    this.iosGuideEl.querySelector<HTMLButtonElement>('.gs-next')?.focus();
+  }
+
+  private closeIosGuide(): void {
+    this.iosGuideOpen = false;
+    this.iosGuideEl.classList.add('alpine-hidden');
   }
 
   private readonly handleMenuKeydown = (ev: KeyboardEvent): void => {
+    if (this.iosGuideOpen) {
+      if (ev.key === 'Escape' || ev.key === 'Enter' || ev.code === 'Space') {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        this.closeIosGuide();
+      }
+      return;
+    }
     if (this.finishCinematic && (ev.code === 'Space' || ev.key === 'Enter')) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
@@ -2130,33 +2195,7 @@ export class UIManager {
       return;
     }
     if (this.started && this.currentMode === 'GEAR_SELECT') {
-      if (ev.key === 'Escape') {
-        if (this.pausedGearOrigin) {
-          // Consume Escape before the game input handler resumes the run.
-          ev.preventDefault();
-          ev.stopImmediatePropagation();
-          this.closeGearSelect();
-        }
-      } else if (ev.key === 'ArrowLeft' || ev.code === 'KeyA') {
-        ev.preventDefault();
-        if (this.gearStep === 'gear') this.stepGearSlide(-1);
-        else this.stepTrackSlide(-1);
-      } else if (ev.key === 'ArrowRight' || ev.code === 'KeyD') {
-        ev.preventDefault();
-        if (this.gearStep === 'gear') this.stepGearSlide(1);
-        else this.stepTrackSlide(1);
-      } else if (ev.key === 'Backspace' && this.gearStep === 'tracks') {
-        ev.preventDefault();
-        this.setGearStep('gear');
-      } else if ((ev.key === 'Enter' || ev.code === 'Space') && !ev.repeat) {
-        ev.preventDefault();
-        ev.stopImmediatePropagation();
-        if (this.gearStep === 'gear') {
-          this.setGearStep('tracks');
-        } else {
-          this.triggerStartRunFromUI();
-        }
-      }
+      this.handleWizardKey(ev);
       return;
     }
     if (this.started) return;
@@ -2317,67 +2356,94 @@ export class UIManager {
     }
   }
 
-  private setGearStep(step: 'gear' | 'tracks'): void {
-    if (this.gearStep !== step) this.callbacks.onUiClick?.();
+  private setGearStep(step: WizardStep): void {
+    if (this.gearStep === step) return;
+    this.callbacks.onUiClick?.();
     this.clearSliderScrollTimers();
     this.gearStep = step;
-    this.syncGearStepUI(true);
-    if (step === 'tracks') {
-      this.renderTrackCards(true);
-    }
+    // Steps taken from the keyboard switch at once.
+    this.wizardEl.classList.toggle('gs-animated', this.wizardInput === 'pointer');
+    this.syncGearStepUI();
+    if (step === 'gear') this.scrollSelectedGearIntoView('auto');
+    if (step === 'tracks') this.renderTrackCards();
     this.gearPreview3D?.setActive(this.started && this.currentMode === 'GEAR_SELECT' && step === 'gear');
   }
 
-  private syncGearStepUI(snapInstant = false): void {
-    const isGear = this.gearStep === 'gear';
-    this.gearStepSectionEl.classList.toggle('alpine-hidden', !isGear);
-    this.tracksStepSectionEl.classList.toggle('alpine-hidden', isGear);
-    if (isGear) this.coverObserver?.disconnect();
-
-    this.stepGearTabEl.classList.toggle('active', isGear);
-    this.stepGearTabEl.classList.toggle('done', !isGear);
-    this.stepGearTabEl.setAttribute('aria-selected', String(isGear));
-    this.stepTracksTabEl.classList.toggle('active', !isGear);
-    this.stepTracksTabEl.setAttribute('aria-selected', String(!isGear));
-
-    const gearLabelEl = this.stepGearTabEl.querySelector<HTMLElement>('[data-role="step-gear-label"]');
-    if (gearLabelEl) {
-      gearLabelEl.textContent = isGear ? 'Снаряжение' : `✓ ${GEAR_META[this.selectedGear].short}`;
+  private syncGearStepUI(): void {
+    this.wizardEl.dataset.step = this.gearStep;
+    for (const pane of this.wizardPaneEls) {
+      pane.classList.toggle('alpine-hidden', pane.dataset.pane !== this.gearStep);
     }
-
-    this.footerCloseBtnEl.classList.toggle('alpine-hidden', !isGear);
-    this.footerBackGearBtnEl.classList.toggle('alpine-hidden', isGear);
-    this.footerNextTracksBtnEl.classList.toggle('alpine-hidden', !isGear);
-    this.footerStartBtnEl.classList.toggle('alpine-hidden', isGear);
-
+    this.syncStepper();
+    this.syncWizardFooter();
     this.syncGearSliderChrome();
-    if (isGear) {
-      requestAnimationFrame(() => {
-        this.scrollSelectedGearIntoView(snapInstant ? 'auto' : 'smooth');
-        this.mountGearStageIntoSelected();
-      });
-    } else {
-      requestAnimationFrame(() => {
-        this.scrollSelectedCardIntoView(snapInstant ? 'auto' : 'smooth');
-      });
-    }
-    this.updateSelectionSummary();
   }
 
-  private selectGear(gear: GearType, behavior: ScrollBehavior = 'smooth'): void {
-    if (this.selectedGear !== gear) this.callbacks.onUiTick?.();
+  /** Steps behind the current one show what was chosen there instead of their name. */
+  private syncStepper(): void {
+    const current = WIZARD_STEPS.findIndex((s) => s.id === this.gearStep);
+    const chosen: Record<WizardStep, string> = {
+      mode: MODE_META[this.selectedRunMode].short,
+      gear: GEAR_META[this.selectedGear].short,
+      tracks: '',
+    };
+    this.stepTabEls.forEach((tab, i) => {
+      const { id, label } = WIZARD_STEPS[i];
+      const passed = i < current;
+      tab.classList.toggle('active', i === current);
+      tab.classList.toggle('done', passed);
+      if (i === current) tab.setAttribute('aria-current', 'step');
+      else tab.removeAttribute('aria-current');
+      tab.setAttribute('aria-label', passed ? `${label}: ${chosen[id]}. Изменить` : label);
+      tab.querySelector('.gs-step-num')!.textContent = passed ? '✓' : String(i + 1);
+      tab.querySelector('.gs-step-label')!.textContent = passed ? chosen[id] : label;
+    });
+  }
+
+  private syncWizardFooter(): void {
+    const back: Record<WizardStep, string> = {
+      mode: this.wizardExitLabel + keyHint('Esc'),
+      gear: `← Режим${keyHint('Backspace')}`,
+      tracks: `← Снаряжение${keyHint('Backspace')}`,
+    };
+    const next: Record<WizardStep, string> = {
+      mode: 'Выбрать снаряжение →',
+      gear: 'Выбрать трассу →',
+      tracks: this.selectedRunMode === 'duel' ? '⚔ В дуэль!' : 'На старт!',
+    };
+    this.wizardBackBtnEl.innerHTML = back[this.gearStep];
+    this.wizardNextBtnEl.disabled = this.runLoading;
+    this.wizardNextBtnEl.innerHTML = this.runLoading
+      ? 'Загрузка трассы…'
+      : next[this.gearStep] + keyHint('Enter / Пробел');
+  }
+
+  /** The first opening takes the stills, once the modal has finished its own entrance. */
+  private requestGearStills(): void {
+    if (this.gearStillsRequested) return;
+    this.gearStillsRequested = true;
+    window.setTimeout(() => this.gearPreview3D?.captureThumbnails(this.setGearStill), 260);
+  }
+
+  private readonly setGearStill = (gear: GearType, url: string): void => {
+    const still = this.gearSliderEl.querySelector<HTMLImageElement>(`[data-gear-thumb="${gear}"]`);
+    if (still) still.src = url;
+  };
+
+  private selectGear(gear: GearType): void {
+    if (this.selectedGear === gear) return;
+    const steps = Math.abs(GEAR_ORDER.indexOf(gear) - GEAR_ORDER.indexOf(this.selectedGear));
+    this.callbacks.onUiTick?.();
     this.selectedGear = gear;
     this.gearPreview3D?.setGear(gear);
     this.syncGearSliderChrome();
     this.mountGearStageIntoSelected();
-    this.scrollSelectedGearIntoView(behavior);
-    this.updateSelectionSummary();
+    this.scrollSelectedGearIntoView(glide(steps));
   }
 
   private stepGearSlide(delta: -1 | 1): void {
     const idx = Math.max(0, GEAR_ORDER.indexOf(this.selectedGear));
-    const nextIdx = (idx + delta + GEAR_ORDER.length) % GEAR_ORDER.length;
-    this.selectGear(GEAR_ORDER[nextIdx], 'smooth');
+    this.selectGear(GEAR_ORDER[(idx + delta + GEAR_ORDER.length) % GEAR_ORDER.length]);
   }
 
   private scrollSelectedGearIntoView(behavior: ScrollBehavior): void {
@@ -2409,43 +2475,41 @@ export class UIManager {
       this.gearPreview3D?.setGear(closest);
       this.syncGearSliderChrome();
       this.mountGearStageIntoSelected();
-      this.updateSelectionSummary();
     }
   }
 
+  /** In front of the still, which the styles hide while the live view covers it. */
   private mountGearStageIntoSelected(): void {
     const slot = this.gearSliderEl.querySelector<HTMLElement>(`[data-gear-stage-slot="${this.selectedGear}"]`);
     if (slot && this.gearStageEl.parentElement !== slot) {
-      slot.appendChild(this.gearStageEl);
+      slot.prepend(this.gearStageEl);
     }
   }
 
   private syncGearSliderChrome(): void {
     const idx = Math.max(0, GEAR_ORDER.indexOf(this.selectedGear));
-    if (this.gearCounterEl) {
-      this.gearCounterEl.textContent = `${idx + 1} / ${GEAR_ORDER.length}`;
-    }
+    this.gearCounterEl.textContent = `${idx + 1} / ${GEAR_ORDER.length}`;
     this.gearSliderEl.querySelectorAll<HTMLElement>('[data-gear-slide]').forEach((el) => {
       el.classList.toggle('selected', el.dataset.gearSlide === this.selectedGear);
     });
     this.gearDotsEl.querySelectorAll<HTMLElement>('[data-dot-gear]').forEach((dot) => {
       dot.classList.toggle('active', dot.dataset.dotGear === this.selectedGear);
     });
+    this.updateSelectionSummary();
   }
 
+  /** Everything chosen so far, one part per finished step. */
   private updateSelectionSummary(): void {
-    const track = this.tracks.find((t) => t.id === this.selectedTrackId) ?? this.tracks[0];
+    const mode = MODE_META[this.selectedRunMode];
     const gear = GEAR_META[this.selectedGear];
-    if (!this.selectionSummaryEl) return;
-    const duelPrefix = this.selectedRunMode === 'duel' ? '⚔ Дуэль с Ёлкиным · ' : '';
-    if (this.gearStep === 'gear') {
-      this.selectionSummaryEl.textContent = `${duelPrefix}${gear.icon} ${gear.title} · ${gear.badge}`;
-    } else if (track) {
-      this.selectionSummaryEl.textContent = `${duelPrefix}${gear.icon} ${gear.title} · ${track.name} · ${track.length} м`;
-    }
+    const track = this.tracks.find((t) => t.id === this.selectedTrackId);
+    const parts = [`${mode.icon} ${mode.title}`];
+    if (this.gearStep !== 'mode') parts.push(`${gear.icon} ${gear.title}`);
+    if (this.gearStep === 'tracks' && track) parts.push(track.name);
+    this.selectionSummaryEl.textContent = parts.join(' · ');
   }
 
-  private renderTrackCards(snapInstant = false): void {
+  private renderTrackCards(): void {
     const bestScore = (id: TrackId) => this.recordProvider?.getBestScore(id) ?? 0;
     const maxTrophies = this.tracks.length * 3;
     this.trophyCountEl.textContent = `🏆 ${countTrophies(bestScore)} / ${maxTrophies}`;
@@ -2459,100 +2523,78 @@ export class UIManager {
       this.selectedTrackId = visibleTracks[0].id;
     }
 
-    this.trackGridEl.dataset.count = String(visibleTracks.length);
     this.trackGridEl.innerHTML = visibleTracks
       .map((t) => {
         const diff = DIFFICULTY_INFO[t.difficulty];
         const def = this.trackDefMap.get(t.id);
         const rec = this.recordProvider?.getBestRecord(t.id, this.selectedGear) ?? null;
-        const hasTunnel = (def?.tunnels?.length ?? 0) > 0;
-        const hasLoop = (def?.loops?.length ?? 0) > 0;
-        const jumpCount = def?.jumps?.length ?? 0;
-        const giftCount = def?.giftCount ?? 0;
-        const thumbSvg = renderTrackThumbSvg(def, t.difficulty, t.defaultWeather);
         const medal = def ? getMedal(bestScore(t.id), getMedalThresholds(def)) : 'none';
         const starCount = medal === 'gold' ? 3 : medal === 'silver' ? 2 : medal === 'bronze' ? 1 : 0;
-        const starsHtml = `<span class="gs-track-stars" aria-label="Звёзд: ${starCount} из 3">${[0, 1, 2]
-          .map((i) => toyStarSvg(i < starCount, 'gold', 20))
-          .join('')}</span>`;
-        const featureChip = hasLoop
-          ? '<span class="gs-chip gs-chip-loop">🔁 Петля</span>'
-          : hasTunnel
-            ? '<span class="gs-chip gs-chip-tunnel">⛰ Тоннель</span>'
-            : jumpCount > 0
-              ? `<span class="gs-chip">🛫 ${jumpCount} трампл.</span>`
-              : `<span class="gs-chip">${WEATHER_ICONS[t.defaultWeather]} ${WEATHER_LABELS[t.defaultWeather]}</span>`;
+        const gifts = def?.giftCount ?? 0;
+        const jumps = def?.jumps.length ?? 0;
+        const tunnels = def?.tunnels?.length ?? 0;
+        const chips = [
+          `${WEATHER_ICONS[t.defaultWeather]} ${WEATHER_LABELS[t.defaultWeather]}`,
+          gifts > 0 && `🎁 ${gifts}`,
+          jumps > 0 && `🛫 ${jumps}&nbsp;${plural(jumps, 'трамплин', 'трамплина', 'трамплинов')}`,
+          tunnels > 0 && (tunnels > 1 ? `⛰ ${tunnels}&nbsp;${plural(tunnels, 'тоннель', 'тоннеля', 'тоннелей')}` : '⛰ Тоннель'),
+          (def?.loops?.length ?? 0) > 0 && '🔁 Петля',
+          rec && `Рекорд ${rec.bestScore.toLocaleString('ru-RU')}`,
+        ].filter(Boolean);
 
         return `
-          <button type="button" class="gs-track-card ${t.id === this.selectedTrackId ? 'selected' : ''}" data-track-id="${t.id}" data-difficulty="${t.difficulty}">
-            <div class="gs-track-hero">
-              <img class="gs-track-cover" data-cover="${t.id}" alt="" decoding="async" draggable="false">
-              <span class="gs-route-badge">${thumbSvg}</span>
-              <div class="gs-hero-badges">
-                <span class="gs-diff-pill diff-${t.difficulty.toLowerCase()}">
-                  <span class="alpine-diff-dot" style="background:${diff.dotColor};color:${diff.dotColor}"></span>
-                  ${diff.label}
-                </span>
-                <div class="gs-hero-right-badges">
-                  ${starsHtml}
-                </div>
+          <div class="gs-card gs-slide" data-track-id="${t.id}" data-difficulty="${t.difficulty}" role="button" tabindex="0"
+            aria-label="${t.name}. ${diff.label}. Длина ${t.length} м, перепад ${t.verticalDrop} м. Звёзд: ${starCount} из 3">
+            <div class="gs-visual"><img class="gs-track-cover" data-cover="${t.id}" alt="" decoding="async" draggable="false"></div>
+            <div class="gs-panel">
+              <div class="gs-track-head">
+                <span class="gs-diff-pill"><span class="alpine-diff-dot" style="background:${diff.dotColor};color:${diff.dotColor}"></span>${diff.label}</span>
+                <span class="gs-stars">${renderStars(starCount, 3)}</span>
               </div>
+              <h3 class="gs-title">${t.name}</h3>
+              <p class="gs-text">${t.subtitle}</p>
+              <div class="gs-facts">
+                <div class="gs-fact"><b>📏 ${t.length.toLocaleString('ru-RU')}&nbsp;м</b><small>длина</small></div>
+                <div class="gs-fact"><b>⬇ ${t.verticalDrop}&nbsp;м</b><small>перепад</small></div>
+              </div>
+              <div class="gs-chips">${chips.map((chip) => `<span class="gs-chip">${chip}</span>`).join('')}</div>
             </div>
-            <div class="gs-track-info">
-              <div class="gs-track-top">
-                <span class="gs-track-name">${t.name}</span>
-                ${rec ? `<span class="gs-track-best">★ ${rec.bestScore.toLocaleString('ru-RU')}</span>` : ''}
-              </div>
-              <p class="gs-track-sub">${t.subtitle}</p>
-              <div class="gs-track-metrics">
-                <span class="gs-chip">📏 ${t.length} м</span>
-                ${featureChip}
-                ${giftCount > 0 ? `<span class="gs-chip">🎁 ${giftCount}</span>` : `<span class="gs-chip">⬇ ${t.verticalDrop} м</span>`}
-              </div>
-            </div>
-          </button>`;
+          </div>`;
       })
       .join('');
 
     this.sliderDotsEl.innerHTML = visibleTracks
       .map(
         (t, idx) =>
-          `<button type="button" class="gs-dot ${t.id === this.selectedTrackId ? 'active' : ''}" data-dot-track="${t.id}" aria-label="${t.name} (${idx + 1}/${visibleTracks.length})"></button>`,
+          `<button type="button" class="gs-dot" data-dot-track="${t.id}" aria-label="${t.name} (${idx + 1}/${visibleTracks.length})"></button>`,
       )
       .join('');
 
-    this.trackGridEl.querySelectorAll<HTMLButtonElement>('[data-track-id]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.trackId as TrackId;
-        this.selectTrackInSlider(id, 'smooth');
-      });
+    this.trackGridEl.querySelectorAll<HTMLElement>('[data-track-id]').forEach((card) => {
+      card.addEventListener('click', () => this.selectTrackInSlider(card.dataset.trackId as TrackId));
     });
-
-    this.sliderDotsEl.querySelectorAll<HTMLButtonElement>('[data-dot-track]').forEach((dot) => {
-      dot.addEventListener('click', () => {
-        const id = dot.dataset.dotTrack as TrackId;
-        this.selectTrackInSlider(id, 'smooth');
-      });
+    this.sliderDotsEl.querySelectorAll<HTMLElement>('[data-dot-track]').forEach((dot) => {
+      dot.addEventListener('click', () => this.selectTrackInSlider(dot.dataset.dotTrack as TrackId));
     });
 
     this.syncSliderChrome();
-    requestAnimationFrame(() => {
-      this.scrollSelectedCardIntoView(snapInstant ? 'auto' : 'smooth');
-    });
+    requestAnimationFrame(() => this.scrollSelectedCardIntoView('auto'));
   }
 
-  private selectTrackInSlider(id: TrackId, behavior: ScrollBehavior = 'smooth'): void {
-    if (this.selectedTrackId !== id) this.callbacks.onUiTick?.();
+  private selectTrackInSlider(id: TrackId): void {
+    if (this.selectedTrackId === id) return;
+    const steps = Math.abs(this.visibleTrackIds.indexOf(id) - this.visibleTrackIds.indexOf(this.selectedTrackId));
+    this.callbacks.onUiTick?.();
     this.selectedTrackId = id;
     this.syncSliderChrome();
-    this.scrollSelectedCardIntoView(behavior);
+    this.scrollSelectedCardIntoView(glide(steps));
   }
 
   private stepTrackSlide(delta: -1 | 1): void {
-    if (this.visibleTrackIds.length === 0) return;
+    const total = this.visibleTrackIds.length;
+    if (total === 0) return;
     const idx = Math.max(0, this.visibleTrackIds.indexOf(this.selectedTrackId));
-    const nextIdx = (idx + delta + this.visibleTrackIds.length) % this.visibleTrackIds.length;
-    this.selectTrackInSlider(this.visibleTrackIds[nextIdx], 'smooth');
+    this.selectTrackInSlider(this.visibleTrackIds[(idx + delta + total) % total]);
   }
 
   private scrollSelectedCardIntoView(behavior: ScrollBehavior): void {
@@ -2585,44 +2627,43 @@ export class UIManager {
     }
   }
 
+  private trackGridSize(): string {
+    return `${this.trackGridEl.clientWidth}x${this.trackGridEl.clientHeight}`;
+  }
+
+  /** Draws the covers around the selected card, nearest first, in short slices that leave frames for the scroll. */
   private hydrateVisibleTrackCovers(): void {
-    this.coverObserver?.disconnect();
-    this.coverObserver = undefined;
-    if (this.gearStep !== 'tracks' || !this.trackGridEl.getClientRects().length) return;
+    window.clearTimeout(this.coverTimer);
+    if (this.currentMode !== 'GEAR_SELECT' || this.gearStep !== 'tracks') return;
+    this.coveredSize = this.trackGridSize();
+    const covers = Array.from(this.trackGridEl.querySelectorAll<HTMLImageElement>('[data-cover]'));
+    const at = Math.max(0, this.visibleTrackIds.indexOf(this.selectedTrackId));
+    const queue = [at, at + 1, at - 1, at + 2, at - 2].map((i) => covers[i]).filter(Boolean);
+    if (queue.length === 0) return;
 
-    const paint = (img: HTMLImageElement) => {
-      if (img.hasAttribute('src')) return;
-      const track = this.trackDefMap.get(img.dataset.cover as TrackId);
-      if (track) img.src = trackCover(track);
+    const paint = (): void => {
+      const started = performance.now();
+      while (queue.length > 0 && performance.now() - started < 10) {
+        const img = queue.shift()!;
+        const track = this.trackDefMap.get(img.dataset.cover as TrackId);
+        const { clientWidth: w, clientHeight: h } = img;
+        const size = `${w}x${h}`;
+        if (!track || w === 0 || h === 0 || img.dataset.size === size) continue;
+        img.src = trackCover(track, w, h);
+        img.dataset.size = size;
+      }
+      if (queue.length > 0) this.coverTimer = window.setTimeout(paint, 40);
     };
-    if (typeof IntersectionObserver !== 'undefined') {
-      this.coverObserver = new IntersectionObserver((entries, observer) => {
-        if (observer !== this.coverObserver || this.gearStep !== 'tracks' || this.currentMode !== 'GEAR_SELECT') return;
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          paint(entry.target as HTMLImageElement);
-          observer.unobserve(entry.target);
-        }
-      }, { root: this.trackGridEl, rootMargin: '0px 55%' });
-    }
-
-    // WebView can miss the first intersection when the track panel becomes visible.
-    const selectedIdx = this.visibleTrackIds.indexOf(this.selectedTrackId);
-    this.trackGridEl.querySelectorAll<HTMLImageElement>('[data-cover]').forEach((img, idx) => {
-      if (img.hasAttribute('src')) return;
-      const nearby = selectedIdx < 0 ? idx < 3 : Math.abs(idx - selectedIdx) <= 1;
-      if (nearby || !this.coverObserver) paint(img);
-      else this.coverObserver.observe(img);
-    });
+    // The selected cover cannot wait. Its neighbours can, until the slider has come to rest.
+    if (queue[0].hasAttribute('src')) this.coverTimer = window.setTimeout(paint, 260);
+    else paint();
   }
 
   private syncSliderChrome(): void {
     this.hydrateVisibleTrackCovers();
     const idx = Math.max(0, this.visibleTrackIds.indexOf(this.selectedTrackId));
     const total = this.visibleTrackIds.length;
-    if (this.slideCounterEl) {
-      this.slideCounterEl.textContent = total > 0 ? `${idx + 1} / ${total}` : '0 / 0';
-    }
+    this.slideCounterEl.textContent = total > 0 ? `${idx + 1} / ${total}` : '0 / 0';
     this.trackGridEl.querySelectorAll<HTMLElement>('[data-track-id]').forEach((el) => {
       el.classList.toggle('selected', el.dataset.trackId === this.selectedTrackId);
     });
@@ -2647,7 +2688,7 @@ export class UIManager {
     this.chaletHudEl.classList.toggle('alpine-hidden', !isChaletOrYard);
     this.rideHudEl.classList.toggle('alpine-hidden', !isRiding);
     this.gearModalEl.classList.toggle('alpine-hidden', !showGearModal);
-    if (!showGearModal) this.coverObserver?.disconnect();
+    if (!showGearModal) window.clearTimeout(this.coverTimer);
     this.gearPreview3D?.setActive(showGearModal && this.gearStep === 'gear');
     const finishing = this.started && this.currentMode === 'FINISH';
     this.q('[data-role="finish-skip"]').classList.toggle('alpine-hidden', !finishing || !this.finishCinematic);

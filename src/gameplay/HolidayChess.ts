@@ -43,8 +43,8 @@ const PIECE_ORDER: Record<PieceSymbol, number> = { q: 0, r: 1, b: 2, n: 3, p: 4,
 
 /**
  * Full FIDE-legal Holiday Chess session powered by `chess.js` (rules/validation)
- * and `js-chess-engine` (AI opponent for Ёлкин / Grinch).
- * Rudolf always plays White ('w'), Ёлкин plays Black ('b').
+ * and `js-chess-engine` (AI opponent for Грумм / Grinch).
+ * Rudolf always plays White ('w'), Грумм plays Black ('b').
  */
 export class HolidayChessSession {
   private readonly chess = new Chess();
@@ -96,7 +96,7 @@ export class HolidayChessSession {
     }
   }
 
-  /** Compute and apply Ёлкин's (Black) move using `js-chess-engine`. */
+  /** Compute and apply Грумм's (Black) move using `js-chess-engine`. */
   public playAiMove(): Move | null {
     if (this.chess.isGameOver() || this.chess.turn() !== 'b') return null;
 

@@ -4,6 +4,12 @@ import type { GearType } from '../core/Contracts';
 import { isIOSDevice } from '../core/Device';
 import { applyPBRTexturesToModel } from '../render/PBRTextures';
 
+/** Pose of the stills. The live model starts from it as well, so one replaces the other without a jump. */
+const HERO_YAW = 0.45;
+const HERO_PITCH = 0.14;
+/** Square on purpose: the camera fits gear to the shorter side, so a still lines up with a stage of any shape. */
+const STILL_SIZE = 640;
+
 /**
  * Compact interactive 3D turntable preview rendered directly inside the in-game
  * Gear & Track Selection modal. Uses the exact Blender GLB models from rudolf.glb
@@ -13,6 +19,9 @@ import { applyPBRTexturesToModel } from '../render/PBRTextures';
 export class GearPreview3D {
   private readonly host: HTMLElement;
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly pixelRatio: number;
+  private readonly calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private onStill: ((gear: GearType, url: string) => void) | null = null;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(34, 1.4, 0.1, 30);
   private readonly turntable = new THREE.Group();
@@ -28,8 +37,8 @@ export class GearPreview3D {
   private lastTime = 0;
 
   // Smooth interactive drag + auto-rotation state
-  private userYaw = 0.45;
-  private userPitch = 0.18;
+  private userYaw = HERO_YAW;
+  private userPitch = HERO_PITCH;
   private dragVelocity = 0;
   private dragging = false;
   private dragLastX = 0;
@@ -37,7 +46,7 @@ export class GearPreview3D {
 
   private readonly resizeObserver: ResizeObserver;
 
-  constructor(host: HTMLElement, assetUrl = './assets/rudolf.glb?v=6') {
+  constructor(host: HTMLElement, assetUrl = './assets/rudolf.glb?v=7') {
     this.host = host;
 
     this.renderer = new THREE.WebGLRenderer({
@@ -51,7 +60,7 @@ export class GearPreview3D {
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(pointer: coarse)').matches;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isIOS ? 1.5 : isCoarse ? 1.75 : 2));
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, isIOS ? 1.5 : isCoarse ? 1.75 : 2);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
@@ -256,17 +265,58 @@ export class GearPreview3D {
       // Keep crisp fallback gear silently
     } finally {
       this.fitCamera();
+      if (this.onStill) this.captureThumbnails(this.onStill);
     }
   }
 
   public setGear(gear: GearType): void {
+    if (gear !== this.activeGear) {
+      this.userYaw = HERO_YAW;
+      this.userPitch = HERO_PITCH;
+    }
     this.activeGear = gear;
+    this.show(gear);
+    this.fitCamera();
+    // Give a cheerful celebratory little spin impulse when switching gear!
+    this.dragVelocity = this.calm ? 0 : 2.1;
+    if (this.active) this.draw(performance.now());
+  }
+
+  private show(gear: GearType): void {
     for (const [k, node] of this.gearNodes.entries()) {
       node.visible = k === gear;
     }
-    // Give a cheerful celebratory little spin impulse when switching gear!
-    this.fitCamera();
-    this.dragVelocity = 2.1;
+  }
+
+  /**
+   * Renders every gear on its pedestal into a transparent still for the slides without the live canvas.
+   * One per frame, so nothing stutters. Repeats by itself once the GLB has replaced the fallback meshes.
+   */
+  public captureThumbnails(onReady: (gear: GearType, url: string) => void): void {
+    this.onStill = onReady;
+    const queue = [...this.gearNodes.keys()];
+    const next = (): void => {
+      const gear = queue.shift();
+      if (!gear || this.disposed) return;
+      onReady(gear, this.renderStill(gear));
+      requestAnimationFrame(next);
+    };
+    requestAnimationFrame(next);
+  }
+
+  private renderStill(gear: GearType): string {
+    this.show(gear);
+    this.camera.aspect = 1;
+    this.fitCamera(gear);
+    this.renderer.setDrawingBufferSize(STILL_SIZE, STILL_SIZE, 1);
+    this.turntable.rotation.set(HERO_PITCH, HERO_YAW, 0);
+    this.turntable.position.y = 0;
+    this.renderer.render(this.scene, this.camera);
+    const url = this.renderer.domElement.toDataURL('image/png');
+    // Hand the canvas back within the same task, so a live view never shows the still.
+    this.show(this.activeGear);
+    this.resize();
+    return url;
   }
 
   public setActive(visible: boolean): void {
@@ -290,11 +340,13 @@ export class GearPreview3D {
     if (w < 16 || h < 16) return;
     this.camera.aspect = w / h;
     this.fitCamera();
-    this.renderer.setSize(w, h, false);
+    this.renderer.setDrawingBufferSize(w, h, this.pixelRatio);
+    // Resizing clears the canvas, and the loop may skip its next frame.
+    this.draw(performance.now());
   }
 
-  private fitCamera(): void {
-    const radius = this.radii.get(this.activeGear);
+  private fitCamera(gear = this.activeGear): void {
+    const radius = this.radii.get(gear);
     if (!radius) return;
     const vFov = THREE.MathUtils.degToRad(this.camera.fov);
     const hFov = 2 * Math.atan(Math.tan(vFov / 2) * this.camera.aspect);
@@ -340,18 +392,20 @@ export class GearPreview3D {
     this.lastTime = now;
 
     if (!this.dragging) {
-      this.userYaw += (0.58 + this.dragVelocity) * dt;
+      this.userYaw += ((this.calm ? 0 : 0.58) + this.dragVelocity) * dt;
       this.dragVelocity *= Math.exp(-3.4 * dt);
-      this.userPitch = THREE.MathUtils.lerp(this.userPitch, 0.14, 1 - Math.exp(-2.2 * dt));
+      this.userPitch = THREE.MathUtils.lerp(this.userPitch, HERO_PITCH, 1 - Math.exp(-2.2 * dt));
     }
 
-    this.turntable.rotation.y = this.userYaw;
-    this.turntable.rotation.x = this.userPitch;
-    this.turntable.position.y = Math.sin(now * 0.0022) * 0.045;
-    this.sparklePoints.rotation.y = now * 0.00028;
-
-    this.renderer.render(this.scene, this.camera);
+    this.draw(now);
   };
+
+  private draw(now: number): void {
+    this.turntable.rotation.set(this.userPitch, this.userYaw, 0);
+    this.turntable.position.y = this.calm ? 0 : Math.sin(now * 0.0022) * 0.045;
+    this.sparklePoints.rotation.y = this.calm ? 0 : now * 0.00028;
+    this.renderer.render(this.scene, this.camera);
+  }
 
   public dispose(): void {
     this.disposed = true;

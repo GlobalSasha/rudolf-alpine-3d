@@ -253,7 +253,7 @@ export class ChaletWorld {
       },
       {
         id: 'chess',
-        label: 'Сыграть в шахматы с Ёлкиным',
+        label: 'Сыграть в шахматы с Груммом',
         keyHint: 'E',
         position: new THREE.Vector3(1.35, 3.55, -4.55),
         radius: 2.35,
@@ -285,7 +285,7 @@ export class ChaletWorld {
       },
       {
         id: 'snowballs',
-        label: 'Взять снежок (игра с Ёлкиным)',
+        label: 'Взять снежок (игра с Груммом)',
         keyHint: 'E',
         position: new THREE.Vector3(RUDOLF_SNOWBALL_PILE_POS.x, 0, RUDOLF_SNOWBALL_PILE_POS.z),
         radius: 2.35,
@@ -303,11 +303,11 @@ export class ChaletWorld {
 
     // Load GLBs in parallel, falling back gracefully if any asset is absent
     const [chaletGltf, propsGltf, spruceGltf, wildlifeGltf, rudolfGltf] = await Promise.all([
-      this.tryLoadGltf('./assets/chalet.glb?v=5', progress),
+      this.tryLoadGltf('./assets/chalet.glb?v=6', progress),
       this.tryLoadGltf('./assets/props.glb?v=6', progress),
       this.tryLoadGltf('./assets/spruce.glb?v=8', progress),
       this.tryLoadGltf('./assets/wildlife.glb?v=3', progress),
-      this.tryLoadGltf('./assets/rudolf.glb?v=6', progress),
+      this.tryLoadGltf('./assets/rudolf.glb?v=7', progress),
     ]);
 
     // A cached single-storey asset would put walls across the new walking routes.
@@ -448,6 +448,8 @@ export class ChaletWorld {
       if (post) this.registerCameraOccluder(post);
     }
     for (const name of ['ReadingChair', 'Bookshelf', 'ReadingLamp']) solid(name, this.loftBoxColliders);
+    // Solid 2nd-floor Chess Lounge table & chairs so Rudolf walks around them cleanly
+    this.loftBoxColliders.push({ minX: 0.72, maxX: 1.98, minZ: -5.18, maxZ: -3.92 });
     solid('DiningTable');
     root.getObjectByName('DiningNook')?.children.forEach((child) => {
       if (child.name.startsWith('DiningChair_')) solid(child.name);
@@ -1058,7 +1060,11 @@ export class ChaletWorld {
     for (const side of [-1, 1]) {
       block('PorchPost', cabin, [0.21, 3, 0.21], [side * 2.23, 1.5, -8.44], woodDark);
       block('Side', cabin, [0.24, 5.4, 13.2], [side * 7.5, 2.7, 0], side > 0 ? sofaMat : woodWarm);
-      block('Front', cabin, [6.57, 5.4, 0.24], [side * 4.215, 2.7, -6.5], woodWarm);
+      // Cut real see-through window openings (|x| in [3.84, 5.36], y in [1.28, 2.56]) in the front wall
+      block('FrontBot', cabin, [6.57, 1.28, 0.24], [side * 4.215, 0.64, -6.5], woodWarm);
+      block('FrontTop', cabin, [6.57, 2.84, 0.24], [side * 4.215, 3.98, -6.5], woodWarm);
+      block('FrontMidIn', cabin, [2.91, 1.28, 0.24], [side * 2.385, 1.92, -6.5], woodWarm);
+      block('FrontMidOut', cabin, [2.14, 1.28, 0.24], [side * 6.43, 1.92, -6.5], woodWarm);
       block('Return', cabin, [1.1, 5.4, 0.24], [side * 6.95, 2.7, 6.5], woodDark);
       block('Roof', cabin, [8.64, 0.18, 14.8], [side * 4.1, 6.58, 0], woodDark).rotation.z = -side * Math.atan(0.32);
       block('SnowCap', cabin, [8.76, 0.28, 14.94], [side * 4.13, 6.81, 0], snow).rotation.z = -side * Math.atan(0.32);
@@ -1432,80 +1438,156 @@ export class ChaletWorld {
     extGroup.add(this.porchLight);
 
     const ironMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x26211e, roughness: 0.65, metalness: 0.72 }),
+      new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.44, metalness: 0.78 }),
+    );
+    const bronzeAccentMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x7c5a2e, roughness: 0.36, metalness: 0.68 }),
     );
     const frameWoodMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: 0x422614, roughness: 0.78 }),
     );
-    const sconceGlowMat = this.trackMat(
+    const sconceGlassMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xffe8b5,
-        emissive: new THREE.Color(0xffaa38),
-        emissiveIntensity: 3.0,
-        roughness: 0.2,
+        color: 0xfff0cc,
+        emissive: new THREE.Color(0xffa738),
+        emissiveIntensity: 2.35,
+        roughness: 0.16,
+        transparent: true,
+        opacity: 0.86,
       }),
     );
-    const windowGlowMat = this.trackMat(
+    const sconceFilamentMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xffdf9e,
-        emissive: new THREE.Color(0xff9e2c),
-        emissiveIntensity: 2.2,
-        roughness: 0.18,
+        color: 0xffffff,
+        emissive: new THREE.Color(0xffe08a),
+        emissiveIntensity: 4.8,
+        roughness: 0.1,
       }),
     );
-    this.exteriorWindowGlowMats = [sconceGlowMat, windowGlowMat];
+    // Real crystal-clear reflective alpine window glass so the cozy interior (fireplace, tree, sofa, Грумм) is visible from the yard!
+    const clearWindowGlassMat = this.trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xdfeeff,
+        emissive: new THREE.Color(0xffb454),
+        emissiveIntensity: 0.08,
+        roughness: 0.08,
+        metalness: 0.06,
+        reflectivity: 0.75,
+        transparent: true,
+        opacity: 0.18,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const sillSnowMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xf1f7ff, roughness: 0.82 }),
+    );
+    this.exteriorWindowGlowMats = [sconceGlassMat];
 
-    // Two cozy rustic porch wall sconces flanking the Front Exit Door
-    const plateGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.34, 0.05));
-    const capGeo = this.trackGeo(new THREE.ConeGeometry(0.16, 0.14, 6));
-    const globeGeo = this.trackGeo(new THREE.CylinderGeometry(0.085, 0.072, 0.24, 8));
+    // Two detailed wrought-iron porch wall lantern sconces flanking the Front Exit Door
+    const plateGeo = this.trackGeo(new THREE.CylinderGeometry(0.085, 0.095, 0.036, 12));
+    plateGeo.rotateX(Math.PI / 2);
+    const sconceArmCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.08, 0),
+      new THREE.Vector3(0, 0.18, -0.09),
+      new THREE.Vector3(0, 0.21, -0.22),
+      new THREE.Vector3(0, 0.16, -0.26),
+    ]);
+    const sconceArmGeo = this.trackGeo(new THREE.TubeGeometry(sconceArmCurve, 12, 0.016, 8, false));
+    const sconceRoofGeo = this.trackGeo(new THREE.ConeGeometry(0.145, 0.12, 6));
+    const sconceFinialGeo = this.trackGeo(new THREE.SphereGeometry(0.022, 8, 6));
+    const sconceGlassGeo = this.trackGeo(new THREE.CylinderGeometry(0.092, 0.068, 0.22, 6));
+    const sconceBulbGeo = this.trackGeo(new THREE.SphereGeometry(0.038, 10, 8));
+    const sconceRimGeo = this.trackGeo(new THREE.CylinderGeometry(0.074, 0.056, 0.032, 6));
+    const sconceMullionGeo = this.trackGeo(new THREE.CylinderGeometry(0.006, 0.006, 0.23, 5));
+
     for (const side of [-1, 1]) {
       const sx = side * 1.32;
+      const sy = 2.12;
+      const sz = -6.64;
+      const sconce = new THREE.Group();
+      sconce.position.set(sx, sy, sz);
+
       const plate = new THREE.Mesh(plateGeo, ironMat);
-      plate.position.set(sx, 2.15, -6.65);
-      extGroup.add(plate);
+      plate.position.set(0, 0.06, 0);
+      sconce.add(plate);
 
-      const cap = new THREE.Mesh(capGeo, ironMat);
-      cap.position.set(sx, 2.34, -6.77);
-      extGroup.add(cap);
+      const arm = new THREE.Mesh(sconceArmGeo, ironMat);
+      sconce.add(arm);
 
-      const globe = new THREE.Mesh(globeGeo, sconceGlowMat);
-      globe.position.set(sx, 2.16, -6.77);
-      extGroup.add(globe);
+      const hx = 0;
+      const hy = 0.0;
+      const hz = -0.26;
+      const roof = new THREE.Mesh(sconceRoofGeo, ironMat);
+      roof.position.set(hx, hy + 0.14, hz);
+      sconce.add(roof);
+
+      const finial = new THREE.Mesh(sconceFinialGeo, bronzeAccentMat);
+      finial.position.set(hx, hy + 0.21, hz);
+      sconce.add(finial);
+
+      const glass = new THREE.Mesh(sconceGlassGeo, sconceGlassMat);
+      glass.position.set(hx, hy - 0.02, hz);
+      sconce.add(glass);
+
+      const bulb = new THREE.Mesh(sconceBulbGeo, sconceFilamentMat);
+      bulb.position.set(hx, hy, hz);
+      sconce.add(bulb);
+
+      const rim = new THREE.Mesh(sconceRimGeo, ironMat);
+      rim.position.set(hx, hy - 0.145, hz);
+      sconce.add(rim);
+
+      for (let m = 0; m < 6; m++) {
+        const a = (m / 6) * Math.PI * 2;
+        const bar = new THREE.Mesh(sconceMullionGeo, ironMat);
+        bar.position.set(hx + Math.cos(a) * 0.086, hy - 0.02, hz + Math.sin(a) * 0.086);
+        sconce.add(bar);
+      }
+      extGroup.add(sconce);
     }
 
-    // Two warm glowing alpine cabin windows on the front facade (visible when looking back from the snowy yard)
-    const paneGeo = this.trackGeo(new THREE.PlaneGeometry(1.52, 1.24));
-    const hFrameGeo = this.trackGeo(new THREE.BoxGeometry(1.74, 0.12, 0.16));
-    const vFrameGeo = this.trackGeo(new THREE.BoxGeometry(0.12, 1.42, 0.16));
-    const mullionVGeo = this.trackGeo(new THREE.BoxGeometry(0.06, 1.26, 0.10));
-    const mullionHGeo = this.trackGeo(new THREE.BoxGeometry(1.54, 0.06, 0.10));
+    // Two real transparent alpine chalet windows on the front facade (x = ±4.6, y = 1.92) looking directly into the interior!
+    const paneGeo = this.trackGeo(new THREE.PlaneGeometry(1.52, 1.28));
+    const sillSnowGeo = this.trackGeo(new THREE.BoxGeometry(1.66, 0.065, 0.18));
+    const hFrameGeo = this.trackGeo(new THREE.BoxGeometry(1.74, 0.10, 0.14));
+    const vFrameGeo = this.trackGeo(new THREE.BoxGeometry(0.10, 1.44, 0.14));
+    const mullionVGeo = this.trackGeo(new THREE.BoxGeometry(0.048, 1.28, 0.08));
+    const mullionHGeo = this.trackGeo(new THREE.BoxGeometry(1.52, 0.048, 0.08));
 
     for (const side of [-1, 1]) {
       const wx = side * 4.6;
       const wy = 1.92;
-      const wz = -6.68;
+      const wz = -6.62;
 
-      const pane = new THREE.Mesh(paneGeo, windowGlowMat);
-      pane.position.set(wx, wy, wz - 0.02);
-      pane.rotation.y = Math.PI; // Facing -Z into the snowy yard
+      const pane = new THREE.Mesh(paneGeo, clearWindowGlassMat);
+      pane.position.set(wx, wy, -6.50);
       extGroup.add(pane);
 
-      // Timber window frame & cross mullions
+      // Exterior timber trim & snowy window sill
       const topF = new THREE.Mesh(hFrameGeo, frameWoodMat);
       topF.position.set(wx, wy + 0.68, wz);
       const botF = new THREE.Mesh(hFrameGeo, frameWoodMat);
-      botF.position.set(wx, wy - 0.68, wz);
+      botF.position.set(wx, wy - 0.68, wz - 0.04);
+      const sillSnow = new THREE.Mesh(sillSnowGeo, sillSnowMat);
+      sillSnow.position.set(wx, wy - 0.60, wz - 0.08);
       const leftF = new THREE.Mesh(vFrameGeo, frameWoodMat);
-      leftF.position.set(wx - 0.82, wy, wz);
+      leftF.position.set(wx - 0.81, wy, wz);
       const rightF = new THREE.Mesh(vFrameGeo, frameWoodMat);
-      rightF.position.set(wx + 0.82, wy, wz);
+      rightF.position.set(wx + 0.81, wy, wz);
       const mulV = new THREE.Mesh(mullionVGeo, frameWoodMat);
-      mulV.position.set(wx, wy, wz - 0.03);
+      mulV.position.set(wx, wy, wz + 0.06);
       const mulH = new THREE.Mesh(mullionHGeo, frameWoodMat);
-      mulH.position.set(wx, wy, wz - 0.03);
-      extGroup.add(topF, botF, leftF, rightF, mulV, mulH);
+      mulH.position.set(wx, wy, wz + 0.06);
+      extGroup.add(topF, botF, sillSnow, leftF, rightF, mulV, mulH);
     }
+
+    // Warm indoor window-side fill lights so looking through the transparent front windows clearly reveals the cozy chalet interior
+    const windowInteriorFillL = new THREE.PointLight(0xffb454, 6.2, 13, 1.45);
+    windowInteriorFillL.position.set(-4.0, 2.25, -4.4);
+    const windowInteriorFillR = new THREE.PointLight(0xffb454, 6.2, 13, 1.45);
+    windowInteriorFillR.position.set(4.0, 2.25, -4.4);
+    extGroup.add(windowInteriorFillL, windowInteriorFillR);
 
     // Soft warm amber interior spill glow plane right behind the front doorway so opening the door radiates hearth warmth
     const glowTex = this.createSoftRadialTexture(128, [
@@ -1587,40 +1669,239 @@ export class ChaletWorld {
     groundMesh.receiveShadow = true;
     yard.add(groundMesh);
 
-    // Lantern-lit path posts from chalet door (Z=-6.5) to SkiRack (Z=-17.5)
-    const postWoodMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x4e321c, roughness: 0.85 }));
-    const lanternGlowMat = this.trackMat(
+    // High-detail forged wrought-iron & carved alpine timber lanterns lining the path from chalet door to SkiRack
+    const granitePlinthMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x6c727d, roughness: 0.9, metalness: 0.06 }),
+    );
+    const wroughtIronMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x1e2228, roughness: 0.42, metalness: 0.82 }),
+    );
+    const antiqueBrassMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x9c7436, roughness: 0.34, metalness: 0.72 }),
+    );
+    const postWoodMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x4b2f1b, roughness: 0.74, metalness: 0.04 }),
+    );
+    const pineRibbonMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x1d5836, roughness: 0.88 }),
+    );
+    const redBowMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xc2232c, roughness: 0.56 }),
+    );
+    const snowCapMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xf2f7ff, roughness: 0.84 }),
+    );
+    const lanternGlassMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xfff0c8,
-        emissive: new THREE.Color(0xffaa38),
-        emissiveIntensity: 2.8,
-        roughness: 0.25,
+        color: 0xffefc6,
+        emissive: new THREE.Color(0xffa634),
+        emissiveIntensity: 2.3,
+        roughness: 0.16,
+        metalness: 0.05,
+        transparent: true,
+        opacity: 0.86,
       }),
     );
-    const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.065, 0.085, 1.65, 7));
-    const armGeo = this.trackGeo(new THREE.BoxGeometry(0.42, 0.07, 0.07));
-    const lanternGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 0.26, 0.18));
+    const filamentCoreMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: new THREE.Color(0xffe7a8),
+        emissiveIntensity: 5.0,
+        roughness: 0.08,
+      }),
+    );
+    const haloTex = this.createSoftRadialTexture(128, [
+      [0.0, 'rgba(255, 224, 150, 0.58)'],
+      [0.42, 'rgba(255, 174, 68, 0.22)'],
+      [1.0, 'rgba(255, 148, 42, 0.0)'],
+    ]);
+    const lanternHaloMat = this.trackMat(
+      new THREE.SpriteMaterial({
+        map: haloTex,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+
+    // Shared sculptural geometries for all 6 yard lanterns
+    const plinthGeo = this.trackGeo(new THREE.CylinderGeometry(0.145, 0.195, 0.24, 8));
+    const snowCollarGeo = this.trackGeo(new THREE.TorusGeometry(0.165, 0.042, 7, 14));
+    snowCollarGeo.rotateX(Math.PI / 2);
+    const ironBootGeo = this.trackGeo(new THREE.CylinderGeometry(0.086, 0.125, 0.22, 12));
+    const ironRingGeo = this.trackGeo(new THREE.TorusGeometry(0.072, 0.015, 8, 16));
+    ironRingGeo.rotateX(Math.PI / 2);
+    const postShaftGeo = this.trackGeo(new THREE.CylinderGeometry(0.056, 0.074, 1.44, 16));
+    const postCapGeo = this.trackGeo(new THREE.CylinderGeometry(0.078, 0.068, 0.08, 12));
+    const postFinialGeo = this.trackGeo(new THREE.SphereGeometry(0.044, 12, 8));
+    const wreathSprigGeo = this.trackGeo(new THREE.TorusGeometry(0.076, 0.026, 7, 14));
+    wreathSprigGeo.rotateX(Math.PI / 2);
+    const bowKnotGeo = this.trackGeo(new THREE.SphereGeometry(0.026, 8, 6));
+    const bowLoopGeo = this.trackGeo(new THREE.TorusGeometry(0.028, 0.011, 6, 10));
+
+    // Curved wrought-iron swan-neck bracket & decorative scroll (oriented toward +X in local space; rotated per side)
+    const swanCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.0, 1.56, 0),
+      new THREE.Vector3(0.14, 1.66, 0),
+      new THREE.Vector3(0.32, 1.78, 0),
+      new THREE.Vector3(0.42, 1.72, 0),
+      new THREE.Vector3(0.42, 1.62, 0),
+    ]);
+    const swanBracketGeo = this.trackGeo(new THREE.TubeGeometry(swanCurve, 18, 0.018, 8, false));
+
+    const scrollCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.05, 1.24, 0),
+      new THREE.Vector3(0.16, 1.38, 0),
+      new THREE.Vector3(0.24, 1.54, 0),
+      new THREE.Vector3(0.18, 1.60, 0),
+      new THREE.Vector3(0.12, 1.54, 0),
+    ]);
+    const scrollBraceGeo = this.trackGeo(new THREE.TubeGeometry(scrollCurve, 16, 0.011, 7, false));
+
+    const chainLinkGeo = this.trackGeo(new THREE.TorusGeometry(0.022, 0.006, 6, 10));
+    const hoodLowerGeo = this.trackGeo(new THREE.ConeGeometry(0.175, 0.11, 6));
+    const hoodUpperGeo = this.trackGeo(new THREE.ConeGeometry(0.095, 0.08, 6));
+    const hoodSpireGeo = this.trackGeo(new THREE.CylinderGeometry(0.006, 0.018, 0.075, 8));
+    const hoodSnowGeo = this.trackGeo(new THREE.ConeGeometry(0.148, 0.068, 8));
+    const glassPaneGeo = this.trackGeo(new THREE.CylinderGeometry(0.116, 0.082, 0.25, 6));
+    const filamentGeo = this.trackGeo(new THREE.SphereGeometry(0.042, 10, 8));
+    const mullionBarGeo = this.trackGeo(new THREE.CylinderGeometry(0.007, 0.007, 0.265, 6));
+    const lanternTopRimGeo = this.trackGeo(new THREE.CylinderGeometry(0.124, 0.124, 0.024, 6));
+    const lanternBotRimGeo = this.trackGeo(new THREE.CylinderGeometry(0.092, 0.064, 0.038, 6));
+    const botFinialGeo = this.trackGeo(new THREE.ConeGeometry(0.022, 0.065, 6));
+    botFinialGeo.rotateX(Math.PI);
 
     const lanternZList = [-9.35, -12.8, -16.25];
     for (const lz of lanternZList) {
       for (const side of [-1, 1]) {
         const lx = side * 2.55;
-        const post = new THREE.Mesh(postGeo, postWoodMat);
-        post.position.set(lx, 0.82, lz);
-        post.castShadow = true;
-        yard.add(post);
+        const groundY = this.getYardSnowHeight(lx, lz);
+        const lamp = new THREE.Group();
+        lamp.name = 'AlpinePathLantern';
+        lamp.position.set(lx, groundY - 0.04, lz);
+        // Aim swan-neck arm inward toward the snowy walkway (side = -1 -> +X; side = +1 -> -X)
+        lamp.rotation.y = side < 0 ? 0 : Math.PI;
 
-        const arm = new THREE.Mesh(armGeo, postWoodMat);
-        arm.position.set(lx - side * 0.16, 1.56, lz);
-        yard.add(arm);
+        const plinth = new THREE.Mesh(plinthGeo, granitePlinthMat);
+        plinth.position.y = 0.12;
+        plinth.castShadow = true;
+        plinth.receiveShadow = true;
+        lamp.add(plinth);
 
-        const lantern = new THREE.Mesh(lanternGeo, lanternGlowMat);
-        lantern.position.set(lx - side * 0.3, 1.38, lz);
-        yard.add(lantern);
+        const snowCollar = new THREE.Mesh(snowCollarGeo, snowCapMat);
+        snowCollar.position.y = 0.05;
+        lamp.add(snowCollar);
+
+        const boot = new THREE.Mesh(ironBootGeo, wroughtIronMat);
+        boot.position.y = 0.34;
+        boot.castShadow = true;
+        lamp.add(boot);
+
+        const shaft = new THREE.Mesh(postShaftGeo, postWoodMat);
+        shaft.position.y = 1.08;
+        shaft.castShadow = true;
+        shaft.receiveShadow = true;
+        lamp.add(shaft);
+
+        for (const ry of [0.46, 1.24, 1.56]) {
+          const ring = new THREE.Mesh(ironRingGeo, wroughtIronMat);
+          ring.position.y = ry;
+          lamp.add(ring);
+        }
+
+        const cap = new THREE.Mesh(postCapGeo, wroughtIronMat);
+        cap.position.y = 1.82;
+        lamp.add(cap);
+
+        const finial = new THREE.Mesh(postFinialGeo, antiqueBrassMat);
+        finial.position.y = 1.89;
+        lamp.add(finial);
+
+        // Festive pine cuff & red ribbon bow around upper post
+        const sprig = new THREE.Mesh(wreathSprigGeo, pineRibbonMat);
+        sprig.position.y = 1.46;
+        lamp.add(sprig);
+        const bowKnot = new THREE.Mesh(bowKnotGeo, redBowMat);
+        bowKnot.position.set(0.082, 1.46, 0);
+        lamp.add(bowKnot);
+        for (const bz of [-0.025, 0.025]) {
+          const loop = new THREE.Mesh(bowLoopGeo, redBowMat);
+          loop.position.set(0.088, 1.46, bz);
+          loop.rotation.y = Math.PI / 2;
+          lamp.add(loop);
+        }
+
+        // Curved wrought-iron swan-neck bracket & decorative scroll
+        const bracket = new THREE.Mesh(swanBracketGeo, wroughtIronMat);
+        bracket.castShadow = true;
+        lamp.add(bracket);
+        const scroll = new THREE.Mesh(scrollBraceGeo, wroughtIronMat);
+        lamp.add(scroll);
+
+        // Hanging hexagonal vintage lantern head suspended from the swan-neck tip (x = 0.42)
+        const hx = 0.42;
+        const hy = 1.38;
+        const link = new THREE.Mesh(chainLinkGeo, wroughtIronMat);
+        link.position.set(hx, 1.60, 0);
+        lamp.add(link);
+
+        const hoodLow = new THREE.Mesh(hoodLowerGeo, wroughtIronMat);
+        hoodLow.position.set(hx, hy + 0.175, 0);
+        hoodLow.castShadow = true;
+        lamp.add(hoodLow);
+
+        const hoodUp = new THREE.Mesh(hoodUpperGeo, antiqueBrassMat);
+        hoodUp.position.set(hx, hy + 0.245, 0);
+        lamp.add(hoodUp);
+
+        const spire = new THREE.Mesh(hoodSpireGeo, wroughtIronMat);
+        spire.position.set(hx, hy + 0.295, 0);
+        lamp.add(spire);
+
+        const roofSnow = new THREE.Mesh(hoodSnowGeo, snowCapMat);
+        roofSnow.position.set(hx, hy + 0.205, 0);
+        lamp.add(roofSnow);
+
+        const topRim = new THREE.Mesh(lanternTopRimGeo, wroughtIronMat);
+        topRim.position.set(hx, hy + 0.115, 0);
+        lamp.add(topRim);
+
+        const glass = new THREE.Mesh(glassPaneGeo, lanternGlassMat);
+        glass.position.set(hx, hy - 0.015, 0);
+        lamp.add(glass);
+
+        const filament = new THREE.Mesh(filamentGeo, filamentCoreMat);
+        filament.position.set(hx, hy, 0);
+        lamp.add(filament);
+
+        const botRim = new THREE.Mesh(lanternBotRimGeo, wroughtIronMat);
+        botRim.position.set(hx, hy - 0.155, 0);
+        lamp.add(botRim);
+
+        const botFinial = new THREE.Mesh(botFinialGeo, antiqueBrassMat);
+        botFinial.position.set(hx, hy - 0.205, 0);
+        lamp.add(botFinial);
+
+        // 6 slender corner mullions around the hexagonal lantern glass
+        for (let m = 0; m < 6; m++) {
+          const a = (m / 6) * Math.PI * 2;
+          const bar = new THREE.Mesh(mullionBarGeo, wroughtIronMat);
+          bar.position.set(hx + Math.cos(a) * 0.105, hy - 0.015, Math.sin(a) * 0.105);
+          bar.rotation.z = -Math.cos(a) * 0.13;
+          bar.rotation.x = Math.sin(a) * 0.13;
+          lamp.add(bar);
+        }
+
+        const halo = new THREE.Sprite(lanternHaloMat);
+        halo.position.set(hx, hy, 0);
+        halo.scale.set(0.95, 0.95, 1);
+        lamp.add(halo);
+
+        yard.add(lamp);
       }
       // One subtle warm point light per pair of lanterns
-      const pathLight = new THREE.PointLight(0xffb454, 2.6, 11, 1.7);
-      pathLight.position.set(0, 1.8, lz);
+      const pathLight = new THREE.PointLight(0xffb454, 2.8, 12, 1.65);
+      pathLight.position.set(0, 1.95, lz);
       yard.add(pathLight);
     }
 
@@ -1636,7 +1917,6 @@ export class ChaletWorld {
         }
       });
       yard.add(rack);
-      this.registerCameraOccluder(rack);
     } else {
       yard.add(this.buildFallbackSkiRack(0, 0, RACK_Z));
     }
@@ -1710,14 +1990,13 @@ export class ChaletWorld {
     ];
     const trees = this.buildSpruceCluster(yardTreePositions, spruceScene, 0);
     yard.add(trees);
-    if (spruceScene) {
-      for (const tree of trees.children) this.registerCameraOccluder(tree);
-    }
 
-    // Register solid yard colliders for SkiRack, display sled/saucer, chalet exterior walls (enabling 360° walk-around!), and surrounding trees
+    // Register solid yard colliders for SkiRack, snow fort, chalet exterior walls, parked gear, lanterns, and trees
     this.yardBoxColliders = [
       { minX: -2.42, maxX: 2.05, minZ: RACK_Z - 0.38, maxZ: RACK_Z + 0.95 },
       { minX: -7.95, maxX: 7.95, minZ: -6.82, maxZ: 6.95 },
+      // Grinch's packed-snow fort wall in the yard snowball arena
+      { minX: 3.28, maxX: 7.52, minZ: -11.55, maxZ: -10.88 },
     ];
     this.yardCircleColliders = yardTreePositions.map(([tx, tz, sc]) => ({
       x: tx,
@@ -1725,10 +2004,17 @@ export class ChaletWorld {
       radius: 0.65 * sc,
     }));
 
-    for (const x of [-2.23, 2.23]) this.yardCircleColliders.push({ x, z: -8.44, radius: 0.15 });
+    for (const x of [-2.23, 2.23]) this.yardCircleColliders.push({ x, z: -8.44, radius: 0.18 });
     for (const z of lanternZList) {
-      for (const x of [-2.55, 2.55]) this.yardCircleColliders.push({ x, z, radius: 0.09 });
+      for (const x of [-2.55, 2.55]) this.yardCircleColliders.push({ x, z, radius: 0.22 });
     }
+    // Parked display sled & saucer beside SkiRack + both yard snowball piles
+    this.yardCircleColliders.push(
+      { x: -1.96, z: RACK_Z + 0.56, radius: 0.62 },
+      { x: 1.66, z: RACK_Z + 0.34, radius: 0.52 },
+      { x: RUDOLF_SNOWBALL_PILE_POS.x, z: RUDOLF_SNOWBALL_PILE_POS.z, radius: 0.44 },
+      { x: 8.27, z: -12.5, radius: 0.44 },
+    );
     this.group.add(yard);
   }
 
@@ -2148,6 +2434,7 @@ export class ChaletWorld {
     for (const m of [trunks, t1, t2, t3, caps]) {
       m.castShadow = true;
       m.receiveShadow = true;
+      m.frustumCulled = false;
       m.instanceMatrix.needsUpdate = true;
       cluster.add(m);
     }
@@ -2163,18 +2450,23 @@ export class ChaletWorld {
     this.cameraOccluders.push({ object, box: new THREE.Box3().setFromObject(object).expandByScalar(0.12) });
   }
 
-  // Pulling the camera closer cannot clear branches directly above the player.
-  // Hide only the intervening prop and restore it as soon as the view clears.
+  // Only hide thin indoor structural pillars when strictly between camera and Rudolf (never yard trees!).
   public updateCameraOcclusion(camera: THREE.Vector3, player: THREE.Vector3): void {
     const ray = this.sightLine;
     ray.origin.copy(camera);
     ray.direction.copy(player).sub(camera);
-    ray.direction.y += 1.35;
-    const distanceSq = ray.direction.lengthSq();
-    ray.direction.normalize();
+    ray.direction.y += 1.25;
+    const distance = ray.direction.length();
+    if (distance < 0.8) {
+      for (const { object } of this.cameraOccluders) object.visible = true;
+      return;
+    }
+    ray.direction.multiplyScalar(1 / distance);
+    const maxBlockDistSq = Math.max(0, distance - 0.75) ** 2;
     for (const { object, box } of this.cameraOccluders) {
-      object.visible = !box.containsPoint(camera) &&
-        (!ray.intersectBox(box, this.sightHit) || camera.distanceToSquared(this.sightHit) >= distanceSq);
+      const hit = ray.intersectBox(box, this.sightHit);
+      const blocksLine = hit !== null && camera.distanceToSquared(this.sightHit) < maxBlockDistSq;
+      object.visible = !box.containsPoint(camera) && !blocksLine;
     }
   }
 
@@ -2373,6 +2665,22 @@ export class ChaletWorld {
     for (let pass = 0; pass < 3; pass++) {
       for (const box of boxes) ({ x, z } = this.resolveCircleBox(x, z, r, box));
       for (const circle of circles) ({ x, z } = this.resolveCircleObstacle(x, z, r, circle));
+      if (!inChalet) {
+        // Solid collision against live strolling courtyard reindeer, sheep, and Yard Grinch!
+        for (let i = 0; i < this.courtyardAnimals.length; i++) {
+          const a = this.courtyardAnimals[i];
+          const aRadius = (a.kind === 'deer' ? 0.62 : 0.48) * a.baseScale;
+          ({ x, z } = this.resolveCircleObstacle(x, z, r, {
+            x: a.root.position.x,
+            z: a.root.position.z,
+            radius: aRadius,
+          }));
+        }
+        if (this.yardSnowballFight) {
+          const gp = this.yardSnowballFight.getGrinchPosition();
+          ({ x, z } = this.resolveCircleObstacle(x, z, r, { x: gp.x, z: gp.z, radius: 0.48 }));
+        }
+      }
 
       x = clamp(x, bounds.minX, bounds.maxX);
       z = clamp(z, bounds.minZ, bounds.maxZ);
@@ -2551,10 +2859,26 @@ export class ChaletWorld {
       const curZ = a.root.position.z;
 
       let walkBlend = 0;
-      if (!isGrazing) {
+      const aRadius = (a.kind === 'deer' ? 0.62 : 0.48) * a.baseScale;
+      const minPlayerDist = aRadius + WALK_PLAYER_RADIUS + 0.14;
+      const playerNearby =
+        this.hasPlayerPos &&
+        Math.hypot(this.lastPlayerPos.x - curX, this.lastPlayerPos.z - curZ) < minPlayerDist + 0.45;
+      if (!isGrazing && !playerNearby) {
         const moveAlpha = 1 - Math.exp(-safeDt * 2.2);
-        const px = THREE.MathUtils.lerp(curX, nx, moveAlpha);
-        const pz = THREE.MathUtils.lerp(curZ, nz, moveAlpha);
+        let px = THREE.MathUtils.lerp(curX, nx, moveAlpha);
+        let pz = THREE.MathUtils.lerp(curZ, nz, moveAlpha);
+        // Keep strolling animals from walking into Rudolf, chalet walls, or the SkiRack
+        if (this.hasPlayerPos) {
+          ({ x: px, z: pz } = this.resolveCircleObstacle(px, pz, aRadius, {
+            x: this.lastPlayerPos.x,
+            z: this.lastPlayerPos.z,
+            radius: WALK_PLAYER_RADIUS + 0.12,
+          }));
+        }
+        for (const box of this.yardBoxColliders) {
+          ({ x: px, z: pz } = this.resolveCircleBox(px, pz, aRadius, box));
+        }
         const stepDist = Math.hypot(px - curX, pz - curZ);
         const strideRate = a.kind === 'sheep' ? 11.5 : 8.2;
         a.gaitPhase += Math.max(stepDist * strideRate, safeDt * 3.8);

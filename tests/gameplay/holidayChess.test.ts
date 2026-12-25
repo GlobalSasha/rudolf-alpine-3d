@@ -10,10 +10,10 @@ describe('Holiday Chess Emulator (chess.js + js-chess-engine)', () => {
     expect(e4).not.toBeNull();
     expect(game.getSnapshot().turn).toBe('b');
 
-    // Player cannot move while it's Ёлкин's turn
+    // Player cannot move while it's Грумм's turn
     expect(game.playPlayerMove('d2', 'd4')).toBeNull();
 
-    // Ёлкин (Black AI via js-chess-engine) replies with a valid move
+    // Грумм (Black AI via js-chess-engine) replies with a valid move
     const reply = game.playAiMove();
     expect(reply).not.toBeNull();
     expect(reply!.color).toBe('b');

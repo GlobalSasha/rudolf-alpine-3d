@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { LandingEvent, RiderState } from '../../src/core/Contracts';
-import { canGoFullscreen, isIOSDevice, isTouchDevice } from '../../src/core/Device';
+import { canGoFullscreen, isIOSBrowserNotStandalone, isIOSDevice, isTouchDevice } from '../../src/core/Device';
 import { TRACKS } from '../../src/data/tracks';
 import { createInitialRiderState } from '../../src/physics/RiderPhysics';
 import { CameraController, fitDistance, fitFov } from '../../src/player/CameraController';
@@ -164,6 +164,36 @@ describe('touch and fullscreen detection', () => {
     expect(canGoFullscreen(device({}))).toBe(false);
     expect(canGoFullscreen(device({ fullscreen: true, standalone: true }))).toBe(false);
     expect(canGoFullscreen(device({ fullscreen: true, native: true }))).toBe(false);
+  });
+
+  it('detects iPhone/iPad Safari browser mode for the fullscreen guide modal', () => {
+    const iosBrowser = {
+      navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', platform: 'iPhone', maxTouchPoints: 5, standalone: false },
+      matchMedia: () => ({ matches: false }),
+    } as unknown as Window;
+    const iosStandalone = {
+      navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', platform: 'iPhone', maxTouchPoints: 5, standalone: true },
+      matchMedia: () => ({ matches: false }),
+    } as unknown as Window;
+    const iosDisplayMode = {
+      navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', platform: 'iPhone', maxTouchPoints: 5 },
+      matchMedia: (q: string) => ({ matches: q.includes('standalone') }),
+    } as unknown as Window;
+    const iosNative = {
+      navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', platform: 'iPhone', maxTouchPoints: 5 },
+      matchMedia: () => ({ matches: false }),
+      Capacitor: { isNativePlatform: () => true },
+    } as unknown as Window;
+    const desktopChrome = {
+      navigator: { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 0 },
+      matchMedia: () => ({ matches: false }),
+    } as unknown as Window;
+
+    expect(isIOSBrowserNotStandalone(iosBrowser)).toBe(true);
+    expect(isIOSBrowserNotStandalone(iosStandalone)).toBe(false);
+    expect(isIOSBrowserNotStandalone(iosDisplayMode)).toBe(false);
+    expect(isIOSBrowserNotStandalone(iosNative)).toBe(false);
+    expect(isIOSBrowserNotStandalone(desktopChrome)).toBe(false);
   });
 
   it('declares the web-app tags and blocks pull-to-refresh and double-tap zoom', () => {

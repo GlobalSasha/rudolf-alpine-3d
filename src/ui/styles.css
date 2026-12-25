@@ -1407,23 +1407,10 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   background: linear-gradient(90deg, #8bd3ff, #f2b35a);
 }
 
-/* ==================== ASTRO BOT PS5 STYLE GEAR & HERO TRACK SLIDER ==================== */
 .alpine-badge-black {
   background: linear-gradient(135deg, #2e1065, #581c87);
   color: #f5d0fe;
   border: 1px solid rgba(192, 132, 252, 0.55);
-}
-
-.gs-modal {
-  width: min(1160px, calc(100vw - 24px));
-  max-width: 1160px;
-  height: min(680px, calc(100dvh - 24px));
-  max-height: calc(100dvh - 24px);
-  padding: 16px 20px;
-  gap: 12px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
 }
 
 .alpine-modal .alpine-eyebrow {
@@ -1449,769 +1436,10 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   color: #0066cc;
 }
 
-.gs-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-shrink: 0;
-}
-
-.gs-header-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.gs-title {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 900;
-  letter-spacing: -0.025em;
-  color: #0d2244;
-}
-
-.gs-stepper {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.gs-step-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 14px 5px 7px;
-  border-radius: 999px;
-  border: 2px solid #cbe0fb;
-  background: #ffffff;
-  color: #294973;
-  font-size: 13px;
-  font-weight: 800;
-  cursor: pointer;
-  box-shadow: 0 3px 0 #bad3f5;
-  transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease;
-}
-
-.gs-step-pill:hover {
-  border-color: #3ca3ff;
-  background: #f2f8ff;
-}
-
-.gs-step-num {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: #e1eeff;
-  color: #006ce5;
-  font-size: 12px;
-  font-weight: 900;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.gs-step-pill.active {
-  background: linear-gradient(180deg, #28abff 0%, #0070f3 100%);
-  border-color: #0058c7;
-  color: #ffffff;
-  box-shadow: 0 3px 0 #00439b;
-}
-
-.gs-step-pill.active .gs-step-num {
-  background: rgba(255, 255, 255, 0.95);
-  color: #0066dc;
-}
-
-.gs-step-pill.done {
-  background: #eef9f4;
-  border-color: #6ee7b7;
-  color: #046c4e;
-  box-shadow: 0 3px 0 #a7f3d0;
-}
-
-.gs-step-pill.done .gs-step-num {
-  background: #10b981;
-  color: #ffffff;
-}
-
-.gs-step-sep {
-  font-size: 20px;
-  font-weight: 900;
-  color: #7ea8de;
-  line-height: 1;
-}
-
-.gs-trophies {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #fff6d6 0%, #ffe396 100%);
-  border: 1.5px solid #f5b700;
-  box-shadow: 0 2px 0 #d99b00;
-  color: #7c4a00;
-  font-size: 12.5px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-
-.gs-body.gs-wizard-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.gs-step-pane {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.gs-step-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.gs-step-heading {
-  font-size: 13px;
-  font-weight: 800;
-  color: #2f517d;
-}
-
-/* Step 1: Large Swipeable Astro Bot PS5 Gear Slider */
-.gs-gear-slider {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: row;
-  align-items: stretch;
-  gap: 18px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-snap-type: x mandatory;
-  scroll-behavior: smooth;
-  -webkit-overflow-scrolling: touch;
-  padding: 6px 12% 10px;
-  scrollbar-width: none;
-}
-
-.gs-gear-slider::-webkit-scrollbar {
-  display: none;
-}
-
-.gs-gear-slide {
-  flex: 0 0 80%;
-  max-width: 740px;
-  scroll-snap-align: center;
-  scroll-snap-stop: always;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr);
-  grid-template-columns: minmax(210px, 46%) minmax(0, 1fr);
-  gap: 0;
-  border-radius: 26px;
-  border: 2.5px solid #cde2fd;
-  background: #ffffff;
-  color: #0e2240;
-  overflow: hidden;
-  cursor: pointer;
-  opacity: 0.72;
-  transform: scale(0.93) translateZ(0);
-  box-shadow: 0 6px 0 #c2d9f7, 0 12px 28px rgba(10, 42, 96, 0.14);
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.gs-gear-slide:hover {
-  opacity: 0.92;
-  border-color: #4eb2ff;
-}
-
-.gs-gear-slide.selected {
-  opacity: 1;
-  transform: scale(1) translateZ(0);
-  border-color: #0084ff;
-  box-shadow:
-    0 0 0 3px rgba(0, 132, 255, 0.22),
-    0 7px 0 #005cd1,
-    0 18px 36px rgba(0, 96, 214, 0.24);
-}
-
-.gs-gear-visual {
-  position: relative;
-  min-height: 180px;
-  background: linear-gradient(155deg, #1d53a6 0%, #0f2f66 100%);
-  border-right: 2px solid #cde2fd;
-  overflow: hidden;
-}
-
-.gs-gear-slide:not(.selected) .gs-stage-hint,
-.gs-gear-visual:has(canvas) .gs-gear-emblem {
-  display: none;
-}
-
-.gs-gear-emblem {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  color: rgba(235, 246, 255, 0.92);
-  pointer-events: none;
-}
-
-.gs-gear-emblem-icon {
-  font-size: 64px;
-  line-height: 1;
-}
-
-.gs-gear-emblem-name {
-  font-size: 15px;
-  font-weight: 900;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.gs-gear-stage-slot {
-  position: absolute;
-  inset: 0 0 32px;
-  z-index: 2;
-}
-
-.gs-stage {
-  position: absolute;
-  inset: 0;
-  cursor: grab;
-  touch-action: none;
-}
-
-.gs-stage:active {
-  cursor: grabbing;
-}
-
 .gear-3d-canvas {
   width: 100%;
   height: 100%;
   display: block;
-}
-
-.gs-stage-hint {
-  position: absolute;
-  z-index: 3;
-  bottom: 9px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 3px 11px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 800;
-  color: #e8f4ff;
-  background: rgba(11, 32, 68, 0.72);
-  border: 1px solid rgba(162, 214, 255, 0.45);
-  pointer-events: none;
-  white-space: nowrap;
-}
-
-.gs-gear-details {
-  padding: 18px 20px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 11px;
-  min-width: 0;
-  background: #ffffff;
-}
-
-.gs-gear-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.gs-gear-card-title {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 900;
-  letter-spacing: -0.025em;
-  color: #0d2244;
-}
-
-.gs-gear-card-desc {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.42;
-  color: #425e84;
-  font-weight: 600;
-}
-
-.gs-traits-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 9px 14px;
-}
-
-.gs-trait {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.gs-trait-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  font-size: 12px;
-  color: #2f517d;
-  font-weight: 800;
-}
-
-.gs-trait-val {
-  color: #0070d1;
-  font-variant-numeric: tabular-nums;
-}
-
-.gs-gear-details .alpine-trait-bar {
-  height: 9px;
-  background: #dcebff;
-  border-radius: 999px;
-}
-
-.gs-gear-details .alpine-trait-fill {
-  background: linear-gradient(90deg, #0078ff, #26c6ff);
-}
-
-.gs-gear-trick-pill {
-  align-self: flex-start;
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: #eef6ff;
-  border: 1.5px solid #c5dffb;
-  color: #0b4f9c;
-  font-size: 12px;
-  font-weight: 800;
-}
-
-/* Right Pane: Astro Bot Hero Track Slider */
-.gs-tracks-pane {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  min-height: 0;
-  min-width: 0;
-}
-
-.gs-tracks-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-
-.gs-diff-tabs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.gs-diff-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 2px solid #cbe0fb;
-  background: #ffffff;
-  color: #1a3761;
-  font-size: 11.5px;
-  font-weight: 800;
-  cursor: pointer;
-  box-shadow: 0 2px 0 #bdd5f6;
-  transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease;
-}
-
-.gs-diff-tab .alpine-diff-dot {
-  width: 8px;
-  height: 8px;
-  margin-right: 4px;
-}
-
-.gs-diff-tab:hover {
-  border-color: #38a3ff;
-  background: #f0f7ff;
-}
-
-.gs-diff-tab.active {
-  background: linear-gradient(180deg, #25a8ff 0%, #0070f3 100%);
-  border-color: #0058c7;
-  color: #ffffff;
-  box-shadow: 0 2px 0 #00439b;
-}
-
-.gs-slide-counter {
-  padding: 4px 11px;
-  border-radius: 999px;
-  background: #ffffff;
-  border: 2px solid #cbe0fb;
-  color: #0066cc;
-  font-size: 12px;
-  font-weight: 900;
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-.gs-slider-shell {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  align-items: stretch;
-}
-
-.gs-slider-arrow {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 6;
-  width: 42px;
-  height: 42px;
-  border-radius: 50%;
-  border: 2px solid #ffffff;
-  background: linear-gradient(180deg, #ffffff 0%, #e7f2ff 100%);
-  color: #006ce5;
-  font-size: 28px;
-  line-height: 1;
-  font-weight: 900;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  box-shadow: 0 4px 0 #a8c9f5, 0 8px 18px rgba(8, 36, 86, 0.24);
-  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), background 0.14s ease;
-  padding: 0 0 2px;
-}
-
-.gs-slider-arrow.prev {
-  left: 6px;
-}
-
-.gs-slider-arrow.next {
-  right: 6px;
-}
-
-.gs-slider-arrow:hover {
-  background: linear-gradient(180deg, #28abff 0%, #0070f3 100%);
-  color: #ffffff;
-  border-color: #ffffff;
-  box-shadow: 0 4px 0 #0047a3, 0 10px 20px rgba(0, 112, 243, 0.35);
-}
-
-.gs-slider-arrow:active {
-  transform: translateY(calc(-50% + 2px));
-}
-
-.gs-track-grid.gs-track-slider {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: row;
-  align-items: stretch;
-  gap: 14px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-snap-type: x mandatory;
-  scroll-behavior: smooth;
-  -webkit-overflow-scrolling: touch;
-  padding: 6px 13% 10px;
-  scrollbar-width: none;
-}
-
-.gs-track-grid.gs-track-slider::-webkit-scrollbar {
-  display: none;
-}
-
-.gs-track-card {
-  align-self: center;
-  flex: 0 0 86%;
-  max-width: 520px;
-  scroll-snap-align: center;
-  scroll-snap-stop: always;
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  border-radius: 22px;
-  border: 2.5px solid #cde2fd;
-  background: #ffffff;
-  color: #0e2240;
-  text-align: left;
-  cursor: pointer;
-  overflow: hidden;
-  opacity: 0.72;
-  transform: scale(0.93) translateZ(0);
-  box-shadow: 0 5px 0 #c2d9f7, 0 10px 24px rgba(10, 42, 96, 0.14);
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.gs-track-card:hover {
-  opacity: 0.92;
-  border-color: #4eb2ff;
-}
-
-.gs-track-card.selected {
-  opacity: 1;
-  transform: scale(1) translateZ(0);
-  border-color: #0084ff;
-  box-shadow:
-    0 0 0 3px rgba(0, 132, 255, 0.22),
-    0 6px 0 #005cd1,
-    0 16px 32px rgba(0, 96, 214, 0.24);
-}
-
-.gs-track-card.selected[data-difficulty='Black'] {
-  border-color: #9333ea;
-  box-shadow:
-    0 0 0 3px rgba(147, 51, 234, 0.24),
-    0 6px 0 #6b21a8,
-    0 16px 32px rgba(107, 33, 168, 0.28);
-}
-
-.gs-track-hero {
-  position: relative;
-  aspect-ratio: 7 / 3;
-  flex: 0 0 auto;
-  width: 100%;
-  overflow: hidden;
-  background: #174c94;
-}
-
-.gs-track-cover {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  pointer-events: none;
-}
-
-.gs-route-badge {
-  position: absolute;
-  right: 3%;
-  bottom: 7%;
-  width: min(29%, 128px);
-  aspect-ratio: 280 / 114;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #082647de, #15538bba);
-  border: 1px solid #ffffffa6;
-  box-shadow: 0 3px 9px #0e224044, inset 0 1px #ffffff42;
-  pointer-events: none;
-}
-
-.gs-track-svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
-.gs-hero-badges {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  right: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  pointer-events: none;
-}
-
-.gs-diff-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 11px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
-  color: #0e2240;
-  font-size: 11.5px;
-  font-weight: 900;
-  box-shadow: 0 3px 8px rgba(8, 28, 66, 0.22);
-}
-
-.gs-diff-pill.diff-black {
-  background: linear-gradient(135deg, #1e1038, #3b0764);
-  color: #f3e8ff;
-  border: 1px solid rgba(216, 180, 254, 0.65);
-}
-
-.gs-hero-right-badges {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.gs-track-medal {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.95);
-  font-size: 16px;
-  box-shadow: 0 3px 8px rgba(8, 28, 66, 0.22);
-}
-
-.gs-track-rec {
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #fff4cc, #ffd966);
-  color: #6e3f00;
-  font-size: 11.5px;
-  font-weight: 900;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  box-shadow: 0 3px 8px rgba(8, 28, 66, 0.2);
-}
-
-.gs-track-info {
-  flex: 0 0 auto;
-  padding: 12px 15px 13px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  background: #ffffff;
-}
-
-.gs-track-top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.gs-track-name {
-  font-size: 18px;
-  font-weight: 900;
-  letter-spacing: -0.02em;
-  color: #0d2244;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.gs-track-loc {
-  font-size: 12px;
-  font-weight: 700;
-  color: #0070d1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.gs-track-sub {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.35;
-  color: #466185;
-  font-weight: 600;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.gs-track-metrics {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 3px;
-  font-variant-numeric: tabular-nums;
-}
-
-.gs-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  background: #eaf3ff;
-  border: 1px solid #cce2fd;
-  color: #163766;
-  font-size: 11.5px;
-  font-weight: 800;
-}
-
-.gs-chip-tunnel {
-  background: #fff4d6;
-  border-color: #f6c744;
-  color: #7c4a00;
-}
-
-.gs-slider-dots {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  flex-shrink: 0;
-  padding: 2px 0;
-}
-
-.gs-dot {
-  width: 8px;
-  height: 8px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: #b5d1f5;
-  cursor: pointer;
-  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.2s ease;
-}
-
-.gs-dot.active {
-  width: 24px;
-  background: #0084ff;
-}
-
-.gs-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-top: 8px;
-  border-top: 2px solid rgba(168, 204, 248, 0.55);
-  flex-shrink: 0;
-}
-
-.gs-summary {
-  font-size: 13.5px;
-  font-weight: 800;
-  color: #163661;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.gs-footer-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
 }
 
 .alpine-modal .alpine-btn-secondary {
@@ -2242,281 +1470,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 .alpine-modal .alpine-btn-primary:active {
   transform: translateY(2px);
   box-shadow: 0 2px 0 #00439b;
-}
-
-/* Landscape phones (short height, wide screen): spacious full-width 2-step Astro Bot sliders! */
-@media (max-height: 520px) and (orientation: landscape) {
-  .gs-modal {
-    width: calc(100vw - 12px);
-    height: calc(100dvh - 10px);
-    max-height: calc(100dvh - 10px);
-    padding: 8px 12px;
-    gap: 6px;
-    border-radius: 20px;
-  }
-
-  .gs-step-pill {
-    padding: 3px 11px 3px 5px;
-    font-size: 11.5px;
-  }
-
-  .gs-step-num {
-    width: 19px;
-    height: 19px;
-    font-size: 11px;
-  }
-
-  .gs-trophies {
-    padding: 2px 9px;
-    font-size: 11px;
-  }
-
-  .gs-step-bar {
-    gap: 6px;
-  }
-
-  .gs-step-heading {
-    font-size: 11.5px;
-  }
-
-  .gs-gear-slider {
-    padding: 3px 9% 6px;
-    gap: 12px;
-  }
-
-  .gs-gear-slide {
-    flex: 0 0 84%;
-    grid-template-columns: minmax(175px, 42%) minmax(0, 1fr);
-    border-radius: 18px;
-  }
-
-  .gs-gear-visual {
-    min-height: 120px;
-  }
-
-  .gs-stage-hint {
-    bottom: 6px;
-    padding: 2px 8px;
-    font-size: 9.5px;
-  }
-
-  .gs-gear-details {
-    padding: 10px 14px;
-    gap: 6px;
-  }
-
-  .gs-gear-card-title {
-    font-size: 17px;
-  }
-
-  .gs-gear-card-desc {
-    font-size: 11px;
-    line-height: 1.3;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-
-  .gs-traits-grid {
-    gap: 5px 10px;
-  }
-
-  .gs-trait-head {
-    font-size: 10.5px;
-  }
-
-  .gs-gear-details .alpine-trait-bar {
-    height: 7px;
-  }
-
-  .gs-gear-trick-pill {
-    padding: 3px 9px;
-    font-size: 10.5px;
-  }
-
-  .gs-diff-tab {
-    padding: 3px 9px;
-    font-size: 10.5px;
-  }
-
-  .gs-slide-counter {
-    padding: 2px 8px;
-    font-size: 10.5px;
-  }
-
-  .gs-slider-arrow {
-    width: 34px;
-    height: 34px;
-    font-size: 22px;
-  }
-
-  .gs-track-grid.gs-track-slider {
-    padding: 3px 12% 6px;
-    gap: 12px;
-  }
-
-  .gs-track-grid.gs-track-slider {
-    --cover-width: min(74%, 520px, 112dvh);
-  }
-
-  .gs-track-card:first-child { margin-left: calc((100% - var(--cover-width)) / 2); }
-  .gs-track-card:last-child { margin-right: calc((100% - var(--cover-width)) / 2); }
-
-  .gs-track-card {
-    flex: 0 0 var(--cover-width);
-    border-radius: 18px;
-  }
-
-  .gs-track-metrics {
-    flex-wrap: nowrap;
-    gap: 4px;
-  }
-
-  .gs-track-metrics .gs-chip-detail {
-    display: none;
-  }
-
-  .gs-route-badge {
-    width: min(26%, 27dvh);
-    border-radius: 9px;
-  }
-
-  .gs-hero-badges {
-    top: 7px;
-    left: 9px;
-    right: 9px;
-  }
-
-  .gs-diff-pill {
-    padding: 2px 9px;
-    font-size: 10.5px;
-  }
-
-  .gs-track-info {
-    padding: 8px 13px 9px;
-    gap: 3px;
-  }
-
-  .gs-track-name {
-    font-size: 16px;
-  }
-
-  .gs-track-loc {
-    font-size: 11px;
-  }
-
-  .gs-track-sub {
-    display: none;
-  }
-
-  .gs-chip {
-    padding: 3px 8px;
-    font-size: 10.5px;
-  }
-
-  .gs-footer {
-    padding-top: 5px;
-  }
-
-  .gs-summary {
-    font-size: 11.5px;
-  }
-
-  .gs-footer .alpine-btn {
-    padding: 6px 15px;
-    min-height: 34px;
-    font-size: 12px;
-  }
-}
-
-@media (max-height: 400px) and (orientation: landscape) {
-  .gs-gear-stage-slot { bottom: 25px; }
-  .gs-gear-details { padding: 6px 9px; gap: 3px; }
-  .gs-gear-card-desc { font-size: 10px; line-height: 1.15; display: block; overflow: visible; }
-  .gs-trait { gap: 2px; }
-  .gs-gear-trick-pill { padding: 2px 6px; font-size: 10px; }
-  .gs-gear-card-title { font-size: 15px; }
-  .gs-gear-head { gap: 3px; }
-  .gs-gear-head .alpine-badge { font-size: 9px; padding: 2px 5px; }
-  .gs-traits-grid { gap: 3px 7px; }
-  .gs-tracks-pane { gap: 4px; }
-  .gs-tracks-pane .gs-slider-shell { container-type: size; }
-  .gs-track-info { padding: 5px 9px 6px; gap: 1px; }
-  .gs-track-loc { display: none; }
-  .gs-track-metrics { margin-top: 1px; }
-  .gs-track-metrics .gs-chip { padding: 2px 6px; font-size: 10px; }
-  .gs-track-grid.gs-track-slider { --cover-width: min(74%, max(240px, (100cqh - 69px) * 7 / 3)); }
-  .gs-hero-badges { top: 4px; left: 5px; right: 5px; }
-  .gs-diff-pill { font-size: 9px; padding: 2px 6px; }
-  .gs-route-badge { bottom: 5px; right: 5px; }
-}
-
-/* Promote modal sub-layers on touch/Android WebView to keep sliders silky smooth */
-@media (pointer: coarse) {
-  .gs-modal,
-  .gs-header,
-  .gs-step-pane,
-  .gs-tracks-bar,
-  .gs-slider-shell,
-  .gs-footer {
-    transform: translateZ(0);
-  }
-}
-
-/* Tablet portrait & narrow vertical screens: clean single-screen stacked cards */
-@media (max-width: 920px) and (orientation: portrait) {
-  .gs-modal {
-    width: calc(100vw - 14px);
-    height: calc(100dvh - 14px);
-    max-height: calc(100dvh - 14px);
-    padding: 10px 12px;
-    gap: 8px;
-  }
-
-  .gs-gear-slide {
-    flex: 0 0 88%;
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(150px, 44%) minmax(0, 1fr);
-  }
-
-  .gs-gear-visual {
-    border-right: none;
-    border-bottom: 2px solid #cde2fd;
-  }
-
-  .gs-gear-details {
-    padding: 12px 14px;
-    gap: 8px;
-  }
-
-  .gs-track-card {
-    flex: 0 0 88%;
-  }
-
-  .gs-summary {
-    display: none;
-  }
-
-  .gs-footer-actions {
-    width: 100%;
-    justify-content: stretch;
-  }
-
-  .gs-footer-actions .alpine-btn {
-    flex: 1;
-    min-height: 42px;
-  }
-}
-
-@media (max-width: 560px) {
-  .gs-title {
-    font-size: 17px;
-  }
-
-  .gs-header-left .alpine-eyebrow {
-    display: none;
-  }
 }
 
 /* Tracks selector */
@@ -2811,14 +1764,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 }
 
 /* ==================== MEDALS ==================== */
-.gs-track-medal {
-  flex-shrink: 0;
-}
-
-.gs-track-medal + .gs-track-rec {
-  margin-left: 4px;
-}
-
 .alpine-finish-medal {
   font-size: 15px;
   font-weight: 800;
@@ -3038,7 +1983,7 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 
 /* Keep run controls visible while only the leaderboard entries scroll. */
 @media (max-width: 640px), (max-height: 620px) {
-  .alpine-modal-backdrop:not([data-role="gear-modal"]) { padding: 10px; }
+  .alpine-modal-backdrop:not([data-role="gear-modal"], [data-role="ios-fs-modal"]) { padding: 10px; }
   .alpine-modal:not(.gs-modal) {
     max-height: calc(100dvh - 22px);
     padding: 12px 14px 16px;
@@ -3268,33 +2213,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
     font-size: 15px;
     padding: 5px 11px;
   }
-
-  /* Gear card: use the width, keep the arrows off the text */
-  .gs-gear-slider {
-    padding-inline: 5%;
-  }
-
-  .gs-gear-slide {
-    flex-basis: 94%;
-  }
-
-  .gs-gear-step .gs-slider-arrow {
-    top: 24%;
-  }
-
-  .gs-trait-head {
-    font-size: 11.5px;
-  }
-}
-
-@media (max-width: 560px) and (max-height: 720px) and (orientation: portrait) {
-  .gs-gear-slide {
-    grid-template-rows: minmax(110px, 38%) minmax(0, 1fr);
-  }
-
-  .gs-gear-card-desc {
-    display: none;
-  }
 }
 
 @media (max-width: 359px) {
@@ -3309,20 +2227,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 
   .alpine-touch-btn {
     width: 72px;
-  }
-
-  .gs-stepper {
-    gap: 4px;
-  }
-
-  .gs-step-pill {
-    padding: 4px 9px 4px 5px;
-    font-size: 11px;
-  }
-
-  .gs-gear-details {
-    gap: 5px;
-    padding-block: 8px;
   }
 }
 
@@ -3503,14 +2407,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
     inset 0 3px 0 rgba(255, 224, 230, 0.55),
     0 5px 0 #881337,
     0 12px 24px rgba(10, 24, 58, 0.36);
-}
-
-.toy-ribbon-sm {
-  font-size: 20px;
-  padding: 6px 26px 8px;
-  border-radius: 18px;
-  align-self: center;
-  margin-bottom: 2px;
 }
 
 /* Shared chunky glossy 3D toy buttons */
@@ -4042,319 +2938,891 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 .toy-pause-settings-btn::-webkit-details-marker { display: none; }
 .toy-pause-settings[open] .alpine-settings { margin-top: 10px; }
 
-/* ==================== 3. JOYFUL GEAR & TRACK WIZARD ==================== */
-[data-role="gear-modal"] {
+/* ==================== 3. SKI-RACK WIZARD: MODE, GEAR, TRACK ====================
+   Raised means pressable, flat means information.
+   Blue is neutral, gold is the current choice, green moves you forward.
+   Cards on all three steps share one anatomy: an alpine stage and a cream panel. */
+[data-role="gear-modal"],
+[data-role="ios-fs-modal"] {
+  --rim: 16px;
+  inset: 0 0 auto;
+  height: 100%;
+  height: 100dvh;
+  padding:
+    max(var(--rim), env(safe-area-inset-top)) max(var(--rim), env(safe-area-inset-right))
+    max(var(--rim), env(safe-area-inset-bottom)) max(var(--rim), env(safe-area-inset-left));
   background: radial-gradient(75% 70% at 50% 42%, rgba(22, 54, 108, 0.54) 0%, rgba(7, 18, 42, 0.84) 100%);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
 }
 
 .alpine-modal.gs-modal {
-  background: linear-gradient(170deg, rgba(16, 44, 92, 0.88) 0%, rgba(10, 28, 64, 0.94) 100%);
-  border: 3px solid rgba(188, 228, 255, 0.65);
-  border-radius: 32px;
-  box-shadow:
-    inset 0 2px 0 rgba(255, 255, 255, 0.35),
-    0 12px 0 rgba(6, 18, 44, 0.7),
-    0 30px 80px rgba(3, 10, 28, 0.72);
-  color: #f3f9ff;
-}
-
-.gs-modal .gs-header {
-  border-bottom: 1px solid rgba(168, 214, 255, 0.2);
-}
-
-.gs-modal .gs-step-pill {
-  border: 2.5px solid rgba(255, 255, 255, 0.85);
-  background: linear-gradient(180deg, #dff2ff 0%, #a9d6fa 100%);
-  color: #103a75;
-  box-shadow: 0 4px 0 #2660a8;
-  font-weight: 900;
-  transition: transform 140ms var(--toy-ease-out), box-shadow 140ms var(--toy-ease-out);
-}
-
-.gs-modal .gs-step-pill.active {
-  background: linear-gradient(180deg, #ffe37b 0%, #f59e0b 65%, #d97706 100%);
-  color: #5b2400;
-  border-color: #ffffff;
-  box-shadow: inset 0 2px 0 rgba(255, 252, 224, 0.75), 0 4px 0 #9a3412, 0 0 22px rgba(251, 191, 36, 0.42);
-}
-
-.gs-modal .gs-step-pill.done {
-  background: linear-gradient(180deg, #52e57e 0%, #16a34a 100%);
-  color: #ffffff;
-  border-color: #ffffff;
-  box-shadow: 0 4px 0 #14532d;
-}
-
-.gs-modal .gs-trophies {
-  background: linear-gradient(180deg, #ffe799 0%, #f59e0b 100%);
-  border: 2.5px solid #ffffff;
-  color: #5c2400;
-  box-shadow: 0 4px 0 #9a3412;
-  font-weight: 900;
-}
-
-.gs-modal .gs-step-heading,
-.gs-modal .gs-slide-counter,
-.gs-modal .gs-summary {
-  color: #d8ecff;
-}
-
-.gs-modal .gs-slide-counter {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(186, 224, 255, 0.35);
-}
-
-.gs-modal .gs-diff-tab {
-  border: 2px solid rgba(255, 255, 255, 0.72);
-  background: linear-gradient(180deg, #fffdf7 0%, #f4e8d1 100%);
-  color: #163b70;
-  box-shadow: 0 3px 0 #8a7350;
-  font-weight: 900;
-}
-
-.gs-modal .gs-diff-tab.active {
-  background: linear-gradient(180deg, #5fd0ff 0%, #0284c7 100%);
-  color: #ffffff;
-  border-color: #ffffff;
-  box-shadow: 0 3px 0 #0c4a6e, 0 0 16px rgba(56, 189, 248, 0.45);
-}
-
-/* Snow-capped Gear Showcase Card */
-.gs-gear-slide {
-  position: relative;
-  border-radius: 28px;
-  border: 4px solid #ffffff;
-  background: var(--toy-cream);
-  box-shadow: 0 8px 0 #2660a8, 0 18px 40px rgba(3, 12, 32, 0.45);
+  --ctl: 40px;
+  --line: rgba(190, 226, 255, 0.2);
+  --lip: #081c44;
+  --gold: linear-gradient(180deg, #ffeb9e 0%, #fabb3c 64%, #eda01a 100%);
+  --gold-lip: #8a4f07;
+  --gold-ink: #472300;
+  --ink: #12315f;
+  --ink-soft: #47628a;
+  width: min(1120px, 100%);
+  max-width: none;
+  height: min(720px, 100%);
+  max-height: none;
+  gap: 14px;
+  padding: 16px 20px;
   overflow: hidden;
-  transition: transform 240ms var(--toy-ease-out), opacity 220ms ease, box-shadow 220ms ease;
+  border: 2px solid rgba(190, 226, 255, 0.55);
+  border-radius: 28px;
+  background: linear-gradient(170deg, rgba(20, 54, 112, 0.94) 0%, rgba(9, 26, 61, 0.97) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 28px 70px rgba(3, 10, 28, 0.66);
+  color: #eaf5ff;
 }
 
-.gs-gear-slide.selected {
-  border: 5px solid #96d5ff;
-  outline: 3px solid #ffffff;
-  box-shadow: 0 10px 0 #1f559c, 0 22px 54px rgba(3, 12, 32, 0.58), 0 0 32px rgba(120, 208, 255, 0.35);
-}
-
-.gs-gear-slide:not(.selected) {
-  background: linear-gradient(180deg, #f5faff 0%, #dfeeff 100%);
-  opacity: 0.92;
-  transform: scale(0.9);
-}
-
-.gs-gear-slide:not(.selected) .gs-gear-visual {
-  background: transparent;
-}
-
-.gs-gear-slide:not(.selected) .gs-gear-emblem {
+.gs-header,
+.gs-footer {
   display: flex;
-  flex-direction: column;
+  flex: none;
   align-items: center;
-  gap: 8px;
-  color: var(--toy-ink);
-}
-
-.gs-gear-emblem-art {
-  display: inline-flex;
-  filter: drop-shadow(0 6px 10px rgba(16, 48, 98, 0.2));
-}
-
-.gs-gear-emblem-name {
-  font-size: 16px;
-  font-weight: 900;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--toy-ink);
-}
-
-.toy-holly-tl,
-.toy-holly-tr {
-  position: absolute;
-  top: 4px;
-  z-index: 6;
-  pointer-events: none;
-  display: none;
-}
-
-.gs-gear-slide.selected .toy-holly-tl { display: block; left: 4px; }
-.gs-gear-slide.selected .toy-holly-tr { display: block; right: 4px; transform: scaleX(-1); }
-
-/* Glowing blue spotlight stage behind transparent 3D turntable */
-.gs-gear-slide.selected .gs-gear-visual {
-  background:
-    radial-gradient(64% 58% at 50% 42%, rgba(92, 198, 255, 0.45) 0%, rgba(25, 76, 148, 0.85) 56%, #0c2654 100%);
-  border-right: 3px solid #ffffff;
-}
-
-.gs-gear-slide.selected .gs-stage-hint {
-  background: linear-gradient(180deg, #5fd0ff 0%, #0284c7 100%);
-  border: 2.5px solid #ffffff;
-  color: #ffffff;
-  font-weight: 900;
-  box-shadow: 0 3px 0 #0c4a6e;
-}
-
-.gs-gear-details {
-  background: var(--toy-cream);
-  color: var(--toy-ink);
-  justify-content: center;
   gap: 10px;
 }
 
-.gs-gear-tagline {
-  margin: 0;
-  text-align: center;
+.gs-header {
+  padding-bottom: 13px;
+  border-bottom: 1px solid var(--line);
+}
+
+.gs-footer {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* One control for the whole wizard: steps, filters, arrows, close, back and next */
+.gs-btn {
+  --face: linear-gradient(180deg, #4079cb 0%, #1f4e99 100%);
+  --edge: var(--lip);
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: var(--ctl);
+  padding: 0 16px;
+  border: 2px solid rgba(214, 236, 255, 0.55);
+  border-radius: 999px;
+  background: var(--face) border-box;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 3px 0 var(--edge);
+  color: #f3f9ff;
+  font: 800 14px/1 var(--alpine-font);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 110ms var(--toy-ease-out), box-shadow 110ms var(--toy-ease-out), filter 140ms ease;
+}
+
+.gs-btn:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 0 var(--edge);
+}
+
+.gs-btn.active {
+  --face: var(--gold);
+  --edge: var(--gold-lip);
+  border-color: #fff6d8;
+  color: var(--gold-ink);
+}
+
+.gs-btn.done {
+  --face: linear-gradient(180deg, #35a56a 0%, #166a40 100%);
+  --edge: #0a3a22;
+  border-color: rgba(190, 255, 218, 0.6);
+}
+
+.gs-next {
+  --face: linear-gradient(180deg, #37c968 0%, #0f8a3d 48%, #0b7031 100%);
+  --edge: #0a4220;
+  padding-inline: 22px;
+  border-color: #ffffff;
   font-size: 15px;
-  font-weight: 800;
-  color: #4f3a1d;
+  text-shadow: 0 1px 0 rgba(6, 62, 27, 0.7);
 }
 
-.toy-star-traits {
-  display: grid;
+.gs-next:disabled {
+  opacity: 0.72;
+  cursor: progress;
+}
+
+.gs-round {
+  width: var(--ctl);
+  padding: 0;
+  font-size: 16px;
+}
+
+.gs-modal :focus-visible {
+  outline: 3px solid #8fe9ff;
+  outline-offset: 2px;
+}
+
+.gs-modal .alpine-diff-dot {
+  margin: 0;
+}
+
+.gs-stepper {
+  display: flex;
+  align-items: center;
   gap: 8px;
-  margin: 4px 0;
+  min-width: 0;
+  margin-right: auto;
 }
 
-.toy-star-row {
+.gs-step-pill {
+  padding: 0 15px 0 7px;
+}
+
+.gs-step-num {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(6, 22, 56, 0.42);
+  font-size: 13px;
+}
+
+.gs-step-pill.active .gs-step-num {
+  background: rgba(255, 255, 255, 0.84);
+}
+
+.gs-step-pill.done .gs-step-num {
+  background: #ffffff;
+  color: #12693d;
+}
+
+.gs-step-label {
+  overflow: hidden;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+}
+
+.gs-step-sep {
+  color: #8fb8e8;
+  font: 800 20px/1 var(--alpine-font);
+}
+
+.gs-trophies {
+  flex: none;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffe08a;
+  font: 800 13.5px/1.2 var(--alpine-font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gs-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+/* Set for steps taken by hand. From the keyboard they switch at once. */
+.gs-animated .gs-pane {
+  animation: gsPaneIn 180ms var(--toy-ease-out);
+}
+
+@keyframes gsPaneIn {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+.gs-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.gs-heading {
+  margin: 0;
+  font: 800 18px/1.3 var(--alpine-font);
+}
+
+.gs-counter {
+  flex: none;
+  color: #a9cdf2;
+  font: 800 14px/1 var(--alpine-font);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The padding leaves room for button lips and focus rings inside the scroller */
+.gs-filters {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  margin: -5px -5px -8px;
+  padding: 5px 5px 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.gs-filters::-webkit-scrollbar,
+.gs-slider::-webkit-scrollbar {
+  display: none;
+}
+
+/* Cards take their sizes from this box, so every screen gets the same composition */
+.gs-shell {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  container: gs-shell / size;
+}
+
+.gs-modes,
+.gs-slider {
+  position: absolute;
+  inset: 0;
+  padding: 6px 0 14px;
+}
+
+.gs-modes {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / repeat(2, minmax(0, 1fr));
+  column-gap: 18px;
+  padding-inline: 6px;
+}
+
+.gs-slider {
+  --slide: min(100cqw - 2 * clamp(20px, 6cqw, 62px), 720px);
+  --slide-gap: 16px;
+  display: flex;
+  gap: var(--slide-gap);
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+
+/* Spacers let the first and the last slide reach the middle */
+.gs-slider::before,
+.gs-slider::after {
+  content: '';
+  flex: 0 0 calc((100cqw - var(--slide)) / 2 - var(--slide-gap));
+}
+
+.gs-arrow {
+  position: absolute;
+  z-index: 1;
+  top: calc(50% - var(--ctl) / 2 - 4px);
+  padding-bottom: 3px;
+  font-size: 24px;
+}
+
+.gs-arrow.prev { left: 0; }
+.gs-arrow.next { right: 0; }
+
+/* ---- The card ---- */
+.gs-card {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  overflow: hidden;
+  border: 3px solid rgba(255, 255, 255, 0.94);
+  border-radius: 22px;
+  background: #fff8ea;
+  box-shadow: 0 5px 0 var(--lip), 0 14px 26px rgba(3, 12, 32, 0.34);
+  color: var(--ink);
+  cursor: pointer;
+  transition: transform 180ms var(--toy-ease-out), opacity 180ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.gs-card.selected {
+  border-color: #ffc94a;
+  box-shadow: 0 5px 0 var(--gold-lip), 0 16px 30px rgba(3, 12, 32, 0.46);
+}
+
+.gs-mode {
+  grid-row: 1 / span 2;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+/* Both stages end on the same line, whichever panel is taller */
+@supports (grid-template-rows: subgrid) {
+  .gs-mode { grid-template-rows: subgrid; }
+}
+
+.gs-mode:not(.selected) { opacity: 0.82; }
+.gs-mode:active { transform: translateY(2px); }
+
+.gs-slide {
+  flex: 0 0 var(--slide);
+  grid-template: minmax(0, 1fr) / 46% minmax(0, 1fr);
+  opacity: 0.78;
+  transform: scale(0.93);
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+}
+
+.gs-slide.selected {
+  opacity: 1;
+  transform: none;
+}
+
+.gs-track-slider {
+  --slide: min(100cqw - 2 * clamp(20px, 6cqw, 62px), 800px);
+}
+
+.gs-track-slider .gs-slide {
+  grid-template-columns: 58% minmax(0, 1fr);
+}
+
+/* The alpine stage: stars, a pool of light, snow underfoot */
+.gs-visual {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(58% 24% at 16% 104%, #eaf5ff 97%, transparent),
+    radial-gradient(76% 22% at 82% 107%, #c9e2fa 97%, transparent),
+    radial-gradient(56% 48% at 50% 58%, rgba(120, 204, 255, 0.5), transparent),
+    radial-gradient(1.6px 1.6px at 12% 16%, #ffffff, transparent),
+    radial-gradient(1.2px 1.2px at 27% 33%, #d7ecff, transparent),
+    radial-gradient(1.4px 1.4px at 41% 11%, #ffffff, transparent),
+    radial-gradient(1.2px 1.2px at 63% 22%, #d7ecff, transparent),
+    radial-gradient(1.7px 1.7px at 78% 12%, #ffffff, transparent),
+    radial-gradient(1.2px 1.2px at 90% 34%, #d7ecff, transparent),
+    linear-gradient(180deg, #0b2050 0%, #164589 58%, #2f78c8 100%);
+}
+
+.gs-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: clamp(5px, 2.1cqh, 12px);
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(8px, 3.4cqh, 20px) clamp(12px, 2cqw, 22px);
+  overflow: hidden;
+  background: linear-gradient(180deg, #fffdf8 0%, #fdf0d8 100%);
+}
+
+.gs-title {
+  margin: 0;
+  font: 900 clamp(16px, min(5.6cqh, 3cqw + 8px), 27px)/1.12 var(--alpine-font);
+  letter-spacing: -0.01em;
+}
+
+.gs-text {
+  margin: 0;
+  color: var(--ink-soft);
+  font: 600 clamp(12px, min(3.1cqh, 1.4cqw + 8px), 15px)/1.36 var(--alpine-font);
+}
+
+.gs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gs-chip {
+  padding: clamp(4px, 1.1cqh, 7px) clamp(8px, 1.1cqw, 12px);
+  border-radius: 999px;
+  background: #dfecfb;
+  color: #1b3f74;
+  font: 800 clamp(11px, min(2.7cqh, 1cqw + 8px), 13px)/1.1 var(--alpine-font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---- Step 1: mode ---- */
+.gs-mode .gs-panel {
+  justify-content: flex-start;
+}
+
+.gs-mode-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: clamp(4px, 2cqh, 14px);
+}
+
+.gs-mode-art text {
+  font: 900 58px/1 var(--alpine-font);
+}
+
+.gs-check {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 2px solid #fff6d8;
+  border-radius: 50%;
+  background: var(--gold) border-box;
+  color: var(--gold-ink);
+  font: 900 16px/1 var(--alpine-font);
+}
+
+.gs-card.selected .gs-check { display: grid; }
+
+/* ---- Step 2: gear ---- */
+.gs-gear-stage-slot {
+  position: absolute;
+  inset: 0 0 clamp(20px, 7cqh, 34px);
+}
+
+.gs-gear-thumb,
+.gs-track-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.gs-gear-thumb { object-fit: contain; }
+.gs-track-cover { object-fit: cover; }
+
+.gs-stage {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.gs-stage:active { cursor: grabbing; }
+
+/* The live canvas is transparent, so the still behind it steps aside */
+.gs-stage + .gs-gear-thumb { visibility: hidden; }
+
+.gs-stage-hint {
+  position: absolute;
+  bottom: clamp(5px, 1.8cqh, 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(6, 22, 56, 0.66);
+  color: #d9ecff;
+  font: 700 11px/1.2 var(--alpine-font);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.gs-slide:not(.selected) .gs-stage-hint { display: none; }
+
+.gs-lead {
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.gs-more { display: none; }
+
+.gs-traits {
+  display: grid;
+  gap: clamp(3px, 1.3cqh, 7px);
+}
+
+.gs-trait {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 5px 12px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.68);
-  border: 1.5px solid rgba(196, 168, 122, 0.32);
+  padding: clamp(2px, 1.5cqh, 8px) 12px;
+  border-radius: 12px;
+  background: rgba(18, 49, 95, 0.06);
+  font: 800 clamp(12px, 3.2cqh, 15px)/1.2 var(--alpine-font);
 }
 
-.toy-star-label {
-  font-size: 13.5px;
-  font-weight: 900;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: #5b3b14;
-}
-
-.toy-star-icons {
+.gs-stars {
   display: inline-flex;
+  flex: none;
   gap: 3px;
-  align-items: center;
 }
 
-.gs-gear-slide .gs-gear-trick-pill {
-  background: linear-gradient(180deg, #fff5cc 0%, #fde68a 100%);
-  border: 2px solid #ffffff;
-  box-shadow: 0 3px 0 #d99b1a;
-  color: #6b3300;
+.gs-stars svg {
+  width: clamp(14px, 5cqh, 25px);
+  height: auto;
+}
+
+/* ---- Step 3: track ---- */
+.gs-track-slider .gs-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.gs-track-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gs-track-head .gs-stars { gap: 1px; }
+.gs-track-head .gs-stars svg { width: clamp(16px, 4.8cqh, 23px); }
+
+.gs-diff-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: 800 clamp(11.5px, min(2.8cqh, 1cqw + 9px), 13.5px)/1.2 var(--alpine-font);
+  white-space: nowrap;
+}
+
+.gs-facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.gs-fact {
+  display: grid;
+  gap: 2px;
+  padding: clamp(3px, 1.3cqh, 8px) 10px;
+  border-radius: 12px;
+  background: rgba(18, 49, 95, 0.06);
+}
+
+.gs-fact b {
+  font: 900 clamp(13px, min(4cqh, 1.1cqw + 8px), 19px)/1.15 var(--alpine-font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gs-fact small {
+  color: var(--ink-soft);
+  font: 700 11px/1.2 var(--alpine-font);
+}
+
+.gs-dots {
+  display: flex;
+  flex: none;
+  justify-content: center;
+}
+
+.gs-dot {
+  display: grid;
+  flex: 0 1 26px;
+  place-items: center;
+  min-width: 0;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.gs-dot::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: rgba(190, 226, 255, 0.42);
+  transition: width 160ms var(--toy-ease-out), background-color 160ms ease;
+}
+
+.gs-dot.active::before {
+  width: 20px;
+  background: #ffc94a;
+}
+
+.gs-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: #cfe4fb;
+  font: 700 13.5px/1.3 var(--alpine-font);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .gs-btn:hover:not(:disabled) { filter: brightness(1.1); }
+  .gs-card:not(.selected):hover { opacity: 0.95; }
+}
+
+/* ---- iPhone fullscreen guide: the same shell around one cream card ---- */
+[data-role="ios-fs-modal"] {
+  z-index: 45;
+  /* #ui-root lets touches through to the game. This backdrop has to catch them. */
+  pointer-events: auto;
+}
+
+.alpine-modal.gs-guide {
+  width: min(480px, 100%);
+  height: auto;
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+.gs-guide .gs-heading { margin-right: auto; }
+
+.gs-guide-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #fffdf8 0%, #fdf0d8 100%);
+  color: var(--ink);
+  font: 700 15px/1.35 var(--alpine-font);
+  list-style: none;
+  counter-reset: guide;
+}
+
+.gs-guide-steps li {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 26px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(18, 49, 95, 0.06);
+  counter-increment: guide;
+}
+
+.gs-guide-steps li::before {
+  content: counter(guide);
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--gold);
+  color: var(--gold-ink);
   font-weight: 900;
+}
+
+.gs-guide-steps svg {
+  width: 26px;
+  height: 26px;
+  color: #1f5fc0;
+}
+
+.gs-guide-tip {
+  margin: 0;
+  color: #cfe4fb;
+  font: 600 13.5px/1.4 var(--alpine-font);
   text-align: center;
 }
 
-/* Snow-Capped Track Postcards */
-.gs-track-card {
-  border-radius: 26px;
-  border: 4px solid #ffffff;
-  background: var(--toy-cream);
-  box-shadow: 0 8px 0 #2660a8, 0 16px 36px rgba(3, 12, 32, 0.44);
-  transition: transform 220ms var(--toy-ease-out), box-shadow 220ms ease, opacity 200ms ease;
+.gs-guide .gs-next { flex: 1; }
+
+/* The advice to turn the phone is for a phone that is not turned yet */
+@media (orientation: landscape) {
+  .gs-guide-tip { display: none; }
 }
 
-.gs-track-card.selected {
-  border: 5px solid #96d5ff;
-  outline: 3px solid #ffffff;
-  box-shadow: 0 10px 0 #1f559c, 0 22px 54px rgba(3, 12, 32, 0.58), 0 0 28px rgba(120, 208, 255, 0.36);
+/* ---- Fit: the cards follow the box they get, not the device ---- */
+@container gs-shell (min-width: 700px) and (min-height: 380px) {
+  .gs-more { display: block; }
 }
 
-.gs-track-stars {
-  display: inline-flex;
-  gap: 2px;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: rgba(9, 25, 56, 0.68);
-  border: 1.5px solid rgba(255, 255, 255, 0.55);
-  backdrop-filter: blur(6px);
+/* Upright phones: the stage goes above the panel */
+@container gs-shell (max-width: 600px) and (max-aspect-ratio: 5/4) {
+  .gs-modes {
+    grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1fr);
+    row-gap: 16px;
+  }
+
+  .gs-mode {
+    grid-row: auto;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .gs-slide,
+  .gs-track-slider .gs-slide {
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  }
+
+  .gs-card .gs-panel {
+    gap: 8px;
+    padding: 12px 14px;
+  }
+
+  .gs-track-slider .gs-text { -webkit-line-clamp: 2; }
+  .gs-arrow { top: 21%; }
 }
 
-.gs-track-info {
-  background: var(--toy-cream);
-  color: var(--toy-ink);
+/* Short upright screens: mode cards lie on their side, the mountain keeps its height */
+@container gs-shell (max-width: 600px) and (max-aspect-ratio: 5/4) and (max-height: 500px) {
+  .gs-mode { grid-template: minmax(0, 1fr) / 36% minmax(0, 1fr); }
+  .gs-mode .gs-panel { justify-content: center; }
+  .gs-track-slider .gs-text { display: none; }
 }
 
-.gs-track-name {
-  color: #163a70;
-  font-weight: 900;
+@container gs-shell (max-width: 600px) and (max-aspect-ratio: 5/4) and (max-height: 340px) {
+  .gs-fact small { display: none; }
+
+  .gs-chips {
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
 }
 
-.gs-track-best {
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: #fef3c7;
-  border: 1.5px solid #f59e0b;
-  color: #854d0e;
-  font-size: 12px;
-  font-weight: 900;
+/* Phones on their side: the least important lines go first */
+@container gs-shell (max-height: 225px) {
+  .gs-track-slider .gs-text,
+  .gs-fact small { display: none; }
 }
 
-.gs-track-sub {
-  color: #5b4a33;
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+@container gs-shell (max-height: 200px) {
+  .gs-mode .gs-text { display: none; }
 }
 
-.gs-track-metrics .gs-chip {
-  background: #f5ebd6;
-  border: 1.5px solid #decba8;
-  color: #3d2c15;
-  font-weight: 800;
+@container gs-shell (max-height: 170px) {
+  .gs-gear-slider .gs-chips { display: none; }
+
+  .gs-track-slider .gs-chips {
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+
+  .gs-card .gs-panel {
+    gap: 4px;
+    padding-block: 5px;
+  }
 }
 
-.gs-track-metrics .gs-chip-loop {
-  background: #fef3c7;
-  border-color: #f59e0b;
-  color: #854d0e;
+@media (pointer: coarse) {
+  .alpine-key-hint { display: none; }
+  .alpine-modal.gs-modal { --ctl: 44px; }
+
+  .gs-dot {
+    flex-basis: 34px;
+    height: 34px;
+  }
 }
 
-/* Juicy toy footer buttons inside Gear/Track wizard */
-.gs-modal .gs-footer {
-  border-top: 1px solid rgba(168, 214, 255, 0.2);
+@media (max-width: 760px) {
+  .gs-footer .alpine-key-hint { display: none; }
 }
 
-.gs-modal .alpine-btn-primary {
-  border: 3px solid #ffffff;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #52e57e 0%, #16a34a 58%, #15803d 100%);
-  color: #ffffff;
-  text-shadow: 0 2px 0 #14532d;
-  box-shadow: inset 0 3px 0 rgba(215, 255, 228, 0.6), 0 5px 0 #14532d, 0 10px 22px rgba(21, 128, 61, 0.36);
+@media (max-width: 620px) and (orientation: portrait) {
+  [data-role="gear-modal"],
+  [data-role="ios-fs-modal"] { --rim: 8px; }
+
+  .alpine-modal.gs-modal {
+    gap: 10px;
+    padding: 12px;
+    border-radius: 24px;
+  }
+
+  .gs-header { gap: 8px; }
+
+  /* 38px to the eye, 44px to the thumb */
+  .gs-header .gs-btn { height: 38px; }
+  .gs-header .gs-round { width: 38px; }
+
+  .gs-header .gs-btn::after {
+    content: '';
+    position: absolute;
+    inset: -5px -2px;
+  }
+
+  .gs-stepper { gap: 4px; }
+  .gs-step-sep { display: none; }
+
+  .gs-step-pill {
+    flex: 0 1 auto;
+    gap: 4px;
+    min-width: 0;
+    padding: 0 9px 0 5px;
+    font-size: clamp(11.5px, 3.2vw, 12.5px);
+  }
+
+  .gs-step-num {
+    width: 20px;
+    height: 20px;
+    font-size: 12px;
+  }
+
+  .gs-step-pill:not(.active, .done) { padding: 0 7px; }
+  .gs-step-pill:not(.active, .done) .gs-step-label { display: none; }
+  .gs-modal:not([data-step="mode"]) .gs-trophies { display: none; }
+  .gs-heading { font-size: 16px; }
+
+  .gs-filters {
+    padding-right: 28px;
+    -webkit-mask-image: linear-gradient(90deg, #000 90%, transparent);
+    mask-image: linear-gradient(90deg, #000 90%, transparent);
+  }
+
+  .gs-summary { display: none; }
+
+  .gs-footer .gs-btn {
+    flex: 1 1 auto;
+    padding-inline: 10px;
+    font-size: clamp(12.5px, 3.6vw, 14px);
+  }
 }
 
-.gs-modal .alpine-btn-primary:active {
-  transform: translateY(3px) scale(0.97);
-  box-shadow: 0 2px 0 #14532d;
+@media (max-height: 520px) and (orientation: landscape) {
+  [data-role="gear-modal"],
+  [data-role="ios-fs-modal"] { --rim: 6px; }
+
+  .alpine-modal.gs-modal {
+    --ctl: 36px;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 20px;
+  }
+
+  .gs-header { padding-bottom: 9px; }
+  .gs-footer { padding-top: 6px; }
+  .gs-pane { gap: 6px; }
+  .gs-btn:not(.gs-round) { font-size: 12.5px; }
+
+  /* 36px to the eye, 44px to the thumb */
+  .gs-btn::after {
+    content: '';
+    position: absolute;
+    inset: -6px -2px;
+  }
+
+  .gs-step-num {
+    width: 22px;
+    height: 22px;
+    font-size: 12px;
+  }
+
+  .gs-diff-tab { padding-inline: 13px; }
+
+  .gs-modes,
+  .gs-slider { padding-block: 5px 11px; }
+
+  .gs-card { border-radius: 16px; }
+  .gs-dot { height: 18px; }
+
+  .gs-guide-steps {
+    gap: 6px;
+    padding: 8px;
+    font-size: 13px;
+  }
+
+  .gs-guide-steps li { padding: 5px 10px; }
+
+  /* One position indicator per step is enough here */
+  .gs-pane:not([data-pane="tracks"]) .gs-bar,
+  .gs-pane[data-pane="tracks"] .gs-dots { display: none; }
 }
 
-.gs-modal .alpine-btn-secondary {
-  border: 3px solid #ffffff;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #5fd0ff 0%, #0284c7 58%, #0369a1 100%);
-  color: #ffffff;
-  text-shadow: 0 1.5px 0 #0c4a6e;
-  box-shadow: inset 0 2px 0 rgba(218, 246, 255, 0.55), 0 4px 0 #0c4a6e;
-}
-
-.gs-modal .alpine-btn-secondary:active {
-  transform: translateY(2px) scale(0.97);
-  box-shadow: 0 2px 0 #0c4a6e;
-}
-
-.gs-modal .gs-slider-arrow {
-  border: 3px solid #ffffff;
-  background: linear-gradient(180deg, #5fd0ff 0%, #0284c7 100%);
-  color: #ffffff;
-  box-shadow: 0 4px 0 #0c4a6e, 0 8px 18px rgba(4, 16, 40, 0.42);
+@media (prefers-reduced-motion: reduce) {
+  .gs-modal *,
+  .gs-modal *::before {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 /* ==================== 4. MAIN MENU & LEADERBOARD POLISH ==================== */
@@ -4420,24 +3888,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
     font-size: 11.5px;
     padding: 4px 12px;
   }
-  .gs-tracks-bar {
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
-  }
-  .gs-diff-tabs {
-    flex: 1 1 auto;
-    min-width: 0;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    padding-bottom: 2px;
-  }
-  .gs-diff-tabs::-webkit-scrollbar { display: none; }
-  .gs-diff-tabs .gs-diff-tab { flex-shrink: 0; }
-  .gs-tracks-bar .gs-slide-counter { flex-shrink: 0; }
-  .gs-track-card .gs-track-visual { min-height: 185px; }
-  .gs-track-card .gs-track-badge { white-space: nowrap; font-size: 10.5px; padding: 3px 9px; }
   .toy-finish-score {
     font-size: 42px;
   }
@@ -4450,13 +3900,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
     min-height: 48px;
     font-size: 17px;
   }
-  .gs-gear-slide.selected .gs-gear-visual {
-    border-right: 0;
-    border-bottom: 3px solid #ffffff;
-  }
-  .toy-ribbon-sm { font-size: 16px; padding: 5px 20px 6px; }
-  .toy-star-row { padding: 3px 10px; }
-  .toy-star-icons svg { width: 19px; height: 19px; }
 }
 
 @media (max-height: 520px) and (orientation: landscape) {
@@ -4521,73 +3964,12 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   .toy-record-sticker {
     animation: none !important;
   }
-  .toy-btn,
-  .gs-gear-slide,
-  .gs-track-card {
+  .toy-btn {
     transition: none !important;
   }
 }
 
 /* ==================== 6. DUEL MODE (RUDOLF VS GRINCH) ==================== */
-.ny-menu-screen .ny-btn-duel {
-  border: 3px solid #ffffff;
-  background: linear-gradient(180deg, #ffe270 0%, #f59e0b 58%, #d97706 100%);
-  color: #4f2000;
-  text-shadow: 0 1px 0 rgba(255, 250, 224, 0.7);
-  box-shadow: inset 0 3px 0 rgba(255, 252, 224, 0.72), 0 5px 0 #9a3412, 0 12px 24px rgba(180, 83, 9, 0.34);
-}
-
-.ny-menu-screen .ny-btn-duel .ny-btn-meta {
-  color: rgba(79, 32, 0, 0.82);
-}
-
-.ny-menu-screen .ny-btn-duel .ny-btn-arrow {
-  background: rgba(255, 255, 255, 0.85);
-  color: #b45309;
-}
-
-.ny-menu-screen .ny-btn-duel:active {
-  transform: translateY(3px) scale(0.97);
-  box-shadow: 0 2px 0 #9a3412;
-}
-
-.gs-mode-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px;
-  border-radius: 999px;
-  background: rgba(7, 22, 52, 0.58);
-  border: 2px solid rgba(186, 226, 255, 0.5);
-}
-
-.gs-mode-btn {
-  appearance: none;
-  border: 0;
-  border-radius: 999px;
-  padding: 5px 12px;
-  background: transparent;
-  color: #d6ebff;
-  font-family: var(--alpine-font);
-  font-size: 12.5px;
-  font-weight: 900;
-  cursor: pointer;
-  transition: background 140ms var(--toy-ease-out), color 140ms ease, transform 120ms var(--toy-ease-out);
-}
-
-.gs-mode-btn.active {
-  background: linear-gradient(180deg, #ffe37b 0%, #f59e0b 100%);
-  color: #542200;
-  box-shadow: 0 2px 0 #9a3412;
-}
-
-.gs-mode-btn[data-run-mode="duel"].active {
-  background: linear-gradient(180deg, #9ce847 0%, #4ca60e 100%);
-  color: #ffffff;
-  text-shadow: 0 1.5px 0 #1f4f05;
-  box-shadow: 0 2px 0 #1f4f05;
-}
-
 /* Live Duel gap badge in riding HUD */
 .alpine-duel-pill {
   display: inline-flex;
@@ -4751,8 +4133,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 }
 
 @media (max-width: 780px) and (orientation: portrait) {
-  .gs-mode-switch { padding: 2px; }
-  .gs-mode-btn { padding: 4px 9px; font-size: 11.5px; }
   .toy-duel-compare { padding: 2px 10px 6px; gap: 6px; }
   .toy-duel-row { padding: 4px 8px; }
   .toy-duel-cell { font-size: 13px; }

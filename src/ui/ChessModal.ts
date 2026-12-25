@@ -25,7 +25,7 @@ const MINI_SYMBOL: Record<PieceSymbol, string> = {
 /**
  * Clean, high-contrast top-down festive Staunton SVG chess pieces:
  * - White (Rudolf): warm snow-ivory with golden crown/trim & crisp dark contour.
- * - Black (Ёлкин): festive pine-green & crimson accents with bright gold contour so every piece pops!
+ * - Black (Грумм): festive pine-green & crimson accents with bright gold contour so every piece pops!
  */
 function renderPieceSvg(type: PieceSymbol, color: Color): string {
   const isWhite = color === 'w';
@@ -85,10 +85,10 @@ function renderPieceSvg(type: PieceSymbol, color: Color): string {
 }
 
 const STATUS_LABELS: Record<ChessGameStatus, (turn: Color, thinking: boolean) => string> = {
-  playing: (turn, thinking) => (turn === 'w' ? 'Твой ход — выбери белую фигуру' : thinking ? 'Ёлкин обдумывает ход…' : 'Ход Ёлкина…'),
-  check: (turn, thinking) => (turn === 'w' ? '⚠ Шах твоему королю!' : thinking ? '🔥 Шах Ёлкину! Он защищается…' : '🔥 Шах Ёлкину!'),
-  rudolf_win: () => '🏆 МАТ! Рудольф победил Ёлкина!',
-  rival_win: () => '😈 МАТ! Ёлкин выиграл партию — сыграй реванш!',
+  playing: (turn, thinking) => (turn === 'w' ? 'Твой ход — выбери белую фигуру' : thinking ? 'Грумм обдумывает ход…' : 'Ход Грумма…'),
+  check: (turn, thinking) => (turn === 'w' ? '⚠ Шах твоему королю!' : thinking ? '🔥 Шах Грумму! Он защищается…' : '🔥 Шах Грумму!'),
+  rudolf_win: () => '🏆 МАТ! Рудольф победил Грумма!',
+  rival_win: () => '😈 МАТ! Грумм выиграл партию — сыграй реванш!',
   draw_stalemate: () => '🤝 Пат — ничья!',
   draw_material: () => '🤝 Ничья (недостаточно фигур для мата)',
   draw_repetition: () => '🤝 Ничья (троекратное повторение)',
@@ -134,10 +134,10 @@ export class ChessModal {
 
         <div class="chess-top-row">
           <div class="chess-player-pill is-rival">
-            <span class="chess-who">😈 Ёлкин · Чёрные</span>
+            <span class="chess-who">😈 Грумм · Чёрные</span>
             <span class="chess-captured" data-chess="rival-cap"></span>
           </div>
-          <div class="chess-diff-group" role="group" aria-label="Уровень Ёлкина">
+          <div class="chess-diff-group" role="group" aria-label="Уровень Грумма">
             <button type="button" class="chess-diff-btn" data-chess-diff="easy">Лёгкий</button>
             <button type="button" class="chess-diff-btn active" data-chess-diff="medium">Средний</button>
             <button type="button" class="chess-diff-btn" data-chess-diff="hard">Сложный</button>

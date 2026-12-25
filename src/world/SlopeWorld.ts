@@ -684,23 +684,31 @@ export class SlopeWorld {
       new THREE.MeshStandardMaterial({
         color: 0xfff0c2,
         emissive: new THREE.Color(0xffb444),
-        emissiveIntensity: 3.4,
-        roughness: 0.15,
+        emissiveIntensity: 3.1,
+        roughness: 0.16,
       }),
     );
 
     const lanternBracketMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x262c36,
-        roughness: 0.6,
-        metalness: 0.7,
+        color: 0x20252e,
+        roughness: 0.48,
+        metalness: 0.78,
       }),
     );
 
     const icicleGeo = this.trackGeo(new THREE.ConeGeometry(0.16, 1.35, 6));
     icicleGeo.rotateX(Math.PI);
-    const bulbGeo = this.trackGeo(new THREE.SphereGeometry(0.24, 10, 8));
-    const bracketGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.14, 0.72));
+    const lanternGlassGeo = this.trackGeo(new THREE.CylinderGeometry(0.20, 0.14, 0.42, 6));
+    const lanternHoodGeo = this.trackGeo(new THREE.ConeGeometry(0.28, 0.18, 6));
+    const lanternBaseGeo = this.trackGeo(new THREE.CylinderGeometry(0.16, 0.11, 0.08, 6));
+    const sconceArmCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.12, -0.26),
+      new THREE.Vector3(0, 0.24, -0.08),
+      new THREE.Vector3(0, 0.22, 0.06),
+      new THREE.Vector3(0, 0.14, 0.08),
+    ]);
+    const bracketGeo = this.trackGeo(new THREE.TubeGeometry(sconceArmCurve, 10, 0.032, 6, false));
 
     for (const tunnel of tunnels) {
       const isIce = tunnel.kind === 'ice';
@@ -929,6 +937,7 @@ export class SlopeWorld {
             dummy.updateMatrix();
             instIcicles.setMatrixAt(idx, dummy.matrix);
           }
+          instIcicles.frustumCulled = false;
           instIcicles.instanceMatrix.needsUpdate = true;
           this.group.add(instIcicles);
         }
@@ -947,13 +956,26 @@ export class SlopeWorld {
           const lx = st.cx + Math.cos(th) * (st.hw - 0.65);
           const ly = st.yBase + Math.sin(th) * (st.h - 0.45);
 
-          const bracket = new THREE.Mesh(bracketGeo, lanternBracketMat);
-          bracket.position.set(lx, ly + 0.12, st.z);
-          this.group.add(bracket);
+          const sconce = new THREE.Group();
+          sconce.position.set(lx, ly, st.z);
+          sconce.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
 
-          const bulb = new THREE.Mesh(bulbGeo, lanternBulbMat);
-          bulb.position.set(lx, ly - 0.14, st.z);
-          this.group.add(bulb);
+          const bracket = new THREE.Mesh(bracketGeo, lanternBracketMat);
+          sconce.add(bracket);
+
+          const hood = new THREE.Mesh(lanternHoodGeo, lanternBracketMat);
+          hood.position.set(0, 0.06, 0.08);
+          sconce.add(hood);
+
+          const glass = new THREE.Mesh(lanternGlassGeo, lanternBulbMat);
+          glass.position.set(0, -0.20, 0.08);
+          sconce.add(glass);
+
+          const base = new THREE.Mesh(lanternBaseGeo, lanternBracketMat);
+          base.position.set(0, -0.44, 0.08);
+          sconce.add(base);
+
+          this.group.add(sconce);
         }
       }
 
@@ -1149,6 +1171,8 @@ export class SlopeWorld {
     const discs = new THREE.InstancedMesh(discGeo, discMat, placements.length);
     poles.castShadow = true;
     discs.castShadow = true;
+    poles.frustumCulled = false;
+    discs.frustumCulled = false;
 
     const dummy = new THREE.Object3D();
     for (let i = 0; i < placements.length; i++) {
@@ -1917,6 +1941,8 @@ export class SlopeWorld {
         tmpColor.setRGB(shade * 0.96, shade * 0.99, shade * 1.04);
         rockInst.setColorAt(i, tmpColor);
       }
+      rockInst.frustumCulled = false;
+      capInst.frustumCulled = false;
       rockInst.instanceMatrix.needsUpdate = true;
       if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
       capInst.instanceMatrix.needsUpdate = true;
@@ -1944,6 +1970,7 @@ export class SlopeWorld {
         }),
       );
       const moundInst = new THREE.InstancedMesh(moundGeo, moundMat, mounds.length);
+      moundInst.frustumCulled = false;
       moundInst.receiveShadow = true;
       moundInst.castShadow = false;
       for (let i = 0; i < mounds.length; i++) {
@@ -2079,6 +2106,7 @@ export class SlopeWorld {
               }
               inst.setColorAt(i, tmpColor);
             }
+            inst.frustumCulled = false;
             inst.instanceMatrix.needsUpdate = true;
             if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
             this.group.add(inst);
@@ -2159,6 +2187,7 @@ export class SlopeWorld {
     for (const m of meshes) {
       m.castShadow = true;
       m.receiveShadow = true;
+      m.frustumCulled = false;
       m.instanceMatrix.needsUpdate = true;
       this.group.add(m);
     }
@@ -2210,6 +2239,7 @@ export class SlopeWorld {
             combinedMat.multiplyMatrices(dummy.matrix, localMat);
             inst.setMatrixAt(i, combinedMat);
           }
+          inst.frustumCulled = false;
           inst.instanceMatrix.needsUpdate = true;
           this.group.add(inst);
         }
@@ -2240,6 +2270,7 @@ export class SlopeWorld {
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
     }
+    inst.frustumCulled = false;
     inst.instanceMatrix.needsUpdate = true;
     this.group.add(inst);
   }
@@ -2291,6 +2322,8 @@ export class SlopeWorld {
       }
       poles.castShadow = true;
       flags.castShadow = true;
+      poles.frustumCulled = false;
+      flags.frustumCulled = false;
       poles.instanceMatrix.needsUpdate = true;
       flags.instanceMatrix.needsUpdate = true;
       this.group.add(poles, flags);
@@ -2543,7 +2576,10 @@ export class SlopeWorld {
     const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({
       metalness: 0.22, roughness: 0.28,
     }), parts.length);
+    mesh.frustumCulled = false;
     parts.forEach(({matrix, color}, i) => { mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, color); });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     this.railBatch = mesh;
     this.group.add(mesh);
   }

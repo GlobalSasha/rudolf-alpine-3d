@@ -108,16 +108,39 @@ def architecture(root, oak, timber, iron, glow, rng):
     batch(floor, "Board")
 
     logs = [oak, timber, make_material("Timber_Honey", (.39, .212, .106), .76)]
+    # Front facade window openings at x = ±4.6 (|x| in [3.84, 5.36]), y in [1.28, 2.56]
+    win_in_x, win_out_x = 3.84, 5.36
+    win_y0, win_y1 = 1.28, 2.56
     for i in range(22):
         h = 5.4/22
         y = (i+.5)*h
+        in_win_y = (y + h * 0.5 > win_y0 + 0.01) and (y - h * 0.5 < win_y1 - 0.01)
         for side in (-1, 1):
             box(room, "Cladding", (side*7.5,y,0), (.24,h,13.2), rng.choice(logs), .018)
-            box(room, "Cladding", (side*4.215,y,-6.5), (6.57,h,.24), rng.choice(logs), .017)
+            if in_win_y:
+                # Split front cladding log cleanly around the see-through window opening
+                inner_w = win_in_x - 0.93
+                outer_w = 7.50 - win_out_x
+                box(room, "Cladding", (side*(0.93 + inner_w*0.5), y, -6.5), (inner_w, h, .24), rng.choice(logs), .017)
+                box(room, "Cladding", (side*(win_out_x + outer_w*0.5), y, -6.5), (outer_w, h, .24), rng.choice(logs), .017)
+            else:
+                box(room, "Cladding", (side*4.215,y,-6.5), (6.57,h,.24), rng.choice(logs), .017)
             box(room, "Cladding", (side*6.95,y,6.5), (1.1,h,.24), rng.choice(logs), .017)
         if i >= 10:
             box(room, "Cladding", (0,y,-6.5), (1.86,h,.24), oak, .012)
     batch(room, "Cladding")
+
+    # Recessed dark-timber casings & sills for the two real see-through front facade windows
+    win_cx, win_cy = 4.6, 1.92
+    win_w, win_h = win_out_x - win_in_x, win_y1 - win_y0
+    for side in (-1, 1):
+        wx = side * win_cx
+        box(room, "FrontWindow_Sill", (wx, win_y0 - 0.04, -6.52), (win_w + 0.26, 0.10, 0.42), timber, .014)
+        box(room, "FrontWindow_Head", (wx, win_y1 + 0.05, -6.50), (win_w + 0.24, 0.11, 0.34), timber, .014)
+        box(room, "FrontWindow_JambL", (wx - win_w*0.5 - 0.05, win_cy, -6.50), (0.11, win_h + 0.14, 0.34), timber, .014)
+        box(room, "FrontWindow_JambR", (wx + win_w*0.5 + 0.05, win_cy, -6.50), (0.11, win_h + 0.14, 0.34), timber, .014)
+        box(room, "FrontWindow_MulV", (wx, win_cy, -6.50), (0.055, win_h, 0.12), timber, .008)
+        box(room, "FrontWindow_MulH", (wx, win_cy, -6.50), (win_w, 0.055, 0.12), timber, .008)
 
     # Closed gables supporting a 2.4 m rise over each 7.5 m half-span.
     def gable(name, points, z):

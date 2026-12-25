@@ -104,7 +104,7 @@ describe('Realistic two-handed snowball scoop, pack and throw animations', () =>
     rudolf.dispose();
   });
 
-  it('animates Ёлкин bending to scoop snow with both hands, packing it round, and releasing at YARD_RELEASE_PHASE', () => {
+  it('animates Грумм bending to scoop snow with both hands, packing it round, and releasing at YARD_RELEASE_PHASE', () => {
     const grinch = new FriendlyGrinchRig();
     const playerPos = { x: 0, y: 0, z: 6 };
 
@@ -140,7 +140,7 @@ describe('Realistic two-handed snowball scoop, pack and throw animations', () =>
     grinch.dispose();
   });
 
-  it('launches Ёлкин yard snowballs only after his full scoop + pack cycle', () => {
+  it('launches Грумм yard snowballs only after his full scoop + pack cycle', () => {
     const fight = new YardSnowballFight(() => 0);
     const g = fight.getGrinchPosition();
     const player = { x: g.x - 3.5, y: 0, z: g.z + 3.5 };

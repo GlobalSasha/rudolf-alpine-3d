@@ -1220,10 +1220,18 @@ export class MagicTownWorld {
           this.box(SNOW, 0, 2.4, -4.8, 1.55, 0.26, 1.55);
           this.box(SLATE, 0, 1.95, 0, 0.14, 0.14, 9.6);
           if (Math.round(z) % 20 < 10) {
-            // Warm glowing cliffside belvedere lantern!
-            this.box(SLATE, 0, 3.1, -4.8, 0.22, 1.4, 0.22);
-            this.box(GOLD, 0, 3.95, -4.8, 0.72, 0.92, 0.72, true);
-            this.cone(SLATE, 0, 4.65, -4.8, 0.78, 0.55);
+            // Detailed wrought-iron cliffside belvedere lantern with stepped pedestal, collar, cage & snow cap
+            this.box(SLATE, 0, 2.55, -4.8, 0.42, 0.34, 0.42);
+            this.box(SLATE, 0, 3.18, -4.8, 0.16, 1.25, 0.16);
+            this.box(SLATE, 0, 3.52, -4.8, 0.56, 0.12, 0.56);
+            this.box(GOLD, 0, 4.02, -4.8, 0.62, 0.86, 0.62, true);
+            for (const cx of [-0.31, 0.31]) {
+              for (const cz of [-5.11, -4.49]) {
+                this.box(SLATE, cx, 4.02, cz, 0.06, 0.90, 0.06);
+              }
+            }
+            this.cone(SLATE, 0, 4.72, -4.8, 0.72, 0.52);
+            this.cone(SNOW, 0, 4.86, -4.8, 0.58, 0.28);
           }
         });
       }
@@ -1327,11 +1335,20 @@ export class MagicTownWorld {
     this.withFrame(pt(cx, streetY, zMid), 0, () => {
       // Wide lower snow-dusted cobblestone avenue running perpendicular (X = -46..+46)
       this.box(COBBLE, 0, -0.35, 0, 96, 0.9, 17.5);
-      // Warm curb lanterns lining both edges of the lower street
+      // Detailed wrought-iron curb lanterns lining both edges of the lower street
       for (let lx = -32; lx <= 32; lx += 10.5) {
         for (const lz of [-7.6, 7.6]) {
-          this.box(SLATE, lx, 1.9, lz, 0.22, 3.8, 0.22);
-          this.box(GOLD, lx, 4.0, lz, 0.68, 0.88, 0.68, true);
+          this.box(DARK_STONE, lx, 0.35, lz, 0.54, 0.70, 0.54);
+          this.box(SLATE, lx, 2.05, lz, 0.18, 3.1, 0.18);
+          this.box(SLATE, lx, 3.55, lz, 0.54, 0.12, 0.54);
+          this.box(GOLD, lx, 4.05, lz, 0.58, 0.84, 0.58, true);
+          for (const ox of [-0.29, 0.29]) {
+            for (const oz of [-0.29, 0.29]) {
+              this.box(SLATE, lx + ox, 4.05, lz + oz, 0.055, 0.88, 0.055);
+            }
+          }
+          this.cone(SLATE, lx, 4.72, lz, 0.68, 0.50);
+          this.cone(SNOW, lx, 4.86, lz, 0.54, 0.26);
         }
       }
       // Vaulted stone city archways framing the left & right entrances of the lower cross-street
