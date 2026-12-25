@@ -10,7 +10,7 @@ import type {
   Vec3,
   WeatherKind,
 } from './Contracts';
-import { isTouchDevice, toggleFullscreen } from './Device';
+import { getViewportSize, isIOSDevice, isTouchDevice, toggleFullscreen } from './Device';
 import { InputManager } from './Input';
 import { AssetProgress, CHALET_ASSET_BYTES } from './AssetProgress';
 import { TRACK_LIST, TRACKS } from '../data/tracks';
@@ -90,7 +90,10 @@ export class Game {
   private readonly snowTrails: SnowTrails;
   private readonly contactShadow = new ContactShadow();
   private readonly snowDeform = new SnowDeformationSystem();
+  private readonly isIOS: boolean;
   private readonly gpuTier: GpuTier | undefined;
+  private contextLost = false;
+  private orientationTimer: number | null = null;
   private autoQualityFloor: ResolvedQuality | null = null;
   private slowFrameAccum = 0;
   private slowFrameCount = 0;
@@ -154,16 +157,19 @@ export class Game {
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
     this.canvas = canvas;
     this.uiRoot = uiRoot;
+    this.isIOS = isIOSDevice();
+    const initialViewport = getViewportSize();
 
-    // Renderer (WebGL2, ACES Filmic, soft shadows)
+    // Renderer (WebGL2, ACES Filmic, soft shadows; iOS uses default powerPreference & capped DPR)
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: true,
-      powerPreference: 'high-performance',
+      powerPreference: this.isIOS ? 'default' : 'high-performance',
     });
     this.gpuTier = detectGpuTier(this.renderer);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
-    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    const initialTuning = this.resolvedQualityAndTuning().tuning;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, initialTuning.maxPixelRatio));
+    this.renderer.setSize(initialViewport.width, initialViewport.height, false);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -173,7 +179,7 @@ export class Game {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(
       54,
-      window.innerWidth / Math.max(1, window.innerHeight),
+      initialViewport.width / Math.max(1, initialViewport.height),
       0.1,
       2600,
     );
@@ -186,7 +192,8 @@ export class Game {
       bloomStrength: 0.22,
       bloomRadius: 0.34,
       exposure: 1.0,
-      maxPixelRatio: this.qualityProfile().maxPixelRatio,
+      maxPixelRatio: initialTuning.maxPixelRatio,
+      directRender: initialTuning.directRender,
     });
 
     this.chaletWorld = new ChaletWorld();
@@ -307,6 +314,14 @@ export class Game {
     this.input.setEnabled(false);
 
     window.addEventListener('resize', this.handleResize);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleOrientationChange);
+    window.addEventListener('pagehide', this.handlePageHide);
+    window.addEventListener('pageshow', this.handlePageShow);
+    this.canvas.addEventListener('webglcontextlost', this.handleContextLost, false);
+    this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored, false);
+    this.canvas.addEventListener('gesturestart', this.blockGesture, { passive: false });
+    this.canvas.addEventListener('gesturechange', this.blockGesture, { passive: false });
     for (const type of AUDIO_GESTURES) window.addEventListener(type, this.unlockAudio, { capture: true, passive: true });
     window.addEventListener('keydown', this.handleDesktopShortcut);
     window.__rudolfHandleBack = this.handleBack;
@@ -315,9 +330,10 @@ export class Game {
   }
 
   private resolvedQualityAndTuning(): { preset: ResolvedQuality; profile: QualityProfile; tuning: RenderTuning } {
-    const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
+    const coarsePointer = window.matchMedia('(pointer: coarse)').matches || isTouchDevice();
     let preset = resolveQuality(this.settings.quality, {
       coarsePointer,
+      isIOS: this.isIOS,
       cores: navigator.hardwareConcurrency,
       memoryGb: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
       gpuTier: this.gpuTier,
@@ -331,7 +347,7 @@ export class Game {
     return {
       preset,
       profile: QUALITY_PROFILES[preset],
-      tuning: getRenderTuning(preset, coarsePointer),
+      tuning: getRenderTuning(preset, coarsePointer, this.isIOS),
     };
   }
 
@@ -367,8 +383,10 @@ export class Game {
       this.chaletWorld.load(this.snowUniforms, progress),
       this.rudolf.loadModel('./assets/rudolf.glb?v=6'),
     ]);
-    // Silently warm slope GLB models in background while player is in the menu/chalet
-    window.setTimeout(() => SlopeWorld.preloadAssets(), 400);
+    // Silently warm slope GLB models in background on desktop/Android; on iOS Safari load on demand to stay under Jetsam RAM limits
+    if (!this.isIOS) {
+      window.setTimeout(() => SlopeWorld.preloadAssets(), 400);
+    }
     this.postFX.invalidateSceneCache();
 
     this.rudolf.setGear(null);
@@ -769,8 +787,8 @@ export class Game {
     }
 
     this.update(dt, rawDt);
-    // Avoid redundant/dual WebGL rendering while paused or while the Gear & Track 3D studio modal is open
-    if (this.mode !== 'GEAR_SELECT' && !this.paused) {
+    // Avoid redundant/dual WebGL rendering while paused, context-lost, or while the Gear & Track 3D studio modal is open
+    if (this.mode !== 'GEAR_SELECT' && !this.paused && !this.contextLost) {
       if (this.activeSlopeWorld?.needsFinishWarmup) {
         this.activeSlopeWorld.warmFinishEffects(() => this.postFX.render());
       } else {
@@ -1442,12 +1460,50 @@ export class Game {
   }
 
   private readonly handleResize = (): void => {
-    const w = window.innerWidth;
-    const h = Math.max(1, window.innerHeight);
+    const { width: w, height: h } = getViewportSize();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
     this.postFX.resize(w, h);
+  };
+
+  private readonly handleOrientationChange = (): void => {
+    this.handleResize();
+    if (this.orientationTimer !== null) window.clearTimeout(this.orientationTimer);
+    // iOS Safari finishes updating visualViewport ~120-260ms after orientationchange
+    this.orientationTimer = window.setTimeout(() => {
+      this.orientationTimer = null;
+      this.handleResize();
+    }, 220);
+  };
+
+  private readonly blockGesture = (e: Event): void => {
+    e.preventDefault();
+  };
+
+  private readonly handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.contextLost = true;
+    this.setPaused(true);
+    this.ui.showToast('Восстанавливаем графику…', 2800);
+  };
+
+  private readonly handleContextRestored = (): void => {
+    this.contextLost = false;
+    this.applySettings();
+    this.handleResize();
+    this.lastFrameTime = performance.now();
+  };
+
+  private readonly handlePageHide = (): void => {
+    this.audio.setBackgrounded(true);
+    this.exitDeadline = 0;
+    this.setPaused(true);
+  };
+
+  private readonly handlePageShow = (): void => {
+    this.audio.setBackgrounded(document.hidden);
+    this.handleResize();
   };
 
   private standUp(): void {
@@ -1514,7 +1570,16 @@ export class Game {
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
+    if (this.orientationTimer !== null) window.clearTimeout(this.orientationTimer);
     window.removeEventListener('resize', this.handleResize);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleOrientationChange);
+    window.removeEventListener('pagehide', this.handlePageHide);
+    window.removeEventListener('pageshow', this.handlePageShow);
+    this.canvas.removeEventListener('webglcontextlost', this.handleContextLost, false);
+    this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored, false);
+    this.canvas.removeEventListener('gesturestart', this.blockGesture);
+    this.canvas.removeEventListener('gesturechange', this.blockGesture);
     for (const type of AUDIO_GESTURES) window.removeEventListener(type, this.unlockAudio, true);
     window.removeEventListener('keydown', this.handleDesktopShortcut);
     if (window.__rudolfHandleBack === this.handleBack) delete window.__rudolfHandleBack;

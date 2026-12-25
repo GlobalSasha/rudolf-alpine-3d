@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { GearType } from '../core/Contracts';
+import { isIOSDevice } from '../core/Device';
 import { applyPBRTexturesToModel } from '../render/PBRTextures';
 
 /**
@@ -45,11 +46,12 @@ export class GearPreview3D {
       powerPreference: 'default',
     });
     this.renderer.setClearColor(0x000000, 0);
+    const isIOS = typeof window !== 'undefined' && isIOSDevice(window);
     const isCoarse =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(pointer: coarse)').matches;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarse ? 1.75 : 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isIOS ? 1.5 : isCoarse ? 1.75 : 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;

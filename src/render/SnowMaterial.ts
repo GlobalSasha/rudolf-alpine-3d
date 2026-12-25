@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WeatherState } from '../core/Contracts';
+import { isIOSDevice, isTouchDevice } from '../core/Device';
 
 export interface SnowUniforms {
   uTime: { value: number };
@@ -69,10 +70,16 @@ function ensureSnowPhotoMaps(uniforms: SnowUniforms): void {
   }
   sharedSnowPhotoStarted = true;
   const loader = new THREE.TextureLoader();
+  // Mobile & iOS Safari use crisp 1K snow textures (~1.6 MB download / ~21 MB VRAM instead of ~256 MB 4K VRAM)
+  // to stay well within iOS Jetsam memory limits while looking razor-sharp on phone screens.
+  const isIOS = isIOSDevice();
+  const useMobile1k = isIOS || isTouchDevice();
+  const suffix = useMobile1k ? '_1k' : '';
+  const maxAniso = isIOS ? 4 : 8;
   const prep = (tex: THREE.Texture, srgb: boolean): THREE.Texture => {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.anisotropy = 8;
+    tex.anisotropy = maxAniso;
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
@@ -82,9 +89,9 @@ function ensureSnowPhotoMaps(uniforms: SnowUniforms): void {
   };
 
   void Promise.all([
-    loader.loadAsync('./assets/textures/snow_diff.jpg'),
-    loader.loadAsync('./assets/textures/snow_nor.jpg'),
-    loader.loadAsync('./assets/textures/snow_rough.jpg'),
+    loader.loadAsync(`./assets/textures/snow_diff${suffix}.jpg`),
+    loader.loadAsync(`./assets/textures/snow_nor${suffix}.jpg`),
+    loader.loadAsync(`./assets/textures/snow_rough${suffix}.jpg`),
   ])
     .then(([diff, nor, rough]) => {
       sharedSnowDiffTex = prep(diff, true);
@@ -100,7 +107,7 @@ function ensureSnowPhotoMaps(uniforms: SnowUniforms): void {
     });
 
   void loader
-    .loadAsync('./assets/textures/snow_ripple_nor.jpg')
+    .loadAsync(`./assets/textures/snow_ripple_nor${suffix}.jpg`)
     .then((rippleNor) => {
       sharedSnowRippleNorTex = prep(rippleNor, false);
       sharedSnowRippleReady = true;
@@ -112,18 +119,21 @@ function ensureSnowPhotoMaps(uniforms: SnowUniforms): void {
       // Optional complementary wind-rippled normal map
     });
 
-  void loader
-    .loadAsync('./assets/textures/snow_disp.jpg')
-    .then((disp) => {
-      sharedSnowDispTex = prep(disp, false);
-      sharedSnowDispReady = true;
-      for (const sub of snowUniformSubscribers) {
-        applySharedMaps(sub);
-      }
-    })
-    .catch(() => {
-      // Optional photographic height/cavity map
-    });
+  // Skip 2K snow_disp.jpg on mobile/iOS (unused by uMobileFast shader, saves ~21 MB VRAM)
+  if (!useMobile1k) {
+    void loader
+      .loadAsync('./assets/textures/snow_disp.jpg')
+      .then((disp) => {
+        sharedSnowDispTex = prep(disp, false);
+        sharedSnowDispReady = true;
+        for (const sub of snowUniformSubscribers) {
+          applySharedMaps(sub);
+        }
+      })
+      .catch(() => {
+        // Optional photographic height/cavity map
+      });
+  }
 }
 
 export function createSnowUniforms(): SnowUniforms {

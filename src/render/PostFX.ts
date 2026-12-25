@@ -13,6 +13,8 @@ export interface PostFXOptions {
   bloomRadius?: number;
   maxPixelRatio?: number;
   exposure?: number;
+  /** When true, skip allocating offscreen EffectComposer/GTAO/Bloom FBOs (~70-100 MB VRAM saved on iOS/mobile). */
+  directRender?: boolean;
 }
 
 const ALPINE_GRADE_SHADER = {
@@ -190,18 +192,19 @@ class AlpineGTAOPass extends GTAOPass {
 }
 
 export class PostFXPipeline {
-  public readonly composer: EffectComposer;
-  public readonly renderPass: RenderPass;
-  public readonly gtaoPass: AlpineGTAOPass;
-  public readonly bloomPass: UnrealBloomPass;
-  public readonly colorGradePass: ShaderPass;
-  public readonly outputPass: OutputPass;
+  public composer: EffectComposer | null = null;
+  public renderPass: RenderPass | null = null;
+  public gtaoPass: AlpineGTAOPass | null = null;
+  public bloomPass: UnrealBloomPass | null = null;
+  public colorGradePass: ShaderPass | null = null;
+  public outputPass: OutputPass | null = null;
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
+  private readonly options: PostFXOptions;
   private camera: THREE.Camera;
   private maxPixelRatio: number;
-  private directRender = false;
+  private directRender: boolean;
   private readonly sunProj = new THREE.Vector3();
   private readonly sunWorld = new THREE.Vector3();
   private readonly camForward = new THREE.Vector3();
@@ -215,7 +218,9 @@ export class PostFXPipeline {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
+    this.options = options;
     this.maxPixelRatio = options.maxPixelRatio ?? 1.5;
+    this.directRender = options.directRender ?? false;
 
     const pixelRatio = Math.min(window.devicePixelRatio || 1, this.maxPixelRatio);
     this.renderer.setPixelRatio(pixelRatio);
@@ -223,6 +228,15 @@ export class PostFXPipeline {
     this.renderer.toneMappingExposure = options.exposure ?? 1.04;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
+    if (!this.directRender) {
+      this.ensureComposer();
+    }
+  }
+
+  /** Lazily allocate EffectComposer/GTAO/Bloom only when post-processing is actually needed. */
+  private ensureComposer(): void {
+    if (this.composer) return;
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, this.maxPixelRatio);
     const size = new THREE.Vector2();
     this.renderer.getSize(size);
     const width = Math.max(1, size.x || window.innerWidth);
@@ -232,11 +246,11 @@ export class PostFXPipeline {
     this.composer.setPixelRatio(pixelRatio);
     this.composer.setSize(width, height);
 
-    this.renderPass = new RenderPass(scene, camera);
+    this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
 
     // Real-time GTAO ambient occlusion at half resolution (4x less GPU fill on Retina/4K with identical velvety contact shadows)
-    this.gtaoPass = new AlpineGTAOPass(scene, camera, Math.max(1, width >> 1), Math.max(1, height >> 1));
+    this.gtaoPass = new AlpineGTAOPass(this.scene, this.camera, Math.max(1, width >> 1), Math.max(1, height >> 1));
     this.gtaoPass.output = GTAOPass.OUTPUT.Default;
     this.gtaoPass.blendIntensity = 0.62;
     this.gtaoPass.updateGtaoMaterial({
@@ -260,9 +274,9 @@ export class PostFXPipeline {
 
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, width >> 1), Math.max(1, height >> 1)),
-      options.bloomStrength ?? 0.22,
-      options.bloomRadius ?? 0.34,
-      options.bloomThreshold ?? 1.48,
+      this.options.bloomStrength ?? 0.22,
+      this.options.bloomRadius ?? 0.34,
+      this.options.bloomThreshold ?? 1.48,
     );
     this.composer.addPass(this.bloomPass);
 
@@ -278,12 +292,13 @@ export class PostFXPipeline {
 
   public setCamera(camera: THREE.Camera): void {
     this.camera = camera;
-    this.renderPass.camera = camera;
-    this.gtaoPass.camera = camera;
+    if (this.renderPass) this.renderPass.camera = camera;
+    if (this.gtaoPass) this.gtaoPass.camera = camera;
   }
 
   public setDirectRender(enabled: boolean): void {
     this.directRender = enabled;
+    if (!enabled) this.ensureComposer();
   }
 
   public isDirectRender(): boolean {
@@ -291,19 +306,28 @@ export class PostFXPipeline {
   }
 
   public invalidateSceneCache(): void {
-    this.gtaoPass.invalidateCache();
+    this.gtaoPass?.invalidateCache();
   }
 
   public applyQuality(profile: QualityProfile, overrideMaxPixelRatio?: number): void {
-    this.gtaoPass.enabled = profile.gtao && !this.directRender;
-    this.bloomPass.enabled = profile.bloom && !this.directRender;
-    if (profile.gtao && !this.directRender) {
-      this.gtaoPass.updateGtaoMaterial({ samples: profile.shadowMapSize >= 4096 ? 10 : 8 });
+    if (!this.directRender) {
+      this.ensureComposer();
+    }
+    if (this.gtaoPass) {
+      this.gtaoPass.enabled = profile.gtao && !this.directRender;
+      if (profile.gtao && !this.directRender) {
+        this.gtaoPass.updateGtaoMaterial({ samples: profile.shadowMapSize >= 4096 ? 10 : 8 });
+      }
+    }
+    if (this.bloomPass) {
+      this.bloomPass.enabled = profile.bloom && !this.directRender;
     }
     const nextDpr = overrideMaxPixelRatio ?? profile.maxPixelRatio;
     if (nextDpr !== this.maxPixelRatio) {
       this.maxPixelRatio = nextDpr;
-      this.resize(window.innerWidth, window.innerHeight);
+      const w = window.visualViewport?.width || window.innerWidth;
+      const h = window.visualViewport?.height || window.innerHeight;
+      this.resize(w, h);
     }
   }
 
@@ -314,6 +338,7 @@ export class PostFXPipeline {
     intensity: number,
     colorHex: number,
   ): void {
+    if (!this.colorGradePass) return;
     const uniforms = this.colorGradePass.uniforms;
     if (!enabled || this.directRender || intensity <= 0.02) {
       uniforms.uGodRaysStrength.value = 0.0;
@@ -337,10 +362,11 @@ export class PostFXPipeline {
   }
 
   public setBloomEnabled(enabled: boolean): void {
-    this.bloomPass.enabled = enabled;
+    if (this.bloomPass) this.bloomPass.enabled = enabled;
   }
 
   public setBloomParams(strength?: number, threshold?: number, radius?: number): void {
+    if (!this.bloomPass) return;
     if (strength !== undefined) this.bloomPass.strength = strength;
     if (threshold !== undefined) this.bloomPass.threshold = threshold;
     if (radius !== undefined) this.bloomPass.radius = radius;
@@ -353,7 +379,7 @@ export class PostFXPipeline {
 
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(safeW, safeH, false);
-    if (!this.directRender) {
+    if (!this.directRender && this.composer && this.gtaoPass && this.bloomPass && this.colorGradePass) {
       this.composer.setPixelRatio(pixelRatio);
       this.composer.setSize(safeW, safeH);
       this.gtaoPass.setSize(Math.max(1, safeW >> 1), Math.max(1, safeH >> 1));
@@ -365,7 +391,7 @@ export class PostFXPipeline {
   }
 
   public render(): void {
-    if (this.directRender) {
+    if (this.directRender || !this.composer) {
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -373,10 +399,10 @@ export class PostFXPipeline {
   }
 
   public dispose(): void {
-    this.gtaoPass.dispose();
-    this.bloomPass.dispose();
-    this.colorGradePass.dispose();
-    this.outputPass.dispose();
-    this.composer.dispose();
+    this.gtaoPass?.dispose();
+    this.bloomPass?.dispose();
+    this.colorGradePass?.dispose();
+    this.outputPass?.dispose();
+    this.composer?.dispose();
   }
 }

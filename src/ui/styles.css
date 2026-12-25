@@ -29,16 +29,19 @@
 html,
 body,
 #app {
+  position: fixed;
+  inset: 0;
   margin: 0;
   padding: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   background: #0b111b;
   font-family: var(--alpine-font);
   color: var(--alpine-text);
   -webkit-font-smoothing: antialiased;
-  /* No pull-to-refresh, long-press callout or double-tap zoom while steering */
+  /* No pull-to-refresh, rubber-band scroll, long-press callout or double-tap zoom while steering */
   overscroll-behavior: none;
   touch-action: manipulation;
   -webkit-touch-callout: none;
@@ -2904,6 +2907,29 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 
 .touch-ui :is(.alpine-controls-hint, .alpine-ride-hints, .ny-menu-footer, .alpine-prompt .alpine-keycap) {
   display: none;
+}
+
+/* iOS Safari & mobile GPU optimization: avoid full-screen backdrop-filter blur readbacks over live 60 FPS WebGL HUD */
+.touch-ui :is(
+  .alpine-score-card,
+  .alpine-progress-wrap,
+  .alpine-speedo,
+  .alpine-combo-badge,
+  .alpine-weather-group,
+  .alpine-icon-btn,
+  .alpine-location-pill,
+  .alpine-prompt,
+  .alpine-ride-bottom,
+  .alpine-hint,
+  .alpine-toast,
+  [data-role="gear-modal"]
+) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.touch-ui :is(.alpine-score-card, .alpine-progress-wrap, .alpine-speedo, .alpine-weather-group, .alpine-location-pill) {
+  background: rgba(11, 18, 30, 0.84);
 }
 
 .touch-ui .alpine-speedo {

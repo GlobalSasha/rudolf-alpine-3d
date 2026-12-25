@@ -3,11 +3,11 @@ import { resolve } from 'node:path';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { LandingEvent, RiderState } from '../../src/core/Contracts';
-import { canGoFullscreen, isTouchDevice } from '../../src/core/Device';
+import { canGoFullscreen, isIOSDevice, isTouchDevice } from '../../src/core/Device';
 import { TRACKS } from '../../src/data/tracks';
 import { createInitialRiderState } from '../../src/physics/RiderPhysics';
 import { CameraController, fitDistance, fitFov } from '../../src/player/CameraController';
-import { getRenderTuning } from '../../src/render/Quality';
+import { getRenderTuning, resolveQuality } from '../../src/render/Quality';
 import { TrackSurface } from '../../src/world/Surface';
 
 const PORTRAIT = 390 / 844;
@@ -195,5 +195,36 @@ describe('touch and fullscreen detection', () => {
     expect(med.maxPixelRatio).toBe(1.75);
     expect(med.targetFps).toBe(60);
     expect(med.secondaryPhysics).toBe(true);
+  });
+
+  it('detects iPhone and iPadOS Safari without matching desktop macOS, and applies lean iOS VRAM/thermal tuning', () => {
+    const iphone = {
+      navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15', platform: 'iPhone', maxTouchPoints: 5 },
+    } as unknown as Window;
+    const ipadDesktopUa = {
+      navigator: { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', platform: 'MacIntel', maxTouchPoints: 5 },
+    } as unknown as Window;
+    const macDesktop = {
+      navigator: { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', platform: 'MacIntel', maxTouchPoints: 0 },
+    } as unknown as Window;
+
+    expect(isIOSDevice(iphone)).toBe(true);
+    expect(isIOSDevice(ipadDesktopUa)).toBe(true);
+    expect(isIOSDevice(macDesktop)).toBe(false);
+
+    expect(resolveQuality('auto', { coarsePointer: true, isIOS: true, cores: 6 })).toBe('medium');
+    expect(resolveQuality('auto', { coarsePointer: true, isIOS: true, cores: 2 })).toBe('low');
+
+    const iosMed = getRenderTuning('medium', true, true);
+    expect(iosMed.directRender).toBe(true);
+    expect(iosMed.maxPixelRatio).toBe(1.5);
+    expect(iosMed.mobileSnowShader).toBe(true);
+    expect(iosMed.snowParticles).toBeLessThanOrEqual(1800);
+    expect(iosMed.targetFps).toBe(60);
+
+    const html = readFileSync(resolve(__dirname, '../../index.html'), 'utf8');
+    expect(html).toContain('user-scalable=no');
+    expect(html).toContain('apple-touch-icon');
+    expect(html).toContain('apple-mobile-web-app-title');
   });
 });

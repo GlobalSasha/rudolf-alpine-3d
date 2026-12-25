@@ -2,11 +2,38 @@
 const MOBILE_SHORT_SIDE = 560;
 
 /**
+ * Detect iPhone, iPod, and iPadOS Safari/WebKit cleanly (including iPadOS reporting "Macintosh"
+ * with multi-touch support, while never matching desktop macOS).
+ */
+export function isIOSDevice(win: Window = window): boolean {
+  const nav = win.navigator;
+  if (!nav) return false;
+  const ua = nav.userAgent || '';
+  const platform = nav.platform || '';
+  if (/iPad|iPhone|iPod/i.test(ua) || /iPad|iPhone|iPod/i.test(platform)) return true;
+  // iPadOS 13+ desktop-class Safari reports MacIntel with touch points > 1
+  if (/Mac/i.test(platform) && (nav.maxTouchPoints ?? 0) > 1) return true;
+  return false;
+}
+
+/**
+ * Reliable viewport dimensions on iOS Safari where the dynamic address bar & orientation
+ * transitions update `visualViewport` ahead of `window.innerHeight`.
+ */
+export function getViewportSize(win: Window = window): { width: number; height: number } {
+  const vv = win.visualViewport;
+  const width = Math.max(1, Math.round(vv?.width || win.innerWidth || 1));
+  const height = Math.max(1, Math.round(vv?.height || win.innerHeight || 1));
+  return { width, height };
+}
+
+/**
  * The one answer to "does this player steer by touch?". Phones report a coarse pointer. A hybrid with a mouse
  * attached may not, so a touchscreen on a phone-sized viewport counts too. Desktop mouse users never match.
  */
 export function isTouchDevice(win: Window = window): boolean {
   if (win.matchMedia('(pointer: coarse)').matches) return true;
+  if (isIOSDevice(win)) return true;
   return 'ontouchstart' in win && win.navigator.maxTouchPoints > 0
     && Math.min(win.innerWidth, win.innerHeight) <= MOBILE_SHORT_SIDE;
 }
@@ -17,6 +44,8 @@ export function isTouchDevice(win: Window = window): boolean {
  */
 export function canGoFullscreen(win: Window = window): boolean {
   const native = (win as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  const ua = win.navigator?.userAgent || '';
+  if (/iPhone|iPod/i.test(ua)) return false;
   return typeof win.document.documentElement.requestFullscreen === 'function'
     && !native?.isNativePlatform?.()
     && !win.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;

@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import { isIOSDevice } from '../core/Device';
 import type { QualityPreset } from '../gameplay/GameSave';
 
 export interface QualityProfile {
@@ -12,6 +13,7 @@ export type GpuTier = 'software' | 'integrated' | 'discrete' | 'apple_silicon';
 
 export interface DeviceCaps {
   coarsePointer: boolean;
+  isIOS?: boolean;
   cores?: number;
   memoryGb?: number;
   appleSilicon?: boolean;
@@ -76,7 +78,9 @@ export function classifyGpuRenderer(rendererName: string, isMac = false): GpuTie
 export function detectGpuTier(renderer?: THREE.WebGLRenderer): GpuTier | undefined {
   try {
     if (typeof navigator === 'undefined' || !renderer) return undefined;
-    const isMac = /Macintosh|MacIntel|Mac OS X/i.test(navigator.userAgent || navigator.platform || '');
+    // Never misclassify iPadOS ("MacIntel" + touch) as desktop Apple Silicon
+    const isIOS = typeof window !== 'undefined' && isIOSDevice(window);
+    const isMac = !isIOS && /Macintosh|MacIntel|Mac OS X/i.test(navigator.userAgent || navigator.platform || '');
     const gl = renderer.getContext();
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     const name = dbg
@@ -100,8 +104,8 @@ export function detectAppleSilicon(renderer?: THREE.WebGLRenderer): boolean {
  * fast 4K-photo snow shader so Windows laptops & integrated GPUs stay locked at 60 FPS
  * and compile D3D11 ANGLE shaders almost instantaneously.
  */
-export function getRenderTuning(preset: ResolvedQuality, coarsePointer: boolean): RenderTuning {
-  if (!coarsePointer) {
+export function getRenderTuning(preset: ResolvedQuality, coarsePointer: boolean, isIOS = false): RenderTuning {
+  if (!coarsePointer && !isIOS) {
     if (preset === 'ultra') {
       return {
         directRender: false,
@@ -147,6 +151,61 @@ export function getRenderTuning(preset: ResolvedQuality, coarsePointer: boolean)
       targetFps: 0,
       mobileSnowShader: true,
       snowParticles: 1200,
+      snowDeformation: false,
+      iceReflections: false,
+      godRays: false,
+      secondaryPhysics: false,
+    };
+  }
+
+  // iOS Safari / WebKit tuning: stays comfortably inside Safari's strict ~350-450 MB Jetsam
+  // memory cap and iPhone thermal envelope while keeping sharp Retina MSAA visuals at 60 FPS.
+  if (isIOS) {
+    if (preset === 'ultra') {
+      return {
+        directRender: true,
+        maxPixelRatio: 2.0,
+        targetFps: 60,
+        mobileSnowShader: true,
+        snowParticles: 4000,
+        snowDeformation: true,
+        iceReflections: false,
+        godRays: false,
+        secondaryPhysics: true,
+      };
+    }
+    if (preset === 'high') {
+      return {
+        directRender: true,
+        maxPixelRatio: 1.75,
+        targetFps: 60,
+        mobileSnowShader: true,
+        snowParticles: 2800,
+        snowDeformation: false,
+        iceReflections: false,
+        godRays: false,
+        secondaryPhysics: true,
+      };
+    }
+    if (preset === 'medium') {
+      return {
+        directRender: true,
+        maxPixelRatio: 1.5,
+        targetFps: 60,
+        mobileSnowShader: true,
+        snowParticles: 1600,
+        snowDeformation: false,
+        iceReflections: false,
+        godRays: false,
+        secondaryPhysics: true,
+      };
+    }
+    return {
+      directRender: true,
+      maxPixelRatio: 1.25,
+      targetFps: 45,
+      mobileSnowShader: true,
+      snowParticles: 900,
       snowDeformation: false,
       iceReflections: false,
       godRays: false,
@@ -218,12 +277,18 @@ export function stepDownQuality(preset: ResolvedQuality): ResolvedQuality {
 /** Unknown core or memory counts never downgrade. */
 export function resolveQuality(p: QualityPreset, caps: DeviceCaps): ResolvedQuality {
   if (p !== 'auto') return p;
-  if (!caps.coarsePointer) {
+  if (!caps.coarsePointer && !caps.isIOS) {
     if (caps.gpuTier === 'software') return 'low';
     if (caps.gpuTier === 'apple_silicon' || caps.appleSilicon) return 'ultra';
     if (caps.gpuTier === 'integrated') return 'medium';
     const fewCores = caps.cores !== undefined && caps.cores <= 4;
     return fewCores ? 'medium' : 'high';
+  }
+  if (caps.isIOS) {
+    // Safari hides navigator.deviceMemory; default to balanced medium (1.5x Retina, directRender)
+    // and let the live FPS watchdog step down cleanly on older iPhones.
+    const fewCores = caps.cores !== undefined && caps.cores <= 2;
+    return fewCores ? 'low' : 'medium';
   }
   const fewCores = caps.cores !== undefined && caps.cores <= 4;
   const lowMemory = caps.memoryGb !== undefined && caps.memoryGb <= 4;

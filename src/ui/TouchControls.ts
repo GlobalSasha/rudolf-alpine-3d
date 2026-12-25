@@ -47,6 +47,10 @@ export class TouchControls {
     this.knobEl = this.rootEl.querySelector<HTMLElement>('.alpine-stick-knob')!;
 
     this.rootEl.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Prevent iOS Safari proprietary pinch-zoom gesture during two-thumb steering + jump/brake
+    const blockGesture = (e: Event) => e.preventDefault();
+    this.rootEl.addEventListener('gesturestart', blockGesture, { passive: false });
+    this.rootEl.addEventListener('gesturechange', blockGesture, { passive: false });
     this.bindStick();
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((el) => {
       const button = el.dataset.touch as TouchButton;
@@ -55,13 +59,16 @@ export class TouchControls {
         e.preventDefault();
         e.stopPropagation();
       };
-      // Prevent Android WebView from synthesizing a delayed click onto newly-opened modal buttons
-      el.addEventListener('touchstart', suppressGhostClick, { passive: false });
+      // Suppress delayed synthetic clicks without blocking touchstart->pointerdown synthesis on iOS Safari
       el.addEventListener('touchend', suppressGhostClick, { passive: false });
       el.addEventListener('click', suppressGhostClick);
       el.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        el.setPointerCapture(e.pointerId);
+        try {
+          el.setPointerCapture(e.pointerId);
+        } catch {
+          // iOS WebKit may throw InvalidStateError during rapid multi-touch; release still fires via pointerup/cancel
+        }
         this.input.setTouchButton(button, true);
       });
       const release = () => this.input.setTouchButton(button, false);
@@ -152,7 +159,11 @@ export class TouchControls {
       if (this.stickPointer !== null) return;
       e.preventDefault();
       this.stickPointer = e.pointerId;
-      this.stickEl.setPointerCapture(e.pointerId);
+      try {
+        this.stickEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Safe fallback on iOS WebKit multi-touch edge cases
+      }
       move(e);
     });
     this.stickEl.addEventListener('pointermove', move);
