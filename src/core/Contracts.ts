@@ -377,10 +377,38 @@ export interface RunScoreBreakdown {
   wipeouts: number;
 }
 
+export type RunMode = 'solo' | 'duel';
+
+export interface DuelRivalResult {
+  name: string;
+  gear: GearType;
+  finished: boolean;
+  winner: 'rudolf' | 'grinch' | 'tie';
+  timeSeconds: number;
+  score: number;
+  giftsCollected: number;
+  totalGifts: number;
+  maxSpeedKmh: number;
+  tricksCount: number;
+  wipeouts: number;
+}
+
+export interface DuelLiveSnapshot {
+  gear: GearType;
+  progress: number;
+  /** Positive when Rudolf is ahead of Grinch, negative when Grinch leads (meters). */
+  gapMeters: number;
+  grinchFinished: boolean;
+  grinchScore: number;
+  grinchGifts: number;
+}
+
 export interface RunResult {
   telemetry?: RunTelemetryPoint[];
   events?: RunTelemetryEvent[];
   breakdown?: RunScoreBreakdown;
+  runMode?: RunMode;
+  duel?: DuelRivalResult;
   trackId: TrackId;
   gear: GearType;
   score: number;

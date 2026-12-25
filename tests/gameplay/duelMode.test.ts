@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest';
+import { TRACKS } from '../../src/data/tracks';
+import { TrackSurface } from '../../src/world/Surface';
+import {
+  buildDuelLiveSnapshot,
+  createDuelRivalState,
+  finalizeDuelResult,
+  pickRandomDuelGear,
+  stepDuelRival,
+} from '../../src/gameplay/DuelRival';
+import type { GearType, TrackId } from '../../src/core/Contracts';
+
+/** Deterministic PRNG (mulberry32) so statistical balance tests are 100% reproducible. */
+function makeRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe('Duel Mode — Rudolf vs Grinch', () => {
+  it('picks Grinch gear randomly across all 4 gear types', () => {
+    const rng = makeRng(20261225);
+    const counts: Record<GearType, number> = { ski: 0, snowboard: 0, sled: 0, saucer: 0 };
+    for (let i = 0; i < 400; i++) {
+      counts[pickRandomDuelGear(rng)] += 1;
+    }
+    for (const g of ['ski', 'snowboard', 'sled', 'saucer'] as const) {
+      expect(counts[g]).toBeGreaterThan(70);
+      expect(counts[g]).toBeLessThan(130);
+    }
+  });
+
+  it('keeps Grinch competitive with ~50% win rate across full simulated races on real tracks', () => {
+    const trackIds: TrackId[] = ['sunnegga', 'arlberg', 'streif', 'starspire'];
+    const surfaces = Object.fromEntries(trackIds.map((id) => [id, new TrackSurface(TRACKS[id])]));
+    const rng = makeRng(424242);
+
+    const totalRaces = 80;
+    let grinchWins = 0;
+    let rudolfWins = 0;
+
+    for (let race = 0; race < totalRaces; race++) {
+      const id = trackIds[race % trackIds.length]!;
+      const track = TRACKS[id];
+      const surface = surfaces[id]!;
+      const gifts = surface.getGifts();
+      const duel = createDuelRivalState(track, surface, gifts.length, rng);
+
+      // Simulate an authentic average human player skiing down the track (~23.5 m/s average with slight race variance)
+      const playerPace = 22.8 + (rng() - 0.5) * 1.4;
+      let playerZ = 2.0;
+      let playerTime = 0;
+      const dt = 0.05;
+
+      while (playerZ < track.length && playerTime < 140) {
+        playerTime += dt;
+        const sample = surface.sampleSurface(0, playerZ);
+        const ahead = surface.sampleSurface(0, Math.min(track.length, playerZ + 16));
+        const slope = Math.max(0.06, (sample.height - ahead.height) / 16);
+        const speed = playerPace * (1 + Math.min(0.35, (slope - 0.16) * 1.2));
+        playerZ += speed * dt;
+
+        stepDuelRival(
+          duel,
+          dt,
+          track,
+          surface,
+          gifts,
+          {
+            position: { x: sample.centerX, y: sample.height, z: playerZ },
+            speed,
+            progress: Math.min(1, playerZ / track.length),
+            finished: playerZ >= track.length,
+            wipeoutCount: 0,
+            mode: 'ground',
+          },
+          rng,
+        );
+      }
+
+      const result = finalizeDuelResult(duel, playerTime, track.length);
+      expect(Number.isFinite(result.timeSeconds)).toBe(true);
+      expect(result.score).toBeGreaterThan(0);
+      expect(result.maxSpeedKmh).toBeGreaterThan(40);
+      expect(result.giftsCollected).toBeGreaterThanOrEqual(0);
+      expect(result.giftsCollected).toBeLessThanOrEqual(gifts.length);
+
+      if (result.winner === 'grinch') grinchWins += 1;
+      else if (result.winner === 'rudolf') rudolfWins += 1;
+    }
+
+    const grinchWinRate = grinchWins / totalRaces;
+    // True ~50% competitive balance band (40%..60%)
+    expect(grinchWinRate).toBeGreaterThanOrEqual(0.4);
+    expect(grinchWinRate).toBeLessThanOrEqual(0.6);
+    expect(rudolfWins).toBeGreaterThan(25);
+  });
+
+  it('reports live gap snapshot and accurate finish comparison metrics', () => {
+    const track = TRACKS.sunnegga;
+    const surface = new TrackSurface(track);
+    const gifts = surface.getGifts();
+    const rng = makeRng(777);
+    const duel = createDuelRivalState(track, surface, gifts.length, rng, 'snowboard');
+
+    const snap = buildDuelLiveSnapshot(duel, {
+      position: { x: 0, y: 0, z: duel.position.z + 15 },
+      progress: 0.05,
+    });
+    expect(snap.gear).toBe('snowboard');
+    expect(snap.gapMeters).toBe(15);
+    expect(snap.grinchFinished).toBe(false);
+
+    duel.finished = true;
+    duel.finishTimeSeconds = 52.4;
+    duel.giftsCollected = 19;
+    duel.score = 14800;
+    duel.tricksCount = 4;
+    duel.maxSpeedKmh = 88.6;
+
+    const grinchWin = finalizeDuelResult(duel, 54.1, track.length);
+    expect(grinchWin.winner).toBe('grinch');
+    expect(grinchWin.timeSeconds).toBe(52.4);
+    expect(grinchWin.giftsCollected).toBe(19);
+    expect(grinchWin.maxSpeedKmh).toBe(89);
+
+    const rudolfWin = finalizeDuelResult(duel, 50.8, track.length);
+    expect(rudolfWin.winner).toBe('rudolf');
+  });
+});

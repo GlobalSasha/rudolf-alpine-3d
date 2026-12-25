@@ -4527,3 +4527,247 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
     transition: none !important;
   }
 }
+
+/* ==================== 6. DUEL MODE (RUDOLF VS GRINCH) ==================== */
+.ny-menu-screen .ny-btn-duel {
+  border: 3px solid #ffffff;
+  background: linear-gradient(180deg, #ffe270 0%, #f59e0b 58%, #d97706 100%);
+  color: #4f2000;
+  text-shadow: 0 1px 0 rgba(255, 250, 224, 0.7);
+  box-shadow: inset 0 3px 0 rgba(255, 252, 224, 0.72), 0 5px 0 #9a3412, 0 12px 24px rgba(180, 83, 9, 0.34);
+}
+
+.ny-menu-screen .ny-btn-duel .ny-btn-meta {
+  color: rgba(79, 32, 0, 0.82);
+}
+
+.ny-menu-screen .ny-btn-duel .ny-btn-arrow {
+  background: rgba(255, 255, 255, 0.85);
+  color: #b45309;
+}
+
+.ny-menu-screen .ny-btn-duel:active {
+  transform: translateY(3px) scale(0.97);
+  box-shadow: 0 2px 0 #9a3412;
+}
+
+.gs-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(7, 22, 52, 0.58);
+  border: 2px solid rgba(186, 226, 255, 0.5);
+}
+
+.gs-mode-btn {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 12px;
+  background: transparent;
+  color: #d6ebff;
+  font-family: var(--alpine-font);
+  font-size: 12.5px;
+  font-weight: 900;
+  cursor: pointer;
+  transition: background 140ms var(--toy-ease-out), color 140ms ease, transform 120ms var(--toy-ease-out);
+}
+
+.gs-mode-btn.active {
+  background: linear-gradient(180deg, #ffe37b 0%, #f59e0b 100%);
+  color: #542200;
+  box-shadow: 0 2px 0 #9a3412;
+}
+
+.gs-mode-btn[data-run-mode="duel"].active {
+  background: linear-gradient(180deg, #9ce847 0%, #4ca60e 100%);
+  color: #ffffff;
+  text-shadow: 0 1.5px 0 #1f4f05;
+  box-shadow: 0 2px 0 #1f4f05;
+}
+
+/* Live Duel gap badge in riding HUD */
+.alpine-duel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.8);
+  font-size: 12.5px;
+  font-weight: 900;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+  box-shadow: 0 6px 16px rgba(4, 14, 34, 0.42);
+  white-space: nowrap;
+}
+
+.alpine-duel-pill.is-ahead {
+  background: linear-gradient(180deg, #22c55e 0%, #15803d 100%);
+}
+
+.alpine-duel-pill.is-behind {
+  background: linear-gradient(180deg, #f43f5e 0%, #be123c 100%);
+}
+
+.alpine-duel-pill.is-even {
+  background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+}
+
+/* Finish Ribbon variants for Duel */
+.toy-finish-ribbon.is-duel-win {
+  background: linear-gradient(180deg, #52e57e 0%, #16a34a 58%, #15803d 100%);
+  border-color: #fff3c4;
+  text-shadow: 0 2.5px 0 #14532d;
+  box-shadow: inset 0 3px 0 rgba(215, 255, 228, 0.6), 0 5px 0 #14532d, 0 12px 24px rgba(10, 24, 58, 0.36);
+}
+
+.toy-finish-ribbon.is-duel-loss {
+  background: linear-gradient(180deg, #ff5b6f 0%, #dc2626 58%, #991b1b 100%);
+}
+
+/* Head-to-head comparison card inside Finish Victory Plaque */
+.delivery-card.toy-finish-plaque.is-duel {
+  width: min(496px, 94vw);
+}
+
+.delivery-card.toy-finish-plaque.is-duel .toy-finish-score {
+  display: none;
+}
+
+.delivery-card.toy-finish-plaque.is-duel .toy-finish-score-block {
+  padding: 6px 16px 4px;
+}
+
+.toy-duel-compare {
+  padding: 4px 16px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.toy-duel-head {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.toy-duel-racer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 7px 8px;
+  border-radius: 16px;
+  border: 2px solid #ffffff;
+  background: linear-gradient(180deg, #ffffff 0%, #eef6ff 100%);
+  box-shadow: 0 3px 0 #bfd9f4;
+}
+
+.toy-duel-racer.is-g {
+  background: linear-gradient(180deg, #f7fee7 0%, #e4f8c4 100%);
+  box-shadow: 0 3px 0 #a3d962;
+}
+
+.toy-duel-racer.is-champ {
+  border-color: #fbbf24;
+  box-shadow: 0 3px 0 #d97706, 0 0 14px rgba(251, 191, 36, 0.35);
+}
+
+.toy-duel-who {
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #12376b;
+}
+
+.toy-duel-racer.is-g .toy-duel-who {
+  color: #2c5c07;
+}
+
+.toy-duel-gear {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #5b6f8a;
+}
+
+.toy-duel-vs {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ff5b6f 0%, #be123c 100%);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 900;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 0 #881337;
+}
+
+.toy-duel-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.toy-duel-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1.5px solid rgba(196, 168, 122, 0.3);
+}
+
+.toy-duel-metric {
+  font-size: 11.5px;
+  font-weight: 900;
+  color: #6b5332;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.toy-duel-cell {
+  font-size: 14px;
+  font-weight: 800;
+  color: #3b5375;
+  font-variant-numeric: tabular-nums;
+}
+
+.toy-duel-cell.is-r { text-align: left; }
+.toy-duel-cell.is-g { text-align: right; }
+
+.toy-duel-cell.is-win {
+  color: #15803d;
+  font-weight: 900;
+}
+
+.toy-duel-cell.is-g.is-win {
+  color: #be123c;
+}
+
+@media (max-width: 780px) and (orientation: portrait) {
+  .gs-mode-switch { padding: 2px; }
+  .gs-mode-btn { padding: 4px 9px; font-size: 11.5px; }
+  .toy-duel-compare { padding: 2px 10px 6px; gap: 6px; }
+  .toy-duel-row { padding: 4px 8px; }
+  .toy-duel-cell { font-size: 13px; }
+  .toy-duel-metric { font-size: 10.5px; }
+  .alpine-duel-pill { font-size: 11px; padding: 4px 10px; }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .delivery-card.toy-finish-plaque.is-duel { width: min(440px, 58vw); }
+  .toy-duel-compare { padding: 2px 10px 4px; gap: 4px; }
+  .toy-duel-racer { padding: 4px 6px; border-radius: 12px; }
+  .toy-duel-who { font-size: 12px; }
+  .toy-duel-gear { font-size: 10.5px; }
+  .toy-duel-rows { gap: 3px; }
+  .toy-duel-row { padding: 2.5px 8px; border-radius: 9px; }
+  .toy-duel-cell { font-size: 12px; }
+  .toy-duel-metric { font-size: 10px; }
+}

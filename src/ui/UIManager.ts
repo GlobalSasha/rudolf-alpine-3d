@@ -1,10 +1,12 @@
 import { trackCover } from './TrackCoverArt';
 import './styles.css';
 import type {
+  DuelLiveSnapshot,
   GameMode,
   GearType,
   InteractablePrompt,
   RiderState,
+  RunMode,
   RunResult,
   SnowType,
   TrackDefinition,
@@ -35,13 +37,14 @@ import { TRACK_LIST } from '../data/tracks';
 export interface UICallbacks {
   onEnterChalet: () => void;
   onNewGame?: () => void;
+  onStartDuel?: () => void;
   onContinueGame?: () => void;
   onOpenMainMenu?: () => void;
   onSetSoundEnabled?: (enabled: boolean) => void;
   onClearLeaderboard?: () => void;
   onSelectWeather: (weather: WeatherKind) => void;
   onToggleMute: () => void;
-  onStartRun: (trackId: TrackId, gear: GearType) => void;
+  onStartRun: (trackId: TrackId, gear: GearType, runMode?: RunMode) => void;
   onCloseGearSelect: () => void;
   onOpenGearSelect?: () => void;
   onNextTrack: () => void;
@@ -535,6 +538,7 @@ export class UIManager {
   private comboBadgeEl!: HTMLElement;
   private comboTextEl!: HTMLElement;
   private comboFillEl!: HTMLElement;
+  private duelPillEl!: HTMLElement;
   private progressDiffDotEl!: HTMLElement;
   private progressTrackEl!: HTMLElement;
   private progressTimerEl!: HTMLElement;
@@ -570,6 +574,8 @@ export class UIManager {
   private footerBackGearBtnEl!: HTMLButtonElement;
   private footerNextTracksBtnEl!: HTMLButtonElement;
   private footerStartBtnEl!: HTMLButtonElement;
+  private selectedRunMode: RunMode = 'solo';
+  private runModeBtns: HTMLButtonElement[] = [];
   private selectionSummaryEl!: HTMLElement;
   private trophyCountEl!: HTMLElement;
   private finishMedalEl!: HTMLElement;
@@ -586,10 +592,14 @@ export class UIManager {
   private finishCinematic = false;
   private totalFrame = 0;
   private finishModalEl!: HTMLElement;
+  private finishPlaqueEl!: HTMLElement;
+  private finishRibbonEl!: HTMLElement;
   private finishRecordBadgeEl!: HTMLElement;
   private finishTitleEl!: HTMLElement;
   private finishSubtitleEl!: HTMLElement;
   private finishStatsEl!: HTMLElement;
+  private finishDuelCompareEl!: HTMLElement;
+  private finishRetryBtnEl!: HTMLButtonElement;
 
   private pauseModalEl!: HTMLElement;
   private pauseMetaEl!: HTMLElement;
@@ -803,6 +813,7 @@ export class UIManager {
     trackName?: string,
     difficulty?: TrackDifficulty,
     activeTrack?: TrackDefinition,
+    duel?: DuelLiveSnapshot | null,
   ): void {
     const kmh = Math.round(rider.speed * 3.6);
     this.speedNumEl.textContent = String(kmh);
@@ -853,7 +864,31 @@ export class UIManager {
     ) {
       this.closeHint();
     }
-    this.trackMiniMap.update(rider);
+    this.trackMiniMap.update(rider, duel?.progress);
+
+    // Live Duel rival indicator pill
+    if (duel) {
+      const gearShort = GEAR_SHORT_LABELS[duel.gear] ?? 'Лыжи';
+      let statusText: string;
+      let leadClass: string;
+      if (duel.grinchFinished) {
+        statusText = `😈 Ёлкин (${gearShort}) · Финишировал!`;
+        leadClass = 'is-behind';
+      } else if (duel.gapMeters >= 2) {
+        statusText = `⚔ Ёлкин (${gearShort}) · Ты впереди +${duel.gapMeters} м`;
+        leadClass = 'is-ahead';
+      } else if (duel.gapMeters <= -2) {
+        statusText = `⚔ Ёлкин (${gearShort}) · Впереди на ${Math.abs(duel.gapMeters)} м!`;
+        leadClass = 'is-behind';
+      } else {
+        statusText = `⚔ Ёлкин (${gearShort}) · Ноздря в ноздрю!`;
+        leadClass = 'is-even';
+      }
+      this.duelPillEl.textContent = statusText;
+      this.duelPillEl.className = `alpine-duel-pill ${leadClass}`;
+    } else {
+      this.duelPillEl.className = 'alpine-duel-pill alpine-hidden';
+    }
 
     // Combo badge
     const showCombo = score.combo > 1.0 && score.comboTimer > 0;
@@ -924,16 +959,41 @@ export class UIManager {
     const track = this.trackDefMap.get(result.trackId) ?? TRACK_LIST[0];
     const th = getMedalThresholds(track);
     const medal = getMedal(result.score, th);
-    const starCount = medal === 'gold' ? 3 : medal === 'silver' ? 2 : medal === 'bronze' ? 1 : 0;
+    const duel = result.duel;
+    const isDuel = Boolean(duel);
+    const starCount = isDuel
+      ? duel!.winner === 'rudolf'
+        ? 3
+        : duel!.winner === 'tie'
+          ? 2
+          : 1
+      : medal === 'gold'
+        ? 3
+        : medal === 'silver'
+          ? 2
+          : medal === 'bronze'
+            ? 1
+            : 0;
     const stamps = {
       gold: 'УРА! ФИНИШ!',
       silver: 'ФИНИШ!',
       bronze: 'ФИНИШ!',
       none: 'ФИНИШ!',
     };
-    this.finishTitleEl.textContent = stamps[medal];
-    this.finishSubtitleEl.textContent = `${track.name} · ${GEAR_META[result.gear].icon} ${GEAR_FULL_LABELS[result.gear]}`;
-    this.finishRecordBadgeEl.classList.toggle('alpine-hidden', !isNewRecord);
+    this.finishPlaqueEl.classList.toggle('is-duel', isDuel);
+    this.finishRibbonEl.classList.toggle('is-duel-win', isDuel && duel!.winner === 'rudolf');
+    this.finishRibbonEl.classList.toggle('is-duel-loss', isDuel && duel!.winner === 'grinch');
+    this.finishTitleEl.textContent = isDuel
+      ? duel!.winner === 'rudolf'
+        ? '🏆 ПОБЕДА В ДУЭЛИ!'
+        : duel!.winner === 'grinch'
+          ? '😈 ЁЛКИН ПОБЕДИЛ!'
+          : '🤝 НИЧЬЯ В ДУЭЛИ!'
+      : stamps[medal];
+    this.finishSubtitleEl.textContent = isDuel
+      ? `⚔ Дуэль · ${track.name}`
+      : `${track.name} · ${GEAR_META[result.gear].icon} ${GEAR_FULL_LABELS[result.gear]}`;
+    this.finishRecordBadgeEl.classList.toggle('alpine-hidden', !isNewRecord || isDuel);
     this.q('[data-role="finish-route"]').innerHTML = renderRunReplaySvg(track, result.telemetry, result.events);
     if (this.finishRouteDetailsEl) this.finishRouteDetailsEl.open = false;
 
@@ -952,24 +1012,79 @@ export class UIManager {
       this.starChimeTimers.push(window.setTimeout(() => this.callbacks.onStarChime?.(i), 180 + i * 170));
     }
 
-    // 3 chunky playful kid-friendly stat badges (zero spreadsheet rows!)
     const tricksTotal = (result.breakdown?.tricksCount ?? 0) + (result.breakdown?.railsCount ?? 0);
-    this.finishStatsEl.innerHTML = `
-      <div class="toy-stat-card">
-        <span class="toy-stat-ic" aria-hidden="true">🎁</span>
-        <b class="toy-stat-val">${result.giftsCollected}/${result.totalGifts}</b>
-        <span class="toy-stat-lbl">Подарки</span>
-      </div>
-      <div class="toy-stat-card">
-        <span class="toy-stat-ic" aria-hidden="true">⚡</span>
-        <b class="toy-stat-val">${tricksTotal}</b>
-        <span class="toy-stat-lbl">Трюки</span>
-      </div>
-      <div class="toy-stat-card">
-        <span class="toy-stat-ic" aria-hidden="true">⏱</span>
-        <b class="toy-stat-val">${formatTime(result.timeSeconds)}</b>
-        <span class="toy-stat-lbl">Время</span>
-      </div>`;
+
+    if (isDuel && duel) {
+      const diffSec = Math.abs(result.timeSeconds - duel.timeSeconds).toFixed(1);
+      const timeSummary =
+        duel.winner === 'rudolf'
+          ? `Ты приехал быстрее Ёлкина на ${diffSec} с!`
+          : duel.winner === 'grinch'
+            ? `Ёлкин опередил тебя на ${diffSec} с — возьми реванш!`
+            : 'Финишировали одновременно!';
+      this.finishStarHintEl.textContent = timeSummary;
+      this.finishMedalEl.classList.add('alpine-hidden');
+      this.finishStatsEl.classList.add('alpine-hidden');
+      this.finishDuelCompareEl.classList.remove('alpine-hidden');
+
+      const row = (
+        icon: string,
+        label: string,
+        rVal: string,
+        gVal: string,
+        rBetter: boolean,
+        gBetter: boolean,
+      ) => `
+        <div class="toy-duel-row">
+          <span class="toy-duel-cell is-r ${rBetter ? 'is-win' : ''}">${rVal}</span>
+          <span class="toy-duel-metric"><span aria-hidden="true">${icon}</span> ${label}</span>
+          <span class="toy-duel-cell is-g ${gBetter ? 'is-win' : ''}">${gVal}</span>
+        </div>`;
+
+      const rSpeed = Math.round(result.maxSpeedKmh);
+      const gSpeed = Math.round(duel.maxSpeedKmh);
+      this.finishDuelCompareEl.innerHTML = `
+        <div class="toy-duel-head">
+          <div class="toy-duel-racer is-r ${duel.winner === 'rudolf' ? 'is-champ' : ''}">
+            <span class="toy-duel-who">${duel.winner === 'rudolf' ? '👑 ' : ''}🦌 Рудольф</span>
+            <span class="toy-duel-gear">${GEAR_META[result.gear].icon} ${GEAR_META[result.gear].short}</span>
+          </div>
+          <span class="toy-duel-vs">VS</span>
+          <div class="toy-duel-racer is-g ${duel.winner === 'grinch' ? 'is-champ' : ''}">
+            <span class="toy-duel-who">${duel.winner === 'grinch' ? '👑 ' : ''}😈 Ёлкин</span>
+            <span class="toy-duel-gear">${GEAR_META[duel.gear].icon} ${GEAR_META[duel.gear].short}</span>
+          </div>
+        </div>
+        <div class="toy-duel-rows">
+          ${row('⏱', 'Финиш', formatTime(result.timeSeconds), formatTime(duel.timeSeconds), result.timeSeconds < duel.timeSeconds - 0.04, duel.timeSeconds < result.timeSeconds - 0.04)}
+          ${row('🏆', 'Очки', result.score.toLocaleString('ru-RU'), duel.score.toLocaleString('ru-RU'), result.score > duel.score, duel.score > result.score)}
+          ${row('🎁', 'Подарки', `${result.giftsCollected}/${result.totalGifts}`, `${duel.giftsCollected}/${duel.totalGifts}`, result.giftsCollected > duel.giftsCollected, duel.giftsCollected > result.giftsCollected)}
+          ${row('💨', 'Скорость', `${rSpeed} км/ч`, `${gSpeed} км/ч`, rSpeed > gSpeed, gSpeed > rSpeed)}
+          ${row('⚡', 'Трюки', String(tricksTotal), String(duel.tricksCount), tricksTotal > duel.tricksCount, duel.tricksCount > tricksTotal)}
+        </div>`;
+      this.finishRetryBtnEl.textContent = '↻ Реванш!';
+    } else {
+      this.finishStatsEl.classList.remove('alpine-hidden');
+      this.finishDuelCompareEl.classList.add('alpine-hidden');
+      this.finishRetryBtnEl.textContent = '↻ Ещё раз';
+      // 3 chunky playful kid-friendly stat badges (zero spreadsheet rows!)
+      this.finishStatsEl.innerHTML = `
+        <div class="toy-stat-card">
+          <span class="toy-stat-ic" aria-hidden="true">🎁</span>
+          <b class="toy-stat-val">${result.giftsCollected}/${result.totalGifts}</b>
+          <span class="toy-stat-lbl">Подарки</span>
+        </div>
+        <div class="toy-stat-card">
+          <span class="toy-stat-ic" aria-hidden="true">⚡</span>
+          <b class="toy-stat-val">${tricksTotal}</b>
+          <span class="toy-stat-lbl">Трюки</span>
+        </div>
+        <div class="toy-stat-card">
+          <span class="toy-stat-ic" aria-hidden="true">⏱</span>
+          <b class="toy-stat-val">${formatTime(result.timeSeconds)}</b>
+          <span class="toy-stat-lbl">Время</span>
+        </div>`;
+    }
 
     const output = this.finishScoreEl;
     cancelAnimationFrame(this.totalFrame);
@@ -981,7 +1096,7 @@ export class UIManager {
       if (t < 1) this.totalFrame = requestAnimationFrame(count);
     };
     count(start);
-    this.renderFinishMedal(result);
+    if (!isDuel) this.renderFinishMedal(result);
     this.setMode('FINISH');
   }
 
@@ -1134,7 +1249,15 @@ export class UIManager {
                 <span class="ny-btn-arrow" aria-hidden="true">＋</span>
               </button>
 
-              <button type="button" class="ny-menu-btn ny-btn-glass" data-action="open-leaderboard" data-menu-item="2">
+              <button type="button" class="ny-menu-btn ny-btn-duel" data-action="open-duel" data-menu-item="2">
+                <span class="ny-btn-main">
+                  <span class="ny-btn-title">⚔ Дуэль с Ёлкиным</span>
+                  <span class="ny-btn-meta">Гонка до финиша · случайный снаряд</span>
+                </span>
+                <span class="ny-btn-arrow" aria-hidden="true">⚔</span>
+              </button>
+
+              <button type="button" class="ny-menu-btn ny-btn-glass" data-action="open-leaderboard" data-menu-item="3">
                 <span class="ny-btn-main">
                   <span class="ny-btn-title">Рейтинг</span>
                   <span class="ny-btn-meta">Рекорды трасс</span>
@@ -1264,6 +1387,7 @@ export class UIManager {
                 <div class="alpine-combo-bar-fill" data-role="combo-fill"></div>
               </div>
             </div>
+            <div class="alpine-duel-pill alpine-hidden" data-role="duel-pill"></div>
           </div>
 
           <div class="alpine-top-right alpine-hud-interactive">
@@ -1338,6 +1462,10 @@ export class UIManager {
                 </button>
               </div>
               <span class="gs-trophies" data-role="trophy-count">🏆 0 / ${TRACK_LIST.length * 3}</span>
+              <div class="gs-mode-switch" role="group" aria-label="Режим заезда">
+                <button type="button" class="gs-mode-btn active" data-run-mode="solo" aria-pressed="true">🎿 Соло</button>
+                <button type="button" class="gs-mode-btn" data-run-mode="duel" aria-pressed="false">⚔ Дуэль</button>
+              </div>
             </div>
             <button type="button" class="alpine-icon-btn" data-action="close-gear" aria-label="Закрыть выбор" title="Закрыть (Esc)">✕</button>
           </div>
@@ -1472,9 +1600,9 @@ export class UIManager {
       <button class="delivery-skip alpine-hidden" data-role="finish-skip">Пропустить ››</button>
       <div class="alpine-modal-backdrop toy-finish-backdrop alpine-hidden" data-role="finish-modal">
         <div class="toy-finish-track-pill" data-role="finish-subtitle"></div>
-        <section class="delivery-card toy-finish-plaque" role="dialog" aria-modal="true" aria-label="Итоги спуска">
+        <section class="delivery-card toy-finish-plaque" data-role="finish-plaque" role="dialog" aria-modal="true" aria-label="Итоги спуска">
           <div class="toy-finish-stars" data-role="finish-stars" aria-label="Заработанные звёзды"></div>
-          <div class="toy-ribbon toy-finish-ribbon"><b data-role="finish-title">ФИНИШ!</b></div>
+          <div class="toy-ribbon toy-finish-ribbon" data-role="finish-ribbon"><b data-role="finish-title">ФИНИШ!</b></div>
           <span class="toy-record-sticker alpine-hidden" data-role="finish-record">★ Новый рекорд!</span>
           <div class="toy-finish-score-block">
             <output class="toy-finish-score" data-role="finish-score">0</output>
@@ -1482,6 +1610,7 @@ export class UIManager {
             <span class="alpine-hidden" data-role="finish-medal"></span>
           </div>
           <div class="toy-finish-stats" data-role="finish-stats"></div>
+          <div class="toy-duel-compare alpine-hidden" data-role="finish-duel-compare"></div>
           <details class="toy-route-peek" data-role="finish-route-details">
             <summary>🗺 Показать маршрут спуска</summary>
             <div class="delivery-map">
@@ -1531,6 +1660,7 @@ export class UIManager {
     this.comboBadgeEl = this.q('[data-role="combo-badge"]');
     this.comboTextEl = this.q('[data-role="combo-text"]');
     this.comboFillEl = this.q('[data-role="combo-fill"]');
+    this.duelPillEl = this.q('[data-role="duel-pill"]');
     this.progressDiffDotEl = this.q('[data-role="progress-diff-dot"]');
     this.progressTrackEl = this.q('[data-role="progress-track"]');
     this.progressTimerEl = this.q('[data-role="progress-timer"]');
@@ -1592,10 +1722,15 @@ export class UIManager {
     }
 
     this.finishModalEl = this.q('[data-role="finish-modal"]');
+    this.finishPlaqueEl = this.q('[data-role="finish-plaque"]');
+    this.finishRibbonEl = this.q('[data-role="finish-ribbon"]');
     this.finishRecordBadgeEl = this.q('[data-role="finish-record"]');
     this.finishTitleEl = this.q('[data-role="finish-title"]');
     this.finishSubtitleEl = this.q('[data-role="finish-subtitle"]');
     this.finishStatsEl = this.q('[data-role="finish-stats"]');
+    this.finishDuelCompareEl = this.q('[data-role="finish-duel-compare"]');
+    this.finishRetryBtnEl = this.q<HTMLButtonElement>('.toy-finish-retry');
+    this.runModeBtns = Array.from(this.root.querySelectorAll<HTMLButtonElement>('[data-run-mode]'));
     this.finishStarsEl = this.q('[data-role="finish-stars"]');
     this.finishScoreEl = this.q('[data-role="finish-score"]');
     this.finishStarHintEl = this.q('[data-role="finish-star-hint"]');
@@ -1636,6 +1771,25 @@ export class UIManager {
       } else {
         this.callbacks.onEnterChalet();
       }
+    });
+
+    this.q('[data-action="open-duel"]').addEventListener('click', (ev) => {
+      this.menuBackdrop?.triggerSparkleBurst((ev as MouseEvent).clientX, (ev as MouseEvent).clientY);
+      this.setRunMode('duel');
+      this.hideMainMenu();
+      if (this.callbacks.onStartDuel) {
+        this.callbacks.onStartDuel();
+      } else {
+        this.callbacks.onEnterChalet();
+      }
+    });
+
+    this.runModeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = (btn.dataset.runMode as RunMode) || 'solo';
+        this.setRunMode(mode);
+        this.callbacks.onUiTick?.();
+      });
     });
 
     this.q('[data-action="open-leaderboard"]').addEventListener('click', (ev) => {
@@ -1941,17 +2095,31 @@ export class UIManager {
 
   private runLoading = false;
 
+  public setRunMode(mode: RunMode): void {
+    this.selectedRunMode = mode;
+    this.runModeBtns.forEach((btn) => {
+      const on = btn.dataset.runMode === mode;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+    if (!this.runLoading) {
+      this.footerStartBtnEl.innerHTML =
+        (mode === 'duel' ? '⚔ В дуэль!' : 'На старт!') + keyHint('Enter / Пробел');
+    }
+    this.updateSelectionSummary();
+  }
+
   public setRunLoading(loading: boolean): void {
     this.runLoading = loading;
     this.footerStartBtnEl.disabled = loading;
     this.footerStartBtnEl.innerHTML = loading
       ? 'Загрузка трассы…'
-      : 'На старт!' + keyHint('Enter / Пробел');
+      : (this.selectedRunMode === 'duel' ? '⚔ В дуэль!' : 'На старт!') + keyHint('Enter / Пробел');
   }
 
   private triggerStartRunFromUI(): void {
     if (this.runLoading) return;
-    this.callbacks.onStartRun(this.selectedTrackId, this.selectedGear);
+    this.callbacks.onStartRun(this.selectedTrackId, this.selectedGear, this.selectedRunMode);
   }
 
   private readonly handleMenuKeydown = (ev: KeyboardEvent): void => {
@@ -2269,10 +2437,11 @@ export class UIManager {
     const track = this.tracks.find((t) => t.id === this.selectedTrackId) ?? this.tracks[0];
     const gear = GEAR_META[this.selectedGear];
     if (!this.selectionSummaryEl) return;
+    const duelPrefix = this.selectedRunMode === 'duel' ? '⚔ Дуэль с Ёлкиным · ' : '';
     if (this.gearStep === 'gear') {
-      this.selectionSummaryEl.textContent = `${gear.icon} ${gear.title} · ${gear.badge}`;
+      this.selectionSummaryEl.textContent = `${duelPrefix}${gear.icon} ${gear.title} · ${gear.badge}`;
     } else if (track) {
-      this.selectionSummaryEl.textContent = `${gear.icon} ${gear.title} · ${track.name} · ${track.length} м`;
+      this.selectionSummaryEl.textContent = `${duelPrefix}${gear.icon} ${gear.title} · ${track.name} · ${track.length} м`;
     }
   }
 

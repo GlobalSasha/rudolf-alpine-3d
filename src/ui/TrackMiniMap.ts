@@ -73,6 +73,7 @@ export class TrackMiniMap {
   private readonly rudolfBoard: SVGGElement;
   private readonly rudolfSled: SVGGElement;
   private readonly rudolfSaucer: SVGGElement;
+  private readonly grinchRoot: SVGGElement;
 
   private activeTrackId: string | null = null;
   private samples: CurveSample[] = [];
@@ -175,6 +176,10 @@ export class TrackMiniMap {
     this.rudolfSled = sled;
     this.rudolfSaucer = saucer;
 
+    // 9. Miniature Grinch rival marker (shown in Duel mode)
+    this.grinchRoot = this.buildGrinchToken();
+    this.grinchRoot.style.display = 'none';
+
     this.svg.append(
       this.rimPath,
       this.bedPath,
@@ -186,8 +191,22 @@ export class TrackMiniMap {
       this.jumpsGroup,
       this.startDot,
       this.finishGroup,
+      this.grinchRoot,
       this.rudolfRoot,
     );
+  }
+
+  private buildGrinchToken(): SVGGElement {
+    const g = el('g', { class: 'alpine-track-grinch' });
+    g.append(
+      el('circle', { cx: 0, cy: -1, r: 5.2, fill: '#0b2410', opacity: '0.42' }),
+      el('circle', { cx: 0, cy: -2, r: 4.5, fill: '#88d42c', stroke: '#ffffff', 'stroke-width': 1.4 }),
+      el('path', { d: 'M -3.5 -4.6 Q 0 -9.2 3.8 -4.4 Z', fill: '#e11d48' }),
+      el('circle', { cx: 3.8, cy: -4.8, r: 1.3, fill: '#ffffff' }),
+      el('circle', { cx: -1.4, cy: -2.4, r: 0.75, fill: '#122208' }),
+      el('circle', { cx: 1.4, cy: -2.4, r: 0.75, fill: '#122208' }),
+    );
+    return g;
   }
 
   public setTrack(track: TrackDefinition): void {
@@ -311,11 +330,19 @@ export class TrackMiniMap {
     }
   }
 
-  public update(rider: RiderState): void {
+  public update(rider: RiderState, grinchProgress?: number): void {
     if (!this.samples.length) return;
 
     const progress = clamp(rider.progress, 0, 1);
     const sample = this.evaluate(progress);
+
+    if (typeof grinchProgress === 'number' && Number.isFinite(grinchProgress)) {
+      const gs = this.evaluate(clamp(grinchProgress, 0, 1));
+      this.grinchRoot.style.display = '';
+      this.grinchRoot.setAttribute('transform', `translate(${gs.x.toFixed(1)}, ${(gs.y - 3.2).toFixed(1)})`);
+    } else {
+      this.grinchRoot.style.display = 'none';
+    }
 
     // Reveal the glowing skied ribbon strictly behind Rudolf
     const dashOffset = Math.max(0, this.totalLength - sample.cumLen);

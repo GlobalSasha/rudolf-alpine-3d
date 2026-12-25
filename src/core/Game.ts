@@ -4,6 +4,7 @@ import type {
   GearType,
   GiftItem,
   RiderState,
+  RunMode,
   SurfaceSampler,
   TrackDefinition,
   TrackId,
@@ -45,6 +46,14 @@ import {
 } from '../player/RudolfController';
 import { CameraController } from '../player/CameraController';
 import { giftReach, NEAR_MISS_POINTS, NearMissTracker, SNOWBALL_NEAR_MISS, speedRush, stompPoints } from '../gameplay/RideMoments';
+import {
+  buildDuelLiveSnapshot,
+  createDuelRivalState,
+  DuelGrinchVisual,
+  finalizeDuelResult,
+  stepDuelRival,
+  type DuelSimState,
+} from '../gameplay/DuelRival';
 import { ScoreSystem, type FinalizeRunOutcome } from '../gameplay/ScoreSystem';
 import {
   clearSavedSession,
@@ -112,6 +121,10 @@ export class Game {
   // Active slope state
   private activeTrack: TrackDefinition = TRACKS.sunnegga;
   private activeGear: GearType = 'ski';
+  private activeRunMode: RunMode = 'solo';
+  private duelState: DuelSimState | null = null;
+  private duelVisual: DuelGrinchVisual | null = null;
+  private duelNotifiedGrinchFinish = false;
   private activeSurface: TrackSurface | null = null;
   /** Same piste with turbo gates, bonus slalom, snowmen and mega-kicker pops, as RiderPhysics sees it */
   private physicsSurface: SurfaceSampler | null = null;
@@ -224,6 +237,9 @@ export class Game {
       onNewGame: () => {
         this.startFreshChaletSession();
       },
+      onStartDuel: () => {
+        this.openDuelWizardFromMenu();
+      },
       onContinueGame: () => {
         this.continueSavedSession();
       },
@@ -261,10 +277,10 @@ export class Game {
         saveSoundEnabled(this.soundEnabled);
         this.ui.setMuted(muted);
       },
-      onStartRun: (trackId: TrackId, gear: GearType) => {
+      onStartRun: (trackId: TrackId, gear: GearType, runMode: RunMode = 'solo') => {
         if (this.soundEnabled) this.audio.unlock();
         this.audio.playUIClick();
-        void this.startSlopeRun(trackId, gear);
+        void this.startSlopeRun(trackId, gear, runMode);
       },
       onCloseGearSelect: () => {
         this.audio.playUIClick();
@@ -277,12 +293,12 @@ export class Game {
       onNextTrack: () => {
         this.audio.playUIClick();
         const index = TRACK_LIST.findIndex(track => track.id === this.activeTrack.id);
-        void this.startSlopeRun(TRACK_LIST[(index + 1) % TRACK_LIST.length].id, this.activeGear);
+        void this.startSlopeRun(TRACK_LIST[(index + 1) % TRACK_LIST.length].id, this.activeGear, this.activeRunMode);
       },
       onSkipFinish: () => this.showFinishReport(),
       onRetryRun: () => {
         this.audio.playUIClick();
-        void this.startSlopeRun(this.activeTrack.id, this.activeGear);
+        void this.startSlopeRun(this.activeTrack.id, this.activeGear, this.activeRunMode);
       },
       onReturnToChalet: () => {
         this.audio.playUIClick();
@@ -420,7 +436,12 @@ export class Game {
       this.input.setEnabled(true);
       const trackParam = (params.get('track') as TrackId) || 'sunnegga';
       const gearParam = (params.get('gear') as GearType) || 'ski';
-      await this.startSlopeRun(TRACKS[trackParam] ? trackParam : 'sunnegga', ['snowboard', 'sled', 'saucer'].includes(gearParam) ? gearParam : 'ski');
+      const modeParam: RunMode = params.get('mode') === 'duel' ? 'duel' : 'solo';
+      await this.startSlopeRun(
+        TRACKS[trackParam] ? trackParam : 'sunnegga',
+        ['snowboard', 'sled', 'saucer'].includes(gearParam) ? gearParam : 'ski',
+        modeParam,
+      );
       this.countdownTimer = 0;
       this.setMode('RIDING');
     } else if (sceneParam === 'chalet') {
@@ -588,9 +609,34 @@ export class Game {
     this.walkYaw = pose.sitYaw;
   }
 
-  private async startSlopeRun(trackId: TrackId, gear: GearType): Promise<void> {
+  private openDuelWizardFromMenu(): void {
+    this.hasEntered = true;
+    this.input.setEnabled(true);
+    if (this.soundEnabled) {
+      this.audio.unlock();
+      this.audio.playUIClick();
+    }
+    this.activeRunMode = 'duel';
+    this.ui.setRunMode('duel');
+    this.setMode('GEAR_SELECT');
+  }
+
+  private clearDuelRival(): void {
+    if (this.duelVisual) {
+      this.scene.remove(this.duelVisual.root);
+      this.duelVisual.dispose();
+      this.duelVisual = null;
+    }
+    this.duelState = null;
+    this.duelNotifiedGrinchFinish = false;
+  }
+
+  private async startSlopeRun(trackId: TrackId, gear: GearType, runMode: RunMode = 'solo'): Promise<void> {
     this.activeTrack = TRACKS[trackId] ?? TRACKS.sunnegga;
     this.activeGear = gear;
+    this.activeRunMode = runMode;
+    this.ui.setRunMode(runMode);
+    this.clearDuelRival();
     this.ui.setRunLoading(true);
     // Let WebKit / Chromium actually paint "Загрузка трассы…" before synchronous mesh build starts
     await new Promise<void>((resolve) =>
@@ -687,14 +733,32 @@ export class Game {
 
     // Start score tracking & countdown
     this.score.startRun(this.activeTrack.id, this.activeGear, this.activeGifts.length);
+
+    // Spawn Grinch Duel rival with randomly selected gear right beside Rudolf at the start gate!
+    if (this.activeRunMode === 'duel' && this.activeSurface) {
+      this.duelState = createDuelRivalState(this.activeTrack, this.activeSurface, this.activeGifts.length);
+      this.duelVisual = new DuelGrinchVisual(this.duelState.gear);
+      this.duelVisual.update(0.016, this.elapsedTime, this.duelState, this.riderState.position);
+      this.scene.add(this.duelVisual.root);
+      const gearNames: Record<GearType, string> = {
+        ski: 'Лыжи',
+        snowboard: 'Сноуборд',
+        sled: 'Санки',
+        saucer: 'Ледянка',
+      };
+      this.ui.showToast(`⚔ ДУЭЛЬ! Ёлкин выбрал: ${gearNames[this.duelState.gear]}`, 3200);
+    }
+
     this.persistSession();
     this.countdownTimer = 2.6;
     this.setMode('COUNTDOWN');
-    this.ui.updateRidingHUD(this.riderState, this.score.getSnapshot(), this.activeTrack.name, this.activeTrack.difficulty, this.activeTrack);
+    const duelSnap = this.duelState ? buildDuelLiveSnapshot(this.duelState, this.riderState) : null;
+    this.ui.updateRidingHUD(this.riderState, this.score.getSnapshot(), this.activeTrack.name, this.activeTrack.difficulty, this.activeTrack, duelSnap);
     this.ui.setCountdown('3');
   }
 
   private returnToChalet(): void {
+    this.clearDuelRival();
     if (this.activeSlopeWorld) {
       this.scene.remove(this.activeSlopeWorld.group);
       this.activeSlopeWorld.dispose();
@@ -1136,6 +1200,9 @@ export class Game {
         ? (x: number, z: number) => this.activeSurface!.sampleSurface(x, z).height
         : undefined;
       this.rudolf.updateRiding(dt, this.riderState, this.weather.getState());
+      if (this.duelState && this.duelVisual) {
+        this.duelVisual.update(dt, this.elapsedTime, this.duelState, this.riderState.position);
+      }
       this.updateContactShadow();
       this.cameraCtrl.updateRiding(dt, this.riderState, 'COUNTDOWN', sampleGroundY);
     }
@@ -1393,14 +1460,39 @@ export class Game {
       sampleGroundY,
     );
     this.rudolf.updateRiding(dt, this.riderState, weatherState);
+    if (this.duelState && this.duelVisual) {
+      const duelEv = stepDuelRival(
+        this.duelState,
+        dt,
+        this.activeTrack,
+        this.physicsSurface,
+        this.activeGifts,
+        this.riderState,
+      );
+      this.duelVisual.update(dt, this.elapsedTime, this.duelState, this.riderState.position);
+      if (duelEv.justFinished && !this.duelNotifiedGrinchFinish && !this.riderState.finished) {
+        this.duelNotifiedGrinchFinish = true;
+        this.audio.playClockChime();
+        this.ui.showTrickPopup('😈 Ёлкин финишировал первым! Жми к финишу!');
+      }
+    }
     this.updateContactShadow();
     this.cameraCtrl.updateRiding(dt, this.riderState, this.mode, sampleGroundY);
-    this.ui.updateRidingHUD(this.riderState, this.score.getSnapshot(), this.activeTrack.name, this.activeTrack.difficulty, this.activeTrack);
+    const duelSnap = this.duelState ? buildDuelLiveSnapshot(this.duelState, this.riderState) : null;
+    this.ui.updateRidingHUD(this.riderState, this.score.getSnapshot(), this.activeTrack.name, this.activeTrack.difficulty, this.activeTrack, duelSnap);
     this.ui.setSpeedLines(speedRush(this.riderState.speed, this.cameraCtrl.getSurge()));
 
     // Check finish line
     if (this.riderState.finished) {
       const outcome = this.score.finalizeRun();
+      outcome.result.runMode = this.activeRunMode;
+      if (this.duelState) {
+        outcome.result.duel = finalizeDuelResult(
+          this.duelState,
+          outcome.result.timeSeconds,
+          this.activeTrack.length,
+        );
+      }
       this.audio.playFinish();
       this.activeSlopeWorld.triggerFinishDelivery(outcome.result.giftsCollected, () => {
         if (this.pendingFinishOutcome) this.audio.playDeliveryChime();
@@ -1454,6 +1546,10 @@ export class Game {
     pos.y = ground(pos.x, pos.z);
     this.activeSlopeWorld.update(dt, this.elapsedTime, this.weather.getState(), this.sky.getSunDirection());
     this.rudolf.updateFinish(dt, this.weather.getState(), pos, age);
+    if (this.duelState && this.duelVisual && this.physicsSurface) {
+      stepDuelRival(this.duelState, dt, this.activeTrack, this.physicsSurface, this.activeGifts, this.riderState);
+      this.duelVisual.update(dt, this.elapsedTime, this.duelState, pos);
+    }
     this.updateContactShadow();
     this.cameraCtrl.updateRiding(dt, this.riderState, 'FINISH', ground);
     if (this.pendingFinishOutcome && !this.finishCinematicTimer) this.showFinishReport();
@@ -1593,6 +1689,7 @@ export class Game {
     this.contactShadow.dispose();
     this.snowDeform.dispose();
     this.chaletWorld.dispose();
+    this.clearDuelRival();
     this.activeSlopeWorld?.dispose();
     this.weather.dispose();
     this.sky.dispose();
