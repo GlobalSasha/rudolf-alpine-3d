@@ -1076,4 +1076,20 @@ describe('arcade tricks, clean stomp and quick get-up', () => {
     expect(slow.wipeoutCount).toBe(1);
     expect(slow.position.z).toBeGreaterThan(tree.z);
   });
+
+  it('prevents riders from passing through solid tunnel walls when steering hard sideways', () => {
+    const surface = new TrackSurface(TRACKS.bellevarde);
+    const tunnel = TRACKS.bellevarde.tunnels![0]!;
+    const zStart = tunnel.zStart + 20;
+    const c = surface.sampleSurface(0, zStart);
+    const r = moving(surface, 18);
+    r.position = { x: c.centerX, y: c.height, z: zStart };
+    r.velocity = { x: 14, y: -2, z: 16 };
+    for (let i = 0; i < 120; i++) {
+      ride(r, surface, 1, { steer: 1 });
+      if (!r.inTunnel) continue;
+      const cur = surface.sampleSurface(r.position.x, r.position.z);
+      expect(Math.abs(r.position.x - cur.centerX)).toBeLessThanOrEqual(cur.trackHalfWidth + 1.6);
+    }
+  });
 });

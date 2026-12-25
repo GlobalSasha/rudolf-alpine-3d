@@ -1602,6 +1602,7 @@ export class ChaletWorld {
         opacity: 0.72,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        fog: false,
         side: THREE.DoubleSide,
       }),
     );
@@ -1721,6 +1722,7 @@ export class ChaletWorld {
         transparent: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        fog: false,
       }),
     );
 
@@ -2384,7 +2386,11 @@ export class ChaletWorld {
         );
         clone.traverse((o) => {
           if (o instanceof THREE.Mesh) {
-            o.castShadow = true;
+            const matName = Array.isArray(o.material)
+              ? o.material.map((m) => m.name).join(' ')
+              : o.material?.name ?? '';
+            const isFrond = /frond/i.test(o.name) || /frond/i.test(matName);
+            o.castShadow = !isFrond;
             o.receiveShadow = true;
           }
         });

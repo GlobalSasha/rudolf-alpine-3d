@@ -50,6 +50,8 @@ export interface DuelSimState {
   maxSpeedKmh: number;
   tricksCount: number;
   wipeouts: number;
+  /** Smoothed player speed (m/s) used to anchor Grinch's pace naturally for both casual & pro players. */
+  smoothedPlayerSpeed: number;
   /** Symmetric race-day form bias so Grinch wins ~50% of competitive duels. */
   raceForm: number;
   /** 1 when Grinch rolls a pro-sprint duel, -1 when he rolls a slightly looser duel. */
@@ -109,6 +111,7 @@ export function createDuelRivalState(
     maxSpeedKmh: 0,
     tricksCount: 0,
     wipeouts: 0,
+    smoothedPlayerSpeed: 17.5,
     raceForm,
     sprintTier,
     laneTargetOffset: 2.2,
@@ -169,31 +172,41 @@ export function stepDuelRival(
   }
   state.stumbleCooldown = Math.max(0, state.stumbleCooldown - safeDt);
 
-  // 1. Target longitudinal speed: base gear cruise + real slope steepness + gentle competitive pacing
+  // 1. Target longitudinal speed anchored smoothly to Rudolf's real pace so duels stay close & fair
+  //    for BOTH fast (~23 m/s) AND casual (~16 m/s) players — Grinch never bolts 200m ahead!
   const profile = GEAR_PROFILE[state.gear];
-  const slopeFactor = 1 + Math.min(0.45, Math.max(-0.15, (slopeDrop - 0.16) * 1.45));
-  const snowMult = sample.snowType === 'ice' ? 1.07 : sample.snowType === 'powder' ? 0.92 : 1.0;
+  const slopeFactor = 0.82 + Math.min(0.32, Math.max(-0.12, (slopeDrop - 0.14) * 0.85));
+  const snowMult = sample.snowType === 'ice' ? 1.05 : sample.snowType === 'powder' ? 0.94 : 1.0;
 
-  // Match Rudolf's real pace smoothly so races are exciting side-by-side battles across all 14 tracks,
-  // while tapering rubber-banding in the final 14% so true raceForm + momentum cleanly decide the winner.
   const progress = Math.min(1, Math.max(0, state.position.z / trackLen));
-  const gapToRudolf = rudolf.position.z - state.position.z; // >0 if Rudolf ahead
-  const rudolfEffectiveSpeed = Math.max(12, rudolf.speed);
+  const gapToRudolf = rudolf.position.z - state.position.z; // >0 if Rudolf ahead, <0 if Grinch ahead
+  const playerRecovering = rudolf.mode === 'wipeout' || rudolf.mode === 'recover';
+  const rudolfInstSpeed = playerRecovering ? Math.max(5.5, rudolf.speed * 0.55) : Math.max(8.5, rudolf.speed);
+  state.smoothedPlayerSpeed += (rudolfInstSpeed - state.smoothedPlayerSpeed) * Math.min(1, safeDt * 1.4);
 
-  // Elastic band weight is high mid-race (keeps duels close & exciting), tapers to 0.22 in final sprint
-  const sprintFade = progress > 0.84 ? Math.max(0.22, 1 - (progress - 0.84) / 0.16 * 0.78) : 1.0;
-  const elasticDelta = Math.max(-3.6, Math.min(4.2, gapToRudolf * 0.11 * sprintFade));
+  const terrainRef = profile.cruiseSpeed * slopeFactor * snowMult;
+  const basePace = (state.smoothedPlayerSpeed * 0.85 + terrainRef * 0.15) * (1 + state.raceForm * 0.9);
 
-  // Final sprint kick reflects Grinch's raceForm (~50% wins vs steady player)
-  const sprintKick = progress > 0.76 ? state.raceForm * 38 : state.raceForm * 22;
+  // Mid-race elastic band keeps Grinch in exciting visual range (~16–30m) and tapers in the final 16%
+  const sprintFade = progress > 0.84 ? Math.max(0.18, 1 - ((progress - 0.84) / 0.16) * 0.82) : 1.0;
+  let elasticDelta = 0;
+  if (gapToRudolf < -14) {
+    // Lead cap: smoothly ease off whenever Grinch pulls well ahead so he never bolts away
+    elasticDelta = Math.max(-8.0, (gapToRudolf + 14) * 0.22 * sprintFade);
+  } else if (gapToRudolf > 6) {
+    // Catch-up when Rudolf pulls ahead
+    elasticDelta = Math.min(5.6, (gapToRudolf - 6) * 0.20 * sprintFade);
+  }
 
-  const basePace =
-    Math.max(profile.cruiseSpeed * slopeFactor * snowMult, rudolfEffectiveSpeed * (0.97 + state.raceForm));
+  // Final sprint kick reflects Grinch's symmetric raceForm (~50% wins across both fast & casual riders)
+  const sprintKick = progress > 0.78 ? state.raceForm * 36 : state.raceForm * 16;
+
   let desiredSpeed = basePace + elasticDelta + sprintKick;
   if (state.stumbleTimer > 0) {
-    desiredSpeed *= 0.62;
+    desiredSpeed *= 0.68;
   }
-  desiredSpeed = Math.max(11.5, Math.min(profile.maxSpeed * 1.12, desiredSpeed));
+  const minFloor = gapToRudolf < -16 ? Math.max(7.5, state.smoothedPlayerSpeed * 0.72) : 9.8;
+  desiredSpeed = Math.max(minFloor, Math.min(profile.maxSpeed * 1.04, desiredSpeed));
 
   const accelRate = state.speed < 8 ? 5.2 : 2.8;
   state.speed += (desiredSpeed - state.speed) * Math.min(1, safeDt * accelRate);

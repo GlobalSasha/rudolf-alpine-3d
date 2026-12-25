@@ -44,8 +44,8 @@ interface LiftTowerPoint {
 }
 
 const LIFT_HALF_GAUGE = 2.45;
-const GONDOLA_COUNT = 16;
-const GONDOLA_SPEED = 4.8; // m/s authentic alpine gondola cruise
+const GONDOLA_COUNT = 28;
+const GONDOLA_SPEED = 5.4; // m/s authentic alpine gondola cruise
 const SMOKE_PUFFS_PER_HUT = 10;
 
 function mulberry32(seed: number): () => number {
@@ -147,6 +147,13 @@ export class AlpineResortProps {
   private readonly gondolas: GondolaInstance[] = [];
   private readonly gondolaMeshes: THREE.InstancedMesh[] = [];
   private readonly bullwheels: THREE.Object3D[] = [];
+  private readonly crossingCabins: Array<{
+    mesh: THREE.Group;
+    pA: THREE.Vector3;
+    pB: THREE.Vector3;
+    phase: number;
+    speed: number;
+  }> = [];
 
   // Chimney smoke animation state
   private smokeMesh: THREE.InstancedMesh | null = null;
@@ -196,8 +203,9 @@ export class AlpineResortProps {
 
     const rand = mulberry32((this.track.seed ^ 0x4a7f2b1d) >>> 0);
 
-    // 1. Animated Alpine Gondola / SkiLift running parallel on the right side
+    // 1. Animated Alpine Gondola / Funicular running visibly beside the slope + 2 overhead crossings!
     const liftTowers = this.buildSkiLift();
+    this.buildOverheadCrossingFuniculars();
 
     // 2. Iconic orange diamond-mesh B-Net safety barriers on sharp outer turns
     this.buildSafetyBNet();
@@ -226,13 +234,13 @@ export class AlpineResortProps {
     const totalSpanZ = zEnd - zStart;
     const towerCount = Math.max(6, Math.round(totalSpanZ / 130) + 1);
 
-    // Compute tower positions along centerX + trackHalfWidth + 14..22m
+    // Place lift towers prominently right beside the piste shoulder (8.0..12.5m) so funiculars are always clearly visible!
     const rawStations: Array<{ z: number; x: number; offset: number }> = [];
     for (let i = 0; i < towerCount; i++) {
       const t = i / (towerCount - 1);
       const z = THREE.MathUtils.lerp(zStart, zEnd, t);
       const center = this.surface.sampleSurface(0, z);
-      const baseOffset = 17.5;
+      const baseOffset = 9.5;
       rawStations.push({
         z,
         x: center.centerX + center.trackHalfWidth + baseOffset,
@@ -240,7 +248,7 @@ export class AlpineResortProps {
       });
     }
 
-    // Nudge stations gently outward (up to +22m) if any span chord gets close to piste shoulder
+    // Nudge stations gently outward (up to +12.8m) if any span chord gets too close to piste shoulder
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < rawStations.length - 1; i++) {
         const a = rawStations[i];
@@ -250,11 +258,11 @@ export class AlpineResortProps {
           const mz = THREE.MathUtils.lerp(a.z, b.z, u);
           const mx = THREE.MathUtils.lerp(a.x, b.x, u);
           const mid = this.surface.sampleSurface(0, mz);
-          const minSafeX = mid.centerX + mid.trackHalfWidth + 14.0;
+          const minSafeX = mid.centerX + mid.trackHalfWidth + 7.6;
           if (mx < minSafeX) {
-            const delta = Math.min(4.2, minSafeX - mx);
-            a.offset = THREE.MathUtils.clamp(a.offset + delta * (1 - u), 14.5, 21.8);
-            b.offset = THREE.MathUtils.clamp(b.offset + delta * u, 14.5, 21.8);
+            const delta = Math.min(3.4, minSafeX - mx);
+            a.offset = THREE.MathUtils.clamp(a.offset + delta * (1 - u), 8.2, 12.8);
+            b.offset = THREE.MathUtils.clamp(b.offset + delta * u, 8.2, 12.8);
             const ca = this.surface.sampleSurface(0, a.z);
             const cb = this.surface.sampleSurface(0, b.z);
             a.x = ca.centerX + ca.trackHalfWidth + a.offset;
@@ -465,8 +473,8 @@ export class AlpineResortProps {
     const cableSegs = Math.max(64, towers.length * 14);
     const cableGeo = this.trackGeo(
       mergePartGeometries([
-        new THREE.TubeGeometry(downhillCurve, cableSegs, 0.068, 5, false),
-        new THREE.TubeGeometry(uphillCurve, cableSegs, 0.068, 5, false),
+        new THREE.TubeGeometry(downhillCurve, cableSegs, 0.088, 5, false),
+        new THREE.TubeGeometry(uphillCurve, cableSegs, 0.088, 5, false),
       ]),
     );
     const cableMesh = new THREE.Mesh(cableGeo, cableMat);
@@ -875,7 +883,7 @@ export class AlpineResortProps {
       this.dummy.position.copy(this.tmpPos);
       this.tmpEuler.set(pitch, yaw, roll, 'YXZ');
       this.dummy.quaternion.setFromEuler(this.tmpEuler);
-      this.dummy.scale.setScalar(1);
+      this.dummy.scale.setScalar(1.32);
       this.dummy.updateMatrix();
 
       for (let m = 0; m < this.gondolaMeshes.length; m++) {
@@ -2645,12 +2653,91 @@ export class AlpineResortProps {
     return false;
   }
 
+  /** Two scenic high-overhead alpine funicular lines crossing right across the sky above the piste! */
+  private buildOverheadCrossingFuniculars(): void {
+    const steelMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x3b4656, metalness: 0.78, roughness: 0.36 }));
+    const cableMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x1b2029, metalness: 0.85, roughness: 0.4 }));
+    const cabinRedMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xd92638, metalness: 0.25, roughness: 0.3 }));
+    const cabinGoldMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.35, roughness: 0.28 }));
+    const glassMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xfff0c2, emissive: new THREE.Color(0xffb44c), emissiveIntensity: 1.6, roughness: 0.2 }));
+    const towerGeo = this.trackGeo(new THREE.CylinderGeometry(0.45, 0.95, 22, 8));
+    towerGeo.translate(0, 11, 0);
+    const armGeo = this.trackGeo(new THREE.BoxGeometry(1.1, 0.85, 6.2));
+    const cabinBodyGeo = this.trackGeo(new THREE.BoxGeometry(3.2, 2.35, 2.2));
+    const cabinWinGeo = this.trackGeo(new THREE.BoxGeometry(2.7, 1.05, 2.28));
+    const hangerGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 2.4, 6));
+
+    const marks = [0.22, 0.58];
+    marks.forEach((frac, idx) => {
+      const z = this.track.length * frac;
+      const c = this.surface.sampleSurface(0, z);
+      const spanHalf = c.trackHalfWidth + 14.5;
+      const leftX = c.centerX - spanHalf;
+      const rightX = c.centerX + spanHalf;
+      const leftY = this.surface.sampleSurface(leftX, z).height;
+      const rightY = this.surface.sampleSurface(rightX, z).height;
+      const cableYLeft = Math.max(leftY, c.height) + 17.5;
+      const cableYRight = Math.max(rightY, c.height) + 17.5;
+
+      for (const [tx, ty] of [[leftX, leftY], [rightX, rightY]] as const) {
+        const pylon = new THREE.Mesh(towerGeo, steelMat);
+        pylon.position.set(tx, ty - 1.0, z);
+        pylon.castShadow = true;
+        this.group.add(pylon);
+        const cross = new THREE.Mesh(armGeo, steelMat);
+        cross.position.set(tx, Math.max(ty, c.height) + 17.5, z);
+        this.group.add(cross);
+      }
+
+      for (const zOff of [-1.8, 1.8]) {
+        const pA = new THREE.Vector3(leftX, cableYLeft, z + zOff);
+        const pB = new THREE.Vector3(rightX, cableYRight, z + zOff);
+        const mid = pA.clone().lerp(pB, 0.5);
+        mid.y -= 1.35;
+        const curve = new THREE.QuadraticBezierCurve3(pA, mid, pB);
+        const cable = new THREE.Mesh(this.trackGeo(new THREE.TubeGeometry(curve, 24, 0.1, 6, false)), cableMat);
+        this.group.add(cable);
+
+        for (let k = 0; k < 2; k++) {
+          const cabin = new THREE.Group();
+          const hanger = new THREE.Mesh(hangerGeo, steelMat);
+          hanger.position.y = -1.2;
+          const body = new THREE.Mesh(cabinBodyGeo, (idx + k + (zOff > 0 ? 1 : 0)) % 2 === 0 ? cabinRedMat : cabinGoldMat);
+          body.position.y = -3.1;
+          body.castShadow = true;
+          const win = new THREE.Mesh(cabinWinGeo, glassMat);
+          win.position.y = -2.85;
+          cabin.add(hanger, body, win);
+          this.group.add(cabin);
+          this.crossingCabins.push({
+            mesh: cabin,
+            pA: zOff < 0 ? pA : pB,
+            pB: zOff < 0 ? pB : pA,
+            phase: (k * 0.5 + idx * 0.25) % 1,
+            speed: 0.085,
+          });
+        }
+      }
+    });
+  }
+
   public update(dt: number, elapsedTime: number): void {
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
 
-    // 1. Glide all 16 gondola cabins along the exact catenary cable loop with gentle wind sway
+    // 1. Glide all 28 gondola cabins along the exact catenary cable loop with gentle wind sway
     this.gondolaTravel = (this.gondolaTravel + safeDt * GONDOLA_SPEED) % Math.max(1, this.cableLoopTotalLen);
     this.updateGondolas(elapsedTime);
+
+    // Animate scenic overhead crossing funicular cabins
+    for (let i = 0; i < this.crossingCabins.length; i++) {
+      const cc = this.crossingCabins[i]!;
+      const u = (elapsedTime * cc.speed + cc.phase) % 1.0;
+      const x = THREE.MathUtils.lerp(cc.pA.x, cc.pB.x, u);
+      const z = THREE.MathUtils.lerp(cc.pA.z, cc.pB.z, u);
+      const y = THREE.MathUtils.lerp(cc.pA.y, cc.pB.y, u) - 4 * 1.35 * u * (1 - u);
+      cc.mesh.position.set(x, y, z);
+      cc.mesh.rotation.z = Math.sin(elapsedTime * 1.6 + i * 2.1) * 0.055;
+    }
 
     // Spin upper & lower terminal bullwheels cleanly in sync with cable velocity
     const wheelOmega = GONDOLA_SPEED / LIFT_HALF_GAUGE;
@@ -2709,6 +2796,7 @@ export class AlpineResortProps {
     this.gondolas.length = 0;
     this.gondolaMeshes.length = 0;
     this.bullwheels.length = 0;
+    this.crossingCabins.length = 0;
     this.smokePuffs.length = 0;
     this.startPulseMats.length = 0;
     this.cableLoopPoints = [];

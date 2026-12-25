@@ -1034,13 +1034,11 @@ export class PenguinSkiSquad {
       m.y = ground.height + hopY;
       m.root.position.set(m.x, m.y, m.z);
 
-      const heading = Math.atan2(m.vx, Math.max(4, m.vz));
-      const slopePitch = Math.atan2(-ground.normal.z, Math.max(0.25, ground.normal.y));
-      const bankRoll = THREE.MathUtils.clamp(-m.vx * 0.055, -0.42, 0.42);
-      const waddle = Math.sin(elapsedTime * 8.5 + m.phaseOffset) * 0.09;
-      const tuckLean = this.phase === 'depart' ? 0.34 : 0.1;
+      const bankRoll = THREE.MathUtils.clamp(-m.vx * 0.045, -0.34, 0.34);
+      const waddle = Math.sin(elapsedTime * 8.5 + m.phaseOffset) * 0.08;
+      const tuckLean = this.phase === 'depart' ? 0.32 : 0.08;
 
-      m.root.rotation.set(slopePitch, heading, 0, 'YXZ');
+      this.alignToSlope(m.root, ground.normal, m.vx, m.vz);
       m.bodyPivot.rotation.set(tuckLean, m.spinAngle, bankRoll + waddle, 'YXZ');
 
       const flapSpeed = m.style.personality === 'cutter' || m.bumpedTimer > 0 ? 15 : 9.5;
@@ -1116,14 +1114,11 @@ export class PenguinSkiSquad {
     b.z += b.vz * dt;
 
     const ground = this.surface.sampleSurface(b.x, b.z);
-    const bounce = Math.abs(Math.sin(elapsedTime * 6.5)) * 0.08;
-    b.y = ground.height + 0.08 + bounce;
+    b.y = ground.height + 0.02;
     b.root.position.set(b.x, b.y, b.z);
 
-    const heading = Math.atan2(b.vx, Math.max(4, b.vz));
-    const slopePitch = Math.atan2(-ground.normal.z, Math.max(0.25, ground.normal.y));
-    const bankRoll = THREE.MathUtils.clamp(-b.vx * 0.048, -0.34, 0.34);
-    b.root.rotation.set(slopePitch, heading, 0, 'YXZ');
+    this.alignToSlope(b.root, ground.normal, b.vx, b.vz);
+    const bankRoll = THREE.MathUtils.clamp(-b.vx * 0.024, -0.16, 0.16);
     b.hullPivot.rotation.set(0, 0, bankRoll);
 
     // Animate all 4 penguins cheering with flippers up in the air and leaning into turns together!
@@ -1166,6 +1161,30 @@ export class PenguinSkiSquad {
     }
 
     return null;
+  }
+
+  private readonly tmpUp = new THREE.Vector3();
+  private readonly tmpFwd = new THREE.Vector3();
+  private readonly tmpRight = new THREE.Vector3();
+  private readonly tmpBasisMat = new THREE.Matrix4();
+
+  /** Build an orthonormal surface-tangent quaternion so skis, boards, and the 4.5m bobsled hug the slope flush. */
+  private alignToSlope(
+    target: THREE.Object3D,
+    normal: { x: number; y: number; z: number },
+    vx: number,
+    vz: number,
+  ): void {
+    this.tmpUp.set(normal.x, normal.y, normal.z).normalize();
+    this.tmpFwd.set(vx, 0, Math.max(2, vz));
+    // Project horizontal heading onto the slope plane so nose (+Z) pitches downhill cleanly!
+    const d = this.tmpFwd.dot(this.tmpUp);
+    this.tmpFwd.addScaledVector(this.tmpUp, -d);
+    if (this.tmpFwd.lengthSq() < 1e-6) this.tmpFwd.set(0, 0, 1);
+    else this.tmpFwd.normalize();
+    this.tmpRight.crossVectors(this.tmpUp, this.tmpFwd).normalize();
+    this.tmpBasisMat.makeBasis(this.tmpRight, this.tmpUp, this.tmpFwd);
+    target.quaternion.setFromRotationMatrix(this.tmpBasisMat);
   }
 
   private clearMeshes(): void {

@@ -151,6 +151,7 @@ export class MagicTownWorld {
     this.buildBrokenBridgeJump();
     this.buildOverpassBridges();
     this.buildSteamTrainViaduct();
+    this.buildOverheadFuniculars();
     this.buildIcePiazza();
     this.buildChristmasMarketAndFairground();
     this.buildLoopTheLoop();
@@ -1283,6 +1284,45 @@ export class MagicTownWorld {
   // ---------------------------------------------------------------------------
   // Stunt Jump #1: Broken Medieval Stone Bridge over Animated Horse-Drawn Carriages!
   // ---------------------------------------------------------------------------
+
+  private buildOverheadFuniculars(): void {
+    for (const frac of [0.24, 0.62]) {
+      const z = this.track.length * frac;
+      const cx = this.centerX(z);
+      const baseY = this.height(cx, z);
+      const span = 56;
+      const h = baseY + 21;
+      for (const s of [-1, 1]) {
+        const px = cx + s * (span * 0.5);
+        const py = this.height(px, z);
+        this.box(SLATE, px, py + 11, z, 2.2, 24, 2.2);
+        this.box(DARK_STONE, px, py + 1.5, z, 3.6, 3.4, 3.6);
+        this.box(SLATE, px, h, z, 2.8, 1.0, 6.2);
+      }
+      for (const zOff of [-1.8, 1.8]) {
+        this.box(SLATE, cx, h, z + zOff, span, 0.22, 0.22);
+        for (let k = 0; k < 2; k++) {
+          const dir = zOff < 0 ? 1 : -1;
+          this.actor(
+            cx,
+            h - 3.6,
+            z + zOff,
+            (p, t) => {
+              const u = (t * 0.085 + k * 0.5 + frac) % 1.0;
+              const px = cx + dir * (u - 0.5) * (span - 6);
+              p.position.set(px, h - 3.6 - 4 * 1.1 * u * (1 - u), z + zOff);
+              p.rotation.z = Math.sin(t * 1.6 + k * 2) * 0.05;
+            },
+            () => {
+              this.box(SLATE, 0, 2.4, 0, 0.22, 2.2, 0.22);
+              this.box(k % 2 === 0 ? RED : GOLD, 0, 0.2, 0, 3.4, 2.6, 2.4);
+              this.box(GOLD, 0, 0.5, 0, 2.8, 1.0, 2.48, true);
+            },
+          );
+        }
+      }
+    }
+  }
 
   private buildBrokenBridgeJump() {
     const bridge = (this.track.clockTowers ?? []).find((t) => t.kind === 'bridge');

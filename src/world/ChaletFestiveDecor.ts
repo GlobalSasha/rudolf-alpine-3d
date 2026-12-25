@@ -890,6 +890,7 @@ export function buildChaletFestiveDecor(
             map: haloTex,
             transparent: true,
             depthWrite: false,
+            fog: false,
             blending: THREE.AdditiveBlending,
           }),
         );

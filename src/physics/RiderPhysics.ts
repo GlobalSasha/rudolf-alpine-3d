@@ -1149,6 +1149,25 @@ function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather
   }
   updateSurface(r, next);
   r.inTunnel = isInTunnel(surface, r.position.z);
+  if (r.inTunnel) {
+    // Solid physical tunnel wall boundary (safely inside the visual arch wall at trackHalfWidth + 2.3)
+    const wallLimit = next.trackHalfWidth + 1.55;
+    const dxCenter = r.position.x - next.centerX;
+    if (Math.abs(dxCenter) > wallLimit) {
+      const side = dxCenter >= 0 ? 1 : -1;
+      r.position.x = next.centerX + side * wallLimit;
+      if (side * r.velocity.x > 0) {
+        r.velocity.x = -side * Math.min(3.5, Math.abs(r.velocity.x) * 0.35);
+      }
+      r.velocity.z *= 0.88;
+      if (side * r.heading.x > 0) {
+        r.heading = unit({ x: -side * 0.14, y: r.heading.y, z: Math.max(0.25, r.heading.z) });
+      }
+      next = surface.sampleSurface(r.position.x, r.position.z);
+      r.position.y = Math.max(r.position.y, next.height);
+      updateSurface(r, next);
+    }
+  }
   const landing = r.mode === 'air' && r.position.y <= next.height && dot(r.velocity, next.normal) <= 0;
   if (r.mode === 'ground' || landing) r.position.y = next.height;
   if (r.mode === 'ground') {

@@ -1847,6 +1847,8 @@ export function applyPBRTexturesToModel(
       // Alpha-cutout conifer needle frond cards on tree models (preserve crafted [0..1] UVs!)
       if (context === 'tree' && (FROND_RE.test(meshName) || FROND_RE.test(matName))) {
         isFrondObject = true;
+        // Never cast flat rectangular shadows from alpha-cutout branch cards; solid 3D trunks & foliage cast organic shadows!
+        obj.castShadow = false;
         if (processedMaterials.has(rawMat) || rawMat.userData.__frondApplied) {
           continue;
         }

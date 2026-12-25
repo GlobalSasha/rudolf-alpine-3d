@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { TRACKS, TRACK_LIST } from '../../src/data/tracks';
 import { createInitialRiderState } from '../../src/physics/RiderPhysics';
@@ -96,5 +97,26 @@ describe('PenguinSkiSquad (пингвины на лыжах, сноуборда�
       expect(squad.update(0.016, 2.52, rider)).toBeNull();
       squad.dispose();
     }
+  });
+
+  it('aligns the penguin bobsled nose downhill flush with the slope normal (no uphill tilt)', () => {
+    const surface = new TrackSurface(TRACKS.streif);
+    const squad = new PenguinSkiSquad(surface, TRACKS.streif, () => 0.1, 'bobsled');
+    const rider = createInitialRiderState('ski', surface);
+    rider.speed = 22;
+    const z = 420;
+    const c = surface.sampleSurface(0, z);
+    rider.position = { x: c.centerX, y: c.height, z };
+
+    squad.forceSpawnAt(z, rider, 'bobsled');
+    squad.update(0.05, 1.0, rider);
+
+    const bobsledObj = squad.group.children[0];
+    expect(bobsledObj).toBeDefined();
+    const nose = new THREE.Vector3(0, 0, 2.0).applyQuaternion(bobsledObj!.quaternion);
+    const tail = new THREE.Vector3(0, 0, -2.0).applyQuaternion(bobsledObj!.quaternion);
+    // On a downhill slope (+Z descends), nose (+Z) MUST be strictly lower than tail (-Z)!
+    expect(nose.y).toBeLessThan(tail.y - 0.1);
+    squad.dispose();
   });
 });

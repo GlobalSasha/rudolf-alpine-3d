@@ -131,4 +131,50 @@ describe('Duel Mode — Rudolf vs Grinch', () => {
     const rudolfWin = finalizeDuelResult(duel, 50.8, track.length);
     expect(rudolfWin.winner).toBe('rudolf');
   });
+
+  it('stays close and fair for a casual ~16 m/s human player without running far ahead', () => {
+    const surface = new TrackSurface(TRACKS.bellevarde);
+    const gifts = surface.getGifts();
+    const rng = makeRng(991122);
+    let maxGap = 0;
+
+    for (let race = 0; race < 20; race++) {
+      const duel = createDuelRivalState(TRACKS.bellevarde, surface, gifts.length, rng);
+      let playerZ = 2.0;
+      let playerTime = 0;
+      const dt = 0.05;
+
+      while (playerZ < TRACKS.bellevarde.length && playerTime < 180) {
+        playerTime += dt;
+        const speed = 15.8;
+        playerZ += speed * dt;
+        stepDuelRival(
+          duel,
+          dt,
+          TRACKS.bellevarde,
+          surface,
+          gifts,
+          {
+            position: { x: 0, y: 0, z: playerZ },
+            speed,
+            progress: Math.min(1, playerZ / TRACKS.bellevarde.length),
+            finished: playerZ >= TRACKS.bellevarde.length,
+            wipeoutCount: 1,
+            mode: 'ground',
+          },
+          rng,
+        );
+        if (!duel.finished) {
+          maxGap = Math.max(maxGap, Math.abs(duel.position.z - playerZ));
+        }
+      }
+
+      if (duel.finishTimeSeconds !== null) {
+        expect(playerTime - duel.finishTimeSeconds).toBeLessThan(12);
+      }
+    }
+
+    // Grinch should stay excitingly close visually rather than bolting 200m+ ahead
+    expect(maxGap).toBeLessThan(95);
+  });
 });

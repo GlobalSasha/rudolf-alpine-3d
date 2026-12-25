@@ -592,6 +592,94 @@ export class SlopeWorld {
    * complete with exterior snow-capped cliff ridges, portal arch frames, timber ribs / icicles,
    * and warm glowing interior Alpine lanterns.
    */
+  private createGlacialIceTexture(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } | null {
+    if (typeof document === 'undefined') return null;
+    const size = 256;
+    const colorCanvas = document.createElement('canvas');
+    colorCanvas.width = size;
+    colorCanvas.height = size;
+    const ctx = colorCanvas.getContext('2d');
+    if (!ctx) return null;
+
+    // Rich frosted Alpine glacier strata (deep ice blue → frosty cyan-white veins → packed snow streaks)
+    const grad = ctx.createLinearGradient(0, 0, 0, size);
+    grad.addColorStop(0.0, '#6bb8dc');
+    grad.addColorStop(0.24, '#8ed2ee');
+    grad.addColorStop(0.5, '#59a6cf');
+    grad.addColorStop(0.76, '#9bd9f2');
+    grad.addColorStop(1.0, '#6bb8dc');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    // Horizontal & diagonal carved glacial stratification bands
+    for (let i = 0; i < 36; i++) {
+      const y = (i / 36) * size;
+      const h = 4 + (i % 5) * 3.5;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(225, 248, 255, 0.28)' : 'rgba(22, 82, 122, 0.26)';
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      for (let x = 0; x <= size; x += 32) {
+        const dy = Math.sin((x / size) * Math.PI * 2 + i * 0.9) * 5.5;
+        ctx.lineTo(x, y + dy);
+      }
+      for (let x = size; x >= 0; x -= 32) {
+        const dy = Math.sin((x / size) * Math.PI * 2 + i * 0.9 + 0.4) * 5.5;
+        ctx.lineTo(x, y + h + dy);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Chiseled crystalline fractures & frost veins
+    for (let c = 0; c < 48; c++) {
+      const x0 = (c * 73) % size;
+      const y0 = (c * 41) % size;
+      ctx.strokeStyle = c % 3 === 0 ? 'rgba(240, 252, 255, 0.55)' : 'rgba(18, 66, 102, 0.42)';
+      ctx.lineWidth = c % 4 === 0 ? 2.2 : 1.1;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x0 + ((c * 29) % 44) - 22, y0 + 18 + (c % 26));
+      ctx.lineTo(x0 + ((c * 17) % 52) - 26, y0 + 38 + (c % 30));
+      ctx.stroke();
+    }
+
+    // Build matching carved relief height → tangent-space normal map
+    const nCanvas = document.createElement('canvas');
+    nCanvas.width = size;
+    nCanvas.height = size;
+    const nCtx = nCanvas.getContext('2d');
+    if (!nCtx) return null;
+    const srcData = ctx.getImageData(0, 0, size, size).data;
+    const nImg = nCtx.createImageData(size, size);
+    const luma = (x: number, y: number) => {
+      const wx = ((x % size) + size) % size;
+      const wy = ((y % size) + size) % size;
+      const idx = (wy * size + wx) * 4;
+      return (srcData[idx]! * 0.3 + srcData[idx + 1]! * 0.5 + srcData[idx + 2]! * 0.2) / 255;
+    };
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = (luma(x + 1, y) - luma(x - 1, y)) * 4.2;
+        const dy = (luma(x, y + 1) - luma(x, y - 1)) * 4.2;
+        const inv = 1 / Math.hypot(dx, dy, 1);
+        const idx = (y * size + x) * 4;
+        nImg.data[idx] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
+        nImg.data[idx + 1] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
+        nImg.data[idx + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+        nImg.data[idx + 3] = 255;
+      }
+    }
+    nCtx.putImageData(nImg, 0, 0);
+
+    const map = new THREE.CanvasTexture(colorCanvas);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+    const normalMap = new THREE.CanvasTexture(nCanvas);
+    normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping;
+    this.disposableTextures.push(map, normalMap);
+    return { map, normalMap };
+  }
+
   private buildTunnels(): void {
     const tunnels = this.track.tunnels;
     if (!tunnels || tunnels.length === 0) return;
@@ -625,28 +713,29 @@ export class SlopeWorld {
       }),
     );
 
+    const glacierTex = this.createGlacialIceTexture();
     const iceInnerMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x7dd8ff,
-        emissive: new THREE.Color(0x16527a),
-        emissiveIntensity: 0.55,
-        normalMap: rockSet.normalMap,
-        normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: 0.22,
-        metalness: 0.08,
+        color: 0xbfeaff,
+        emissive: new THREE.Color(0x16496b),
+        emissiveIntensity: 0.28,
+        ...(glacierTex ? { map: glacierTex.map, normalMap: glacierTex.normalMap } : { normalMap: rockSet.normalMap }),
+        normalScale: new THREE.Vector2(1.45, 1.45),
+        roughness: 0.52,
+        metalness: 0.04,
         side: THREE.DoubleSide,
       }),
     );
 
     const iceOuterMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x99dcff,
-        emissive: new THREE.Color(0x133e5c),
-        emissiveIntensity: 0.25,
-        normalMap: rockSet.normalMap,
-        normalScale: new THREE.Vector2(0.65, 0.65),
-        roughness: 0.34,
-        metalness: 0.05,
+        color: 0xb8e2f8,
+        emissive: new THREE.Color(0x123852),
+        emissiveIntensity: 0.16,
+        ...(glacierTex ? { map: glacierTex.map, normalMap: glacierTex.normalMap } : { normalMap: rockSet.normalMap }),
+        normalScale: new THREE.Vector2(1.25, 1.25),
+        roughness: 0.62,
+        metalness: 0.03,
         side: THREE.DoubleSide,
       }),
     );
@@ -716,7 +805,7 @@ export class SlopeWorld {
       const outerMat = isIce ? iceOuterMat : rockOuterMat;
       const len = tunnel.zEnd - tunnel.zStart;
       const steps = Math.max(14, Math.ceil(len / 6.5));
-      const archSegs = 14;
+      const archSegs = 18;
       const ridgeSegs = 12;
 
       const stations: Array<{
@@ -751,8 +840,8 @@ export class SlopeWorld {
           const theta = -0.06 * Math.PI + af * 1.12 * Math.PI;
           const jitter =
             i === 0 || i === steps
-              ? 0.08 * Math.sin(a * 2.3)
-              : (Math.sin(i * 1.9 + a * 2.7) * 0.32 + Math.cos(i * 3.1 - a * 1.8) * 0.18) *
+              ? 0.14 * Math.sin(a * 2.3)
+              : (Math.sin(i * 1.9 + a * 2.7) * 0.44 + Math.cos(i * 3.1 - a * 1.8) * 0.26) *
                 Math.sin(Math.max(0, Math.min(Math.PI, theta)));
           const rx = st.hw + jitter;
           const ry = st.h + jitter * 0.65;
@@ -912,6 +1001,30 @@ export class SlopeWorld {
           this.group.add(rib);
         }
       } else {
+        // Sculpted glacial ice ribs & snow-packed side ledges so the tunnel reads unmistakably as a solid carved ice cave!
+        const iceRibPts: THREE.Vector3[] = [];
+        for (let r = 0; r <= 12; r++) {
+          const th = (r / 12) * Math.PI;
+          iceRibPts.push(new THREE.Vector3(Math.cos(th), Math.sin(th), 0));
+        }
+        const iceRibGeo = this.trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(iceRibPts), 16, 0.032, 6, false));
+        for (let i = 0; i <= steps; i += 2) {
+          const st = stations[i];
+          const rib = new THREE.Mesh(iceRibGeo, iceOuterMat);
+          rib.position.set(st.cx, st.yBase, st.z);
+          rib.scale.set(st.hw - 0.12, st.h - 0.12, 18);
+          this.group.add(rib);
+        }
+        const ledgeGeo = this.trackGeo(new THREE.BoxGeometry(1.45, 0.85, len + 1.0));
+        const zMidTunnel = tunnel.zStart + len * 0.5;
+        for (const side of [-1, 1]) {
+          const cMid = this.surface.sampleSurface(0, zMidTunnel);
+          const ledge = new THREE.Mesh(ledgeGeo, snowCapMat);
+          ledge.position.set(cMid.centerX + side * (cMid.trackHalfWidth + 1.95), cMid.height + 0.12, zMidTunnel);
+          ledge.receiveShadow = true;
+          this.group.add(ledge);
+        }
+
         // Hanging faceted crystalline icicles along ceiling & portals
         const icicleTransforms: Array<{ x: number; y: number; z: number; sx: number; sy: number }> = [];
         for (let i = 0; i <= steps; i++) {
@@ -2074,9 +2187,10 @@ export class SlopeWorld {
             const isSnowPart = src.name.toLowerCase().includes('snow') || src.name.toLowerCase().includes('frost');
             const isBerryPart = src.name.toLowerCase().includes('berry');
             const isBirchBark = src.name.toLowerCase().includes('birch');
+            const isFrondPart = /frond/i.test(src.name);
 
             const inst = new THREE.InstancedMesh(geo, mat, list.length);
-            inst.castShadow = !isSnowPart && !isBerryPart;
+            inst.castShadow = !isSnowPart && !isBerryPart && !isFrondPart;
             inst.receiveShadow = true;
             const localMat = new THREE.Matrix4().multiplyMatrices(invRoot, src.matrixWorld);
             groupMeshes.push(inst);
