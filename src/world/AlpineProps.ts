@@ -6,6 +6,7 @@ import type {
   SurfaceSampler,
   TrackDefinition,
 } from '../core/Contracts';
+import { ensureBoxUVs, getLeadedWindowTexture } from '../render/PBRTextures';
 
 interface FencePostBase {
   x: number;
@@ -1413,13 +1414,21 @@ export class AlpineResortProps {
     const stoneBaseMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: 0x6f7680, roughness: 0.92, metalness: 0.04 }),
     );
+    const startWinTex = getLeadedWindowTexture();
     const warmGlowMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xffe4a0,
-        emissive: new THREE.Color(0xff9f24),
-        emissiveIntensity: 2.15,
-        roughness: 0.25,
+        color: 0xffffff,
+        ...(startWinTex ? { map: startWinTex, emissiveMap: startWinTex } : {}),
+        emissive: new THREE.Color(0xffb448),
+        emissiveIntensity: 1.65,
+        roughness: 0.22,
       }),
+    );
+    const pineGarlandMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x185c42, roughness: 0.86 }),
+    );
+    const shutterRedMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x9e1f28, roughness: 0.68 }),
     );
     const wandRedMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.1 }),
@@ -1433,14 +1442,32 @@ export class AlpineResortProps {
     const pierX = 4.45;
     const houseDepth = 3.2;
 
-    // --- 3A. Stone Plinths (anchored deep into hillside slope) ---
+    // --- 3A. Ashlar Brick Stone Plinths + Corner Quoins + Snow Coping ---
     const plinthGeo = this.trackGeo(new THREE.BoxGeometry(2.6, 3.2, houseDepth + 0.5));
+    ensureBoxUVs(plinthGeo, 0.45, true);
+    const quoinGeo = this.trackGeo(new THREE.BoxGeometry(0.46, 0.44, 0.46));
+    ensureBoxUVs(quoinGeo, 0.45, true);
     for (const side of [-1, 1]) {
       const plinth = new THREE.Mesh(plinthGeo, stoneBaseMat);
-      plinth.name = 'Rock_StartGatePlinth';
+      plinth.name = 'Brick_StartGatePlinth';
       plinth.position.set(side * (pierX + 0.85), -1.2, 0);
       plinth.receiveShadow = true;
       house.add(plinth);
+      const copingSnow = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(2.75, 0.22, houseDepth + 0.65)),
+        snowRoofMat,
+      );
+      copingSnow.name = 'Snow_StartGatePlinthCap';
+      copingSnow.position.set(side * (pierX + 0.85), 0.44, 0);
+      house.add(copingSnow);
+      for (const qz of [-houseDepth * 0.5, houseDepth * 0.5]) {
+        for (const qy of [0.85, 1.85, 2.85]) {
+          const q = new THREE.Mesh(quoinGeo, stoneBaseMat);
+          q.name = 'Brick_StartGateQuoin';
+          q.position.set(side * (pierX + 2.08), qy, qz);
+          house.add(q);
+        }
+      }
     }
 
     // --- 3B. Heavy Timber A-Frame Columns, Side Booth & Overhead Beams ---
@@ -1466,14 +1493,39 @@ export class AlpineResortProps {
       boothWall.receiveShadow = true;
       house.add(boothWall);
 
-      // Warm glowing starter kiosk window facing the chute
+      // Warm leaded-glass starter kiosk window with shutters, snow sill & forged-iron lantern
       const win = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(0.12, 1.05, 1.35)),
+        this.trackGeo(new THREE.PlaneGeometry(1.35, 1.05)),
         warmGlowMat,
       );
       win.name = 'Glow_StartKioskWindow';
-      win.position.set(side * (pierX - 0.02), 2.4, 0);
+      win.position.set(side * (pierX - 0.04), 2.4, 0);
+      win.rotation.y = side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
       house.add(win);
+      const winSill = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.28, 0.14, 1.56)),
+        timberDarkMat,
+      );
+      winSill.position.set(side * (pierX - 0.1), 1.82, 0);
+      const winSnow = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.26, 0.1, 1.5)),
+        snowRoofMat,
+      );
+      winSnow.position.set(side * (pierX - 0.11), 1.94, 0);
+      house.add(winSill, winSnow);
+      for (const sz of [-0.84, 0.84]) {
+        const sh = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.08, 1.08, 0.28)), shutterRedMat);
+        sh.position.set(side * (pierX - 0.04), 2.4, sz);
+        house.add(sh);
+      }
+      // Forged-iron chute sconce lantern facing start camera (-Z)
+      const sArm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.12, 0.12, 0.55)), metalDarkMat);
+      sArm.position.set(side * (pierX - 0.18), 3.65, -1.56);
+      const sCage = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.44, 0.32)), warmGlowMat);
+      sCage.position.set(side * (pierX - 0.18), 3.32, -1.78);
+      const sCap = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.32, 0.24, 6)), metalDarkMat);
+      sCap.position.set(side * (pierX - 0.18), 3.64, -1.78);
+      house.add(sArm, sCage, sCap);
 
       // Diagonal timber corbel knee brace supporting upper gantry
       const brace = new THREE.Mesh(
@@ -1499,6 +1551,26 @@ export class AlpineResortProps {
       beam.position.set(0, 5.25, dz);
       beam.castShadow = true;
       house.add(beam);
+    }
+    // Festive evergreen garland with glowing fairy bulbs draped along front & back header beam
+    for (const dz of [-1.52, 1.52]) {
+      const gPts: THREE.Vector3[] = [];
+      for (let k = -6; k <= 6; k++) {
+        const u = k / 6;
+        gPts.push(new THREE.Vector3(u * (pierX - 0.2), 4.92 - (1 - u * u) * 0.28, dz));
+      }
+      const gMesh = new THREE.Mesh(
+        this.trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(gPts), 24, 0.14, 6, false)),
+        pineGarlandMat,
+      );
+      house.add(gMesh);
+      const bGeo = this.trackGeo(new THREE.SphereGeometry(0.08, 6, 5));
+      for (let k = -5; k <= 5; k += 2) {
+        const u = k / 6;
+        const b = new THREE.Mesh(bGeo, warmGlowMat);
+        b.position.set(u * (pierX - 0.2), 4.78 - (1 - u * u) * 0.28, dz + Math.sign(dz) * 0.12);
+        house.add(b);
+      }
     }
 
     // --- 3C. Steep A-Frame Timber Roof + Thick Pillowy Snow Blanket ---
@@ -1832,14 +1904,19 @@ export class AlpineResortProps {
     const shutterMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.65, metalness: 0.04 }),
     );
+    const hutWinTex = getLeadedWindowTexture();
     const windowGlowMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xffe6a3,
-        emissive: new THREE.Color(0xff9624),
-        emissiveIntensity: 2.25, // Triggers subtle Bloom glow!
-        roughness: 0.25,
+        color: 0xffffff,
+        ...(hutWinTex ? { map: hutWinTex, emissiveMap: hutWinTex } : {}),
+        emissive: new THREE.Color(0xffaa38),
+        emissiveIntensity: 1.65,
+        roughness: 0.22,
       }),
     );
+    const pineMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x175a3e, roughness: 0.86 }));
+    const ironMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.42, metalness: 0.78 }));
+    const skiAccentMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xd92638, roughness: 0.35, metalness: 0.15 }));
 
     // 3 picturesque hut placements tucked into clearings off both sides of the piste
     const hutPlans = [
@@ -1894,16 +1971,25 @@ export class AlpineResortProps {
       const scale = 0.96 + rand() * 0.14;
       hut.scale.setScalar(scale);
 
-      // 4A. Deep alpine stone foundation plinth (anchors solidly on steep mountain slopes)
-      const foundation = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(7.8, 3.8, 6.4)),
-        stoneMat,
-      );
-      foundation.name = 'Rock_HutFoundation';
+      // 4A. Ashlar brick stone foundation plinth + corner stone quoins (anchors solidly on steep mountain slopes)
+      const foundationGeo = this.trackGeo(new THREE.BoxGeometry(7.8, 3.8, 6.4));
+      ensureBoxUVs(foundationGeo, 0.48, true);
+      const foundation = new THREE.Mesh(foundationGeo, stoneMat);
+      foundation.name = 'Brick_HutFoundation';
       foundation.position.set(0, -1.25, 0);
       foundation.castShadow = true;
       foundation.receiveShadow = true;
       hut.add(foundation);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          for (const qy of [0.85, 1.85, 2.85]) {
+            const quoin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.42, 0.46, 0.42)), stoneMat);
+            quoin.name = 'Brick_HutQuoin';
+            quoin.position.set(sx * 3.68, qy, sz * 2.88);
+            hut.add(quoin);
+          }
+        }
+      }
 
       // 4B. Main timber log cabin body
       const walls = new THREE.Mesh(
@@ -2003,7 +2089,7 @@ export class AlpineResortProps {
       snowRidge.position.set(0, ridgeY + 0.25, 0.25);
       hut.add(snowRidge);
 
-      // 4D. Front Porch Deck, Railings & Stacked Firewood (merged to minimize draw calls)
+      // 4D. Front Porch Deck, Railings, Upper Balcony Garland, Crossed Skis & Stacked Firewood
       const porchParts: THREE.BufferGeometry[] = [];
       const deckGeo = new THREE.BoxGeometry(7.2, 0.24, 1.85);
       deckGeo.translate(0, 0.72, 3.72);
@@ -2023,6 +2109,24 @@ export class AlpineResortProps {
       doorGeo.translate(0, 1.85, 2.9);
       porchParts.push(doorGeo);
 
+      // Upper gable balcony + exposed rafter tails
+      const balDeck = new THREE.BoxGeometry(3.8, 0.18, 1.15);
+      balDeck.translate(0, 4.25, 3.42);
+      porchParts.push(balDeck);
+      const balRail = new THREE.BoxGeometry(3.8, 0.12, 0.12);
+      balRail.translate(0, 5.05, 3.94);
+      porchParts.push(balRail);
+      for (const bx of [-1.7, -0.85, 0, 0.85, 1.7]) {
+        const bPost = new THREE.BoxGeometry(0.1, 0.78, 0.1);
+        bPost.translate(bx, 4.65, 3.94);
+        porchParts.push(bPost);
+      }
+      for (const rx of [-2.8, -1.4, 1.4, 2.8]) {
+        const raf = new THREE.BoxGeometry(0.16, 0.2, 0.65);
+        raf.translate(rx, 4.22, 3.92);
+        porchParts.push(raf);
+      }
+
       const porchMesh = new THREE.Mesh(
         this.trackGeo(mergePartGeometries(porchParts)),
         darkTimberMat,
@@ -2031,6 +2135,18 @@ export class AlpineResortProps {
       porchMesh.castShadow = true;
       porchMesh.receiveShadow = true;
       hut.add(porchMesh);
+
+      // Festive pine garland on upper balcony rail + glowing bulbs
+      const balGarl = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.7, 0.22, 0.22)), pineMat);
+      balGarl.position.set(0, 5.02, 4.02);
+      hut.add(balGarl);
+      // Pair of crossed wooden Alpine skis leaning casually beside porch door
+      for (const skDir of [-1, 1]) {
+        const ski = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.11, 1.95, 0.04)), skiAccentMat);
+        ski.position.set(-1.12, 1.72, 3.22);
+        ski.rotation.set(-0.22, 0, skDir * 0.22);
+        hut.add(ski);
+      }
 
       // Cozy stacked firewood pile beside the cabin
       const firewood = new THREE.Mesh(
@@ -2041,9 +2157,8 @@ export class AlpineResortProps {
       firewood.position.set(2.2, 1.25, 3.25);
       hut.add(firewood);
 
-      // 4E. Glowing Warm Amber Windows + Shutters + Porch Lantern (merged by material)
+      // 4E. Leaded-Glass Warm Amber Windows + Shutters + Snowy Flowerboxes + Forged Porch Lantern
       const frameParts: THREE.BufferGeometry[] = [];
-      const paneParts: THREE.BufferGeometry[] = [];
       const shutterParts: THREE.BufferGeometry[] = [];
 
       const windowSpecs: Array<[number, number, number, number]> = [
@@ -2054,6 +2169,7 @@ export class AlpineResortProps {
         [-3.72, 2.55, 0.35, -Math.PI / 2],
       ];
 
+      const paneGeo = this.trackGeo(new THREE.PlaneGeometry(1.22, 1.12));
       for (const [wx, wy, wz, rotY] of windowSpecs) {
         const xform = new THREE.Matrix4().compose(
           new THREE.Vector3(wx, wy, wz),
@@ -2065,10 +2181,28 @@ export class AlpineResortProps {
         f.applyMatrix4(xform);
         frameParts.push(f);
 
-        const p = new THREE.BoxGeometry(1.22, 1.12, 0.14);
-        p.translate(0, 0, 0.04);
-        p.applyMatrix4(xform);
-        paneParts.push(p);
+        const fBox = new THREE.BoxGeometry(1.44, 0.22, 0.24);
+        fBox.translate(0, -0.66, 0.12);
+        fBox.applyMatrix4(xform);
+        frameParts.push(fBox);
+
+        const pane = new THREE.Mesh(paneGeo, windowGlowMat);
+        pane.position.set(wx, wy, wz);
+        pane.rotation.y = rotY;
+        pane.translateZ(0.08);
+        hut.add(pane);
+
+        const pineBox = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.3, 0.16, 0.18)), pineMat);
+        pineBox.position.set(wx, wy - 0.52, wz);
+        pineBox.rotation.y = rotY;
+        pineBox.translateZ(0.14);
+        hut.add(pineBox);
+
+        const snowSill = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.48, 0.1, 0.22)), snowRoofMat);
+        snowSill.position.set(wx, wy - 0.44, wz);
+        snowSill.rotation.y = rotY;
+        snowSill.translateZ(0.15);
+        hut.add(snowSill);
 
         for (const ss of [-1, 1]) {
           const sh = new THREE.BoxGeometry(0.36, 1.18, 0.12);
@@ -2078,9 +2212,14 @@ export class AlpineResortProps {
         }
       }
 
-      const lanternBulb = new THREE.SphereGeometry(0.18, 8, 6);
-      lanternBulb.translate(0.85, 3.05, 3.18);
-      paneParts.push(lanternBulb);
+      // Forged wrought-iron porch lantern beside front door
+      const lArm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.08, 0.08, 0.42)), ironMat);
+      lArm.position.set(0.85, 3.28, 3.06);
+      const lBody = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.16, 0.12, 0.34, 6)), windowGlowMat);
+      lBody.position.set(0.85, 3.04, 3.22);
+      const lCap = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.22, 0.16, 6)), ironMat);
+      lCap.position.set(0.85, 3.26, 3.22);
+      hut.add(lArm, lBody, lCap);
 
       const framesMesh = new THREE.Mesh(
         this.trackGeo(mergePartGeometries(frameParts)),
@@ -2089,13 +2228,6 @@ export class AlpineResortProps {
       framesMesh.name = 'Wood_HutWindowFrame';
       hut.add(framesMesh);
 
-      const panesMesh = new THREE.Mesh(
-        this.trackGeo(mergePartGeometries(paneParts)),
-        windowGlowMat,
-      );
-      panesMesh.name = 'Glow_HutWindow';
-      hut.add(panesMesh);
-
       const shuttersMesh = new THREE.Mesh(
         this.trackGeo(mergePartGeometries(shutterParts)),
         shutterMat,
@@ -2103,22 +2235,29 @@ export class AlpineResortProps {
       shuttersMesh.name = 'Wood_HutShutter';
       hut.add(shuttersMesh);
 
-      // 4F. Tapered Stone Chimney rising cleanly above roof slope
-      const chimney = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(0.95, 3.2, 0.95)),
-        stoneMat,
-      );
-      chimney.name = 'Rock_HutChimney';
+      // 4F. Tapered Ashlar Brick Chimney with stepped crown rising cleanly above roof slope
+      const chimneyGeo = this.trackGeo(new THREE.BoxGeometry(0.95, 3.2, 0.95));
+      ensureBoxUVs(chimneyGeo, 0.55, true);
+      const chimney = new THREE.Mesh(chimneyGeo, stoneMat);
+      chimney.name = 'Brick_HutChimney';
       chimney.position.set(-1.55, 6.35, -0.75);
       chimney.castShadow = true;
       hut.add(chimney);
 
+      const chimneyCrown = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(1.22, 0.24, 1.22)),
+        stoneMat,
+      );
+      chimneyCrown.name = 'Brick_HutChimneyCrown';
+      chimneyCrown.position.set(-1.55, 7.88, -0.75);
+      hut.add(chimneyCrown);
+
       const chimneyCap = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(1.18, 0.22, 1.18)),
+        this.trackGeo(new THREE.BoxGeometry(1.24, 0.18, 1.24)),
         snowRoofMat,
       );
       chimneyCap.name = 'Snow_HutChimneyCap';
-      chimneyCap.position.set(-1.55, 7.98, -0.75);
+      chimneyCap.position.set(-1.55, 8.08, -0.75);
       hut.add(chimneyCap);
 
       this.group.add(hut);

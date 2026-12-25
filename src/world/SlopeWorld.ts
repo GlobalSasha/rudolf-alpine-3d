@@ -20,7 +20,7 @@ import type {
 } from '../core/Contracts';
 import { createSnowMaterial, type SnowUniforms } from '../render/SnowMaterial';
 import { AlpineMountainRange } from '../render/AlpineMountains';
-import { applyPBRTexturesToModel, getPBRTextureSet } from '../render/PBRTextures';
+import { applyPBRTexturesToModel, ensureBoxUVs, getLeadedWindowTexture, getPBRTextureSet } from '../render/PBRTextures';
 import { AlpineResortProps } from './AlpineProps';
 import { SlopeGrinchAmbush, type SlopeAmbushEvent } from '../gameplay/SnowballFight';
 import type { MovingObstacle } from '../gameplay/RideMoments';
@@ -382,7 +382,7 @@ export class SlopeWorld {
 
   private static loadCachedGltf(
     url: string,
-    pbrKind?: 'tree' | 'props',
+    pbrKind?: 'tree' | 'props' | 'town',
   ): Promise<THREE.Group | null> {
     const existing = SlopeWorld.glbSceneCache.get(url);
     if (existing) return existing;
@@ -543,7 +543,7 @@ export class SlopeWorld {
       SlopeWorld.loadCachedGltf('./assets/props.glb?v=6', 'props'),
       town ? null : SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=3'),
       SlopeWorld.loadCachedGltf('./assets/penguins.glb?v=2'),
-      town ? SlopeWorld.loadCachedGltf('./assets/magic_town.glb?v=2') : null,
+      town ? SlopeWorld.loadCachedGltf('./assets/magic_town.glb?v=3', 'town') : null,
     ]);
 
     // 4. Instanced forest + rocks + slalom gates + mountain/ice tunnels + wildlife spectators + piste markers + jump kickers + living resort props + finish arch
@@ -981,6 +981,45 @@ export class SlopeWorld {
         portalMesh.castShadow = true;
         portalMesh.receiveShadow = true;
         this.group.add(portalMesh);
+      }
+
+      // 3b. Chiseled ashlar stone voussoir arch collar framing front & back portals of rock tunnels
+      if (!isIce) {
+        const brickSet = getPBRTextureSet('ashlarBrick');
+        const archMat = this.trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0x8f8a84,
+            map: brickSet.map,
+            normalMap: brickSet.normalMap,
+            roughnessMap: brickSet.roughnessMap,
+            normalScale: new THREE.Vector2(1.4, 1.4),
+            roughness: 0.88,
+            metalness: 0.04,
+          }),
+        );
+        const voussoirGeo = this.trackGeo(new THREE.BoxGeometry(2.15, 1.65, 1.85));
+        ensureBoxUVs(voussoirGeo, 0.45, true);
+        const keystoneGeo = this.trackGeo(new THREE.BoxGeometry(2.35, 2.35, 2.25));
+        ensureBoxUVs(keystoneGeo, 0.45, true);
+        const vCount = 13;
+        for (const endIdx of [0, steps]) {
+          const st = stations[endIdx];
+          for (let k = 0; k < vCount; k++) {
+            const u = k / (vCount - 1);
+            const theta = 0.04 * Math.PI + u * 0.92 * Math.PI;
+            const isKey = k === Math.floor(vCount / 2);
+            const block = new THREE.Mesh(isKey ? keystoneGeo : voussoirGeo, archMat);
+            block.position.set(
+              st.cx + Math.cos(theta) * (st.hw + 0.55),
+              st.yBase + Math.sin(theta) * (st.h + 0.55),
+              st.z + (endIdx === 0 ? -0.45 : 0.45),
+            );
+            block.rotation.z = theta - Math.PI * 0.5;
+            block.castShadow = true;
+            block.receiveShadow = true;
+            this.group.add(block);
+          }
+        }
       }
 
       // 4. Interior structural accents: timber gallery ribs (rock) OR hanging glacier icicles (ice)
@@ -1829,83 +1868,158 @@ export class SlopeWorld {
 
   /**
    * Builds the sunlit Alpine Timber Village + Bell Tower nestled in the sweeping valley
-   * of 'golden_valley' (solid colliders registered so Rudolf never clips a chalet).
+   * of 'golden_valley' (rich ashlar brickwork, timber logs, shingled roofs, leaded-glass
+   * windows, balconies, garlands & solid colliders registered so Rudolf never clips a chalet).
    */
   private buildGoldenValleyVillage(): void {
     const village = new THREE.Group();
     village.name = 'GoldenValleyVillage';
 
     const woodSet = getPBRTextureSet('woodLog');
-    const stoneSet = getPBRTextureSet('stoneMasonry');
+    const brickSet = getPBRTextureSet('ashlarBrick');
+    const roofSet = getPBRTextureSet('roofShingle');
+    const plasterSet = getPBRTextureSet('plasterWall');
+    const winTex = getLeadedWindowTexture();
+
     const timberMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x8a4b25,
         map: woodSet.map,
         normalMap: woodSet.normalMap,
         roughnessMap: woodSet.roughnessMap,
+        normalScale: new THREE.Vector2(0.95, 0.95),
         roughness: 0.82,
         metalness: 0.04,
       }),
     );
     const darkTimberMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x5c3018,
+        color: 0x4d2a16,
         map: woodSet.map,
         normalMap: woodSet.normalMap,
         roughness: 0.86,
       }),
     );
+    const brickMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xb8aca0,
+        map: brickSet.map,
+        normalMap: brickSet.normalMap,
+        roughnessMap: brickSet.roughnessMap,
+        normalScale: new THREE.Vector2(1.4, 1.4),
+        roughness: 0.88,
+      }),
+    );
+    const quoinMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x8e847b,
+        map: brickSet.map,
+        normalMap: brickSet.normalMap,
+        normalScale: new THREE.Vector2(1.2, 1.2),
+        roughness: 0.9,
+      }),
+    );
     const plasterMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xf0dfbe,
-        map: stoneSet.map,
-        normalMap: stoneSet.normalMap,
-        roughness: 0.88,
+        color: 0xf4e4c8,
+        map: plasterSet.map,
+        normalMap: plasterSet.normalMap,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughness: 0.86,
+      }),
+    );
+    const shingleMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x6b2f28,
+        map: roofSet.map,
+        normalMap: roofSet.normalMap,
+        roughnessMap: roofSet.roughnessMap,
+        normalScale: new THREE.Vector2(1.3, 1.3),
+        roughness: 0.72,
       }),
     );
     const snowRoofMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xf7fbff,
-        roughness: 0.84,
+        color: 0xf5f9ff,
+        roughness: 0.78,
         metalness: 0.02,
       }),
     );
     const steepleMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x3b485c,
+        color: 0x354962,
+        map: roofSet.map,
+        normalMap: roofSet.normalMap,
+        normalScale: new THREE.Vector2(1.2, 1.2),
         roughness: 0.65,
-        metalness: 0.18,
+        metalness: 0.16,
       }),
     );
+    const shutterRedMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xa4222b, roughness: 0.68 }));
+    const shutterPineMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x1d5c42, roughness: 0.68 }));
+    const goldMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf6c446, roughness: 0.25, metalness: 0.75 }));
+    const ironMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.42, metalness: 0.78 }));
+    const pineMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x175a3e, roughness: 0.86 }));
     const winGlowMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xffdf96,
-        emissive: new THREE.Color(0xffaa38),
-        emissiveIntensity: 1.45,
-        roughness: 0.25,
+        color: 0xffffff,
+        ...(winTex ? { map: winTex, emissiveMap: winTex } : {}),
+        emissive: new THREE.Color(0xffc056),
+        emissiveIntensity: 1.5,
+        roughness: 0.22,
       }),
     );
 
     const bodyGeo = this.trackGeo(new THREE.BoxGeometry(1, 1, 1));
-    const roofGeo = this.trackGeo(new THREE.ConeGeometry(0.84, 0.56, 4));
-    roofGeo.rotateY(Math.PI * 0.25);
-    const winGeo = this.trackGeo(new THREE.PlaneGeometry(0.18, 0.22));
-    const chimneyGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.36, 0.14));
+    ensureBoxUVs(bodyGeo, 1.4, true);
+    const winGeo = this.trackGeo(new THREE.PlaneGeometry(1, 1));
+    const bulbGeo = this.trackGeo(new THREE.SphereGeometry(0.11, 7, 5));
+
+    const addLeadedWindow = (
+      parent: THREE.Group,
+      px: number,
+      py: number,
+      pz: number,
+      w: number,
+      h: number,
+      ry: number,
+      shutterMat: THREE.Material,
+    ) => {
+      const wg = new THREE.Group();
+      wg.position.set(px, py, pz);
+      wg.rotation.y = ry;
+      const pane = new THREE.Mesh(winGeo, winGlowMat);
+      pane.scale.set(w, h, 1);
+      pane.position.z = 0.04;
+      const frame = new THREE.Mesh(bodyGeo, darkTimberMat);
+      frame.scale.set(w + 0.22, h + 0.2, 0.14);
+      const sill = new THREE.Mesh(bodyGeo, quoinMat);
+      sill.scale.set(w + 0.42, 0.16, 0.28);
+      sill.position.set(0, -h * 0.5 - 0.1, 0.08);
+      const snowSill = new THREE.Mesh(bodyGeo, snowRoofMat);
+      snowSill.scale.set(w + 0.42, 0.1, 0.24);
+      snowSill.position.set(0, -h * 0.5 + 0.02, 0.1);
+      wg.add(frame, pane, sill, snowSill);
+      for (const s of [-1, 1]) {
+        const sh = new THREE.Mesh(bodyGeo, shutterMat);
+        sh.scale.set(0.32, h + 0.06, 0.08);
+        sh.position.set(s * (w * 0.5 + 0.26), 0, 0.05);
+        wg.add(sh);
+      }
+      parent.add(wg);
+    };
 
     const colliders: ObstacleCollider[] = [];
     const placements: Array<{ z: number; side: -1 | 1; extra: number; w: number; h: number; d: number; rot: number; tower?: boolean }> = [
-      // Upper-mid sunlit chalet cluster visible right from the crest
       { z: 295, side: -1, extra: 9.5, w: 8.6, h: 4.8, d: 6.8, rot: 0.28 },
       { z: 335, side: -1, extra: 15.5, w: 9.8, h: 5.2, d: 7.4, rot: 0.18 },
       { z: 378, side: -1, extra: 10.5, w: 8.2, h: 4.6, d: 6.4, rot: 0.34 },
       { z: 425, side: 1, extra: 12.0, w: 9.4, h: 5.0, d: 7.2, rot: -0.26 },
       { z: 472, side: 1, extra: 18.5, w: 8.4, h: 4.8, d: 6.5, rot: -0.14 },
-      // Iconic Village Bell Tower & sunlit square cluster
       { z: 585, side: -1, extra: 16.0, w: 5.2, h: 14.5, d: 5.2, rot: 0.12, tower: true },
       { z: 560, side: -1, extra: 23.0, w: 10.2, h: 5.6, d: 7.8, rot: 0.20 },
       { z: 615, side: -1, extra: 22.0, w: 9.0, h: 5.0, d: 7.0, rot: 0.08 },
       { z: 650, side: 1, extra: 13.0, w: 9.5, h: 5.1, d: 7.2, rot: -0.22 },
-      // Mid-lower valley chalets flanking the sweeping golden curves
       { z: 790, side: 1, extra: 11.5, w: 8.8, h: 4.9, d: 6.8, rot: -0.32 },
       { z: 840, side: 1, extra: 18.0, w: 10.4, h: 5.4, d: 7.6, rot: -0.18 },
       { z: 930, side: -1, extra: 12.5, w: 9.2, h: 5.0, d: 7.0, rot: 0.24 },
@@ -1927,48 +2041,169 @@ export class SlopeWorld {
       g.rotation.y = p.rot;
 
       if (p.tower) {
-        const shaft = new THREE.Mesh(bodyGeo, plasterMat);
+        const shaft = new THREE.Mesh(bodyGeo, brickMat);
         shaft.scale.set(p.w, p.h, p.d);
         shaft.position.y = p.h * 0.5;
         shaft.castShadow = true;
         shaft.receiveShadow = true;
-        const spire = new THREE.Mesh(roofGeo, steepleMat);
-        spire.scale.set(p.w * 1.15, 11.5, p.d * 1.15);
-        spire.position.y = p.h + 3.2;
-        spire.castShadow = true;
-        const clockFace = new THREE.Mesh(winGeo, winGlowMat);
-        clockFace.scale.set(7.5, 7.5, 1);
-        clockFace.position.set(0, p.h - 2.4, -p.d * 0.51);
-        clockFace.rotation.y = Math.PI;
-        g.add(shaft, spire, clockFace);
-      } else {
-        const wall = new THREE.Mesh(bodyGeo, i % 3 === 0 ? darkTimberMat : timberMat);
-        wall.scale.set(p.w, p.h, p.d);
-        wall.position.y = p.h * 0.5;
-        wall.castShadow = true;
-        wall.receiveShadow = true;
+        g.add(shaft);
 
-        const roof = new THREE.Mesh(roofGeo, snowRoofMat);
-        roof.scale.set(p.w * 1.16, p.h * 1.12, p.d * 1.16);
-        roof.position.y = p.h + p.h * 0.28;
-        roof.castShadow = true;
-        roof.receiveShadow = true;
-
-        const chimney = new THREE.Mesh(chimneyGeo, plasterMat);
-        chimney.scale.set(p.w * 0.7, p.h * 0.9, p.d * 0.7);
-        chimney.position.set(p.w * 0.24, p.h + p.h * 0.26, p.d * 0.14);
-
-        g.add(wall, roof, chimney);
-
-        // Warm glowing golden windows on the piste-facing wall
-        const faceSign = p.side > 0 ? -1 : 1;
-        for (const wx of [-0.26, 0.26]) {
-          const wMesh = new THREE.Mesh(winGeo, winGlowMat);
-          wMesh.scale.set(p.w * 0.85, p.h * 0.72, 1);
-          wMesh.position.set(faceSign * (p.w * 0.51), p.h * 0.54, wx * p.d);
-          wMesh.rotation.y = faceSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-          g.add(wMesh);
+        // Corner stone quoins & horizontal stringcourses climbing the bell tower
+        for (let q = 0; q < 6; q++) {
+          const qy = 1.6 + q * 2.2;
+          for (const sx of [-1, 1]) {
+            for (const sz of [-1, 1]) {
+              const qm = new THREE.Mesh(bodyGeo, quoinMat);
+              qm.scale.set(0.68, 0.72, 0.68);
+              qm.position.set(sx * (p.w * 0.5), qy, sz * (p.d * 0.5));
+              g.add(qm);
+            }
+          }
         }
+        const belt = new THREE.Mesh(bodyGeo, quoinMat);
+        belt.scale.set(p.w + 0.55, 0.45, p.d + 0.55);
+        belt.position.y = p.h - 4.2;
+        g.add(belt);
+        const topBelt = new THREE.Mesh(bodyGeo, quoinMat);
+        topBelt.scale.set(p.w + 0.75, 0.55, p.d + 0.75);
+        topBelt.position.y = p.h + 0.1;
+        g.add(topBelt);
+
+        // Belfry arch windows & golden bell silhouette
+        for (const faceYaw of [0, Math.PI, Math.PI * 0.5, -Math.PI * 0.5]) {
+          addLeadedWindow(
+            g,
+            Math.sin(faceYaw) * (p.w * 0.51),
+            p.h - 2.1,
+            Math.cos(faceYaw) * (p.d * 0.51),
+            1.7,
+            2.2,
+            faceYaw,
+            shutterRedMat,
+          );
+        }
+        const spireGeo = this.trackGeo(new THREE.ConeGeometry(p.w * 0.82, 10.5, 8));
+        ensureBoxUVs(spireGeo, 0.55, true);
+        const spire = new THREE.Mesh(spireGeo, steepleMat);
+        spire.position.y = p.h + 5.25;
+        spire.castShadow = true;
+        const spireSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(p.w * 0.66, 7.6, 8)), snowRoofMat);
+        spireSnow.position.y = p.h + 6.4;
+        const finial = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.45, 8, 6)), goldMat);
+        finial.position.y = p.h + 10.75;
+        g.add(spire, spireSnow, finial);
+
+        // Glowing gold-rimmed clock face
+        const clockRim = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.15, 1.15, 0.25, 14)), goldMat);
+        clockRim.rotation.x = Math.PI * 0.5;
+        clockRim.position.set(0, p.h - 5.9, -p.d * 0.51);
+        const clockFace = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.95, 0.95, 0.28, 14)), winGlowMat);
+        clockFace.rotation.x = Math.PI * 0.5;
+        clockFace.position.set(0, p.h - 5.9, -p.d * 0.52);
+        g.add(clockRim, clockFace);
+      } else {
+        const groundH = p.h * 0.44;
+        const upperH = p.h * 0.56;
+        // Ashlar stone-brick ground story + foundation plinth
+        const groundWall = new THREE.Mesh(bodyGeo, brickMat);
+        groundWall.scale.set(p.w, groundH + 1.4, p.d);
+        groundWall.position.y = groundH * 0.5 - 0.7;
+        groundWall.castShadow = true;
+        groundWall.receiveShadow = true;
+
+        // Corner stone quoins
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            for (let q = 0; q < 2; q++) {
+              const qm = new THREE.Mesh(bodyGeo, quoinMat);
+              qm.scale.set(0.55, 0.52, 0.55);
+              qm.position.set(sx * (p.w * 0.5), 0.5 + q * 1.1, sz * (p.d * 0.5));
+              g.add(qm);
+            }
+          }
+        }
+
+        // Upper log/plaster story slightly overhanging the brick base
+        const upperMat = i % 3 === 0 ? plasterMat : i % 2 === 0 ? timberMat : darkTimberMat;
+        const upperWall = new THREE.Mesh(bodyGeo, upperMat);
+        upperWall.scale.set(p.w + 0.35, upperH, p.d + 0.35);
+        upperWall.position.y = groundH + upperH * 0.5;
+        upperWall.castShadow = true;
+        upperWall.receiveShadow = true;
+
+        const beltCourse = new THREE.Mesh(bodyGeo, darkTimberMat);
+        beltCourse.scale.set(p.w + 0.55, 0.28, p.d + 0.55);
+        beltCourse.position.y = groundH + 0.05;
+
+        // Steep overhanging shingled pitched roof + snow blanket + exposed timber rafters
+        const slopeLen = Math.hypot(p.w * 0.62, p.h * 0.62);
+        const pitch = Math.atan2(p.h * 0.62, p.w * 0.62);
+        const ridgeY = p.h + p.h * 0.58;
+        for (const rs of [-1, 1]) {
+          const rf = new THREE.Mesh(bodyGeo, shingleMat);
+          rf.scale.set(slopeLen, 0.26, p.d + 1.5);
+          rf.position.set(rs * Math.cos(pitch) * (slopeLen * 0.48), ridgeY - Math.sin(pitch) * (slopeLen * 0.48), 0);
+          rf.rotation.z = -rs * pitch;
+          rf.castShadow = true;
+          rf.receiveShadow = true;
+          const sn = new THREE.Mesh(bodyGeo, snowRoofMat);
+          sn.scale.set(slopeLen + 0.16, 0.34, p.d + 1.66);
+          sn.position.set(
+            rs * Math.cos(pitch) * (slopeLen * 0.48) + rs * Math.sin(pitch) * 0.24,
+            ridgeY - Math.sin(pitch) * (slopeLen * 0.48) + Math.cos(pitch) * 0.24,
+            0,
+          );
+          sn.rotation.z = -rs * pitch;
+          sn.receiveShadow = true;
+          g.add(rf, sn);
+        }
+
+        // Brick chimney with stepped stone crown & snow cap
+        const chH = p.h * 0.52;
+        const chimney = new THREE.Mesh(bodyGeo, brickMat);
+        chimney.scale.set(1.05, chH, 1.05);
+        chimney.position.set(p.w * 0.24, p.h + chH * 0.55, p.d * 0.14);
+        const chCrown = new THREE.Mesh(bodyGeo, quoinMat);
+        chCrown.scale.set(1.28, 0.24, 1.28);
+        chCrown.position.set(p.w * 0.24, p.h + chH + 0.1, p.d * 0.14);
+        const chSnow = new THREE.Mesh(bodyGeo, snowRoofMat);
+        chSnow.scale.set(1.22, 0.16, 1.22);
+        chSnow.position.set(p.w * 0.24, p.h + chH + 0.28, p.d * 0.14);
+
+        g.add(groundWall, beltCourse, upperWall, chimney, chCrown, chSnow);
+
+        // Piste-facing windows + wooden balcony + festive pine garland + porch lantern
+        const faceSign = p.side > 0 ? -1 : 1;
+        const faceYaw = faceSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+        const shMat = i % 2 === 0 ? shutterRedMat : shutterPineMat;
+        for (const wz of [-0.26, 0.26]) {
+          addLeadedWindow(g, faceSign * (p.w * 0.5 + 0.18), groundH + upperH * 0.52, wz * p.d, 1.35, 1.45, faceYaw, shMat);
+          addLeadedWindow(g, faceSign * (p.w * 0.5), groundH * 0.55, wz * p.d, 1.25, 1.25, faceYaw, shMat);
+        }
+        // Wooden balcony with garland & warm bulbs on piste side
+        const balFloor = new THREE.Mesh(bodyGeo, timberMat);
+        balFloor.scale.set(1.15, 0.18, p.d * 0.86);
+        balFloor.position.set(faceSign * (p.w * 0.5 + 0.65), groundH + 0.18, 0);
+        const balRail = new THREE.Mesh(bodyGeo, darkTimberMat);
+        balRail.scale.set(0.14, 0.82, p.d * 0.86);
+        balRail.position.set(faceSign * (p.w * 0.5 + 1.16), groundH + 0.66, 0);
+        const garl = new THREE.Mesh(bodyGeo, pineMat);
+        garl.scale.set(0.24, 0.26, p.d * 0.82);
+        garl.position.set(faceSign * (p.w * 0.5 + 1.28), groundH + 0.96, 0);
+        g.add(balFloor, balRail, garl);
+        for (let b = -2; b <= 2; b++) {
+          const bulb = new THREE.Mesh(bulbGeo, winGlowMat);
+          bulb.position.set(faceSign * (p.w * 0.5 + 1.4), groundH + 0.92, b * (p.d * 0.16));
+          g.add(bulb);
+        }
+        // Forged iron wall lantern flanking doorway
+        const lArm = new THREE.Mesh(bodyGeo, ironMat);
+        lArm.scale.set(0.55, 0.1, 0.1);
+        lArm.position.set(faceSign * (p.w * 0.5 + 0.3), groundH * 0.82, 0);
+        const lBulb = new THREE.Mesh(bulbGeo, winGlowMat);
+        lBulb.scale.setScalar(1.35);
+        lBulb.position.set(faceSign * (p.w * 0.5 + 0.55), groundH * 0.72, 0);
+        g.add(lArm, lBulb);
       }
 
       village.add(g);

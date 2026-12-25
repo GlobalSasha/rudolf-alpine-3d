@@ -1,13 +1,18 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SurfaceSampler, TrackDefinition, Vec3 } from '../core/Contracts';
+import {
+  ensureBoxUVs,
+  getLeadedWindowTexture,
+  getPBRTextureSet,
+} from '../render/PBRTextures';
 import { sampleLoop } from './LoopPath';
 
 const TAU = Math.PI * 2;
 const SNOW = 0xf0f8ff;
 const TIMBER = 0x52312a;
 const DARK_TIMBER = 0x38201b;
-const DARK_STONE = 0x3b4462;
+const DARK_STONE = 0x525b78;
 const WARM_STONE = 0x7b7888;
 const COBBLE = 0x67728c;
 const SLATE = 0x2f3b5c;
@@ -38,12 +43,40 @@ const HAT_PALETTE = [RED, GOLD, 0x2c8c68, 0xe85a84, 0x3c78d8];
 
 const pt = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
-type Shape = 'box' | 'bulb' | 'ball' | 'cone' | 'neon' | 'smoke';
+type SolidBucket = 'stone' | 'timber' | 'roof' | 'stucco' | 'fabric' | 'iron' | 'snow' | 'window';
+type Shape = 'box' | 'bulb' | 'ball' | 'cone' | 'neon' | 'smoke' | 'window';
 
 interface Part {
+  baseShape: 'box' | 'cone' | 'sphere';
   local: THREE.Matrix4;
   color: number;
+  bucket?: SolidBucket;
   pivot?: THREE.Object3D;
+}
+
+const SOLID_UV_SCALE: Record<SolidBucket, number> = {
+  stone: 0.42,
+  timber: 0.55,
+  roof: 0.55,
+  stucco: 0.5,
+  fabric: 0.8,
+  iron: 0.65,
+  snow: 0.5,
+  window: 1.0,
+};
+
+const ROOF_SET = new Set<number>([...ROOF_PALETTE, COPPER]);
+const FACADE_SET = new Set<number>([...FACADE_PALETTE, 0xc8786e, 0xaa4b5c]);
+
+function classifySolidBucket(color: number, isRoofCone = false): SolidBucket {
+  if (color === SNOW) return 'snow';
+  if (color === WARM_STONE || color === DARK_STONE || color === COBBLE) return 'stone';
+  if (color === TIMBER || color === DARK_TIMBER || color === 0xc88a4b || color === 0xb56b30) return 'timber';
+  if (color === SLATE) return isRoofCone ? 'roof' : 'iron';
+  if (ROOF_SET.has(color) || (isRoofCone && color === PINE)) return 'roof';
+  if (color === RED || color === BURGUNDY) return 'fabric';
+  if (FACADE_SET.has(color)) return 'stucco';
+  return 'stone';
 }
 
 interface GlbSubMesh {
@@ -94,6 +127,7 @@ export class MagicTownWorld {
   private readonly globe = new THREE.SphereGeometry(1, 8, 6);
   private readonly coneGeo = new THREE.ConeGeometry(1, 1, 10);
   private readonly solid = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.06 });
+  private readonly solidMats: Record<SolidBucket, THREE.MeshStandardMaterial>;
   private readonly light = new THREE.MeshBasicMaterial({ toneMapped: false });
   private readonly haze = new THREE.MeshBasicMaterial({
     transparent: true,
@@ -130,6 +164,80 @@ export class MagicTownWorld {
     this.iceZoneStart = iz.zStart;
     this.iceZoneEnd = iz.zEnd;
     this.iceCenterZ = (iz.zStart + iz.zEnd) * 0.5;
+
+    const stonePbr = getPBRTextureSet('ashlarBrick');
+    const woodPbr = getPBRTextureSet('woodLog');
+    const roofPbr = getPBRTextureSet('roofShingle');
+    const plasterPbr = getPBRTextureSet('plasterWall');
+    const fabricPbr = getPBRTextureSet('wovenFabric');
+    const winTex = getLeadedWindowTexture();
+
+    this.solidMats = {
+      stone: new THREE.MeshStandardMaterial({
+        map: stonePbr.map,
+        normalMap: stonePbr.normalMap,
+        roughnessMap: stonePbr.roughnessMap,
+        normalScale: new THREE.Vector2(1.35, 1.35),
+        roughness: 0.88,
+        metalness: 0.04,
+        vertexColors: true,
+      }),
+      timber: new THREE.MeshStandardMaterial({
+        map: woodPbr.map,
+        normalMap: woodPbr.normalMap,
+        roughnessMap: woodPbr.roughnessMap,
+        normalScale: new THREE.Vector2(0.9, 0.9),
+        roughness: 0.84,
+        metalness: 0.04,
+        vertexColors: true,
+      }),
+      roof: new THREE.MeshStandardMaterial({
+        map: roofPbr.map,
+        normalMap: roofPbr.normalMap,
+        roughnessMap: roofPbr.roughnessMap,
+        normalScale: new THREE.Vector2(1.25, 1.25),
+        roughness: 0.72,
+        metalness: 0.08,
+        vertexColors: true,
+      }),
+      stucco: new THREE.MeshStandardMaterial({
+        map: plasterPbr.map,
+        normalMap: plasterPbr.normalMap,
+        roughnessMap: plasterPbr.roughnessMap,
+        normalScale: new THREE.Vector2(0.65, 0.65),
+        roughness: 0.86,
+        metalness: 0.02,
+        vertexColors: true,
+      }),
+      fabric: new THREE.MeshStandardMaterial({
+        map: fabricPbr.map,
+        normalMap: fabricPbr.normalMap,
+        roughnessMap: fabricPbr.roughnessMap,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        roughness: 0.82,
+        metalness: 0.03,
+        vertexColors: true,
+      }),
+      iron: new THREE.MeshStandardMaterial({
+        roughness: 0.42,
+        metalness: 0.78,
+        vertexColors: true,
+      }),
+      snow: new THREE.MeshStandardMaterial({
+        roughness: 0.74,
+        metalness: 0.02,
+        vertexColors: true,
+      }),
+      window: new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        ...(winTex ? { map: winTex, emissiveMap: winTex } : {}),
+        emissive: new THREE.Color(0xffd178),
+        emissiveIntensity: 1.55,
+        roughness: 0.22,
+        metalness: 0.05,
+        vertexColors: true,
+      }),
+    };
 
     this.registerGlbTemplates(townGlb, [
       ...HOUSE_ASSETS,
@@ -289,6 +397,7 @@ export class MagicTownWorld {
     position: THREE.Vector3,
     scale: THREE.Vector3,
     rotation?: THREE.Quaternion,
+    bucketOverride?: SolidBucket,
   ) {
     let pos = position;
     let rot = rotation;
@@ -307,7 +416,25 @@ export class MagicTownWorld {
     if (rot) obj.quaternion.copy(rot);
     else obj.quaternion.identity();
     obj.updateMatrix();
-    block.get(shape)!.push({ local: obj.matrix.clone(), color, pivot: this.parent });
+    const baseShape: Part['baseShape'] =
+      shape === 'box' || shape === 'neon' || shape === 'window'
+        ? 'box'
+        : shape === 'cone'
+          ? 'cone'
+          : 'sphere';
+    const bucket =
+      shape === 'window'
+        ? 'window'
+        : shape === 'box' || shape === 'ball' || shape === 'cone'
+          ? (bucketOverride ?? classifySolidBucket(color, shape === 'cone'))
+          : undefined;
+    block.get(shape)!.push({
+      baseShape,
+      local: obj.matrix.clone(),
+      color,
+      bucket,
+      pivot: this.parent,
+    });
   }
 
   private box(
@@ -322,6 +449,7 @@ export class MagicTownWorld {
     rz = 0,
     rx = 0,
     ry = 0,
+    bucketOverride?: SolidBucket,
   ) {
     this.add(
       lit ? 'neon' : 'box',
@@ -329,7 +457,164 @@ export class MagicTownWorld {
       pt(x, y, z),
       pt(w, h, d),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ')),
+      bucketOverride,
     );
+  }
+
+  private stoneBox(
+    color: number,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    rz = 0,
+    rx = 0,
+    ry = 0,
+  ) {
+    this.box(color, x, y, z, w, h, d, false, rz, rx, ry, 'stone');
+  }
+
+  private ironBox(
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    rz = 0,
+    rx = 0,
+    ry = 0,
+  ) {
+    this.box(SLATE, x, y, z, w, h, d, false, rz, rx, ry, 'iron');
+  }
+
+  private windowPane(
+    color: number,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    ry = 0,
+  ) {
+    this.add(
+      'window',
+      color,
+      pt(x, y, z),
+      pt(w, h, d),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0, 'YXZ')),
+      'window',
+    );
+  }
+
+  /** Sculpted castle arched/framed mullioned window with stone surround, keystone, sill corbels & snow cap. */
+  private castleWindow(
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    axis: 'x' | 'z',
+    dir: 1 | -1,
+    tintHex = IVORY,
+  ) {
+    const outX = axis === 'x' ? dir : 0;
+    const outZ = axis === 'z' ? dir : 0;
+    const frameW = axis === 'z' ? w + 0.65 : 0.42;
+    const frameD = axis === 'x' ? w + 0.65 : 0.42;
+    const paneW = axis === 'z' ? w : 0.2;
+    const paneD = axis === 'x' ? w : 0.2;
+    const mulW = axis === 'z' ? 0.14 : 0.26;
+    const mulD = axis === 'x' ? 0.14 : 0.26;
+    const sillW = axis === 'z' ? w + 1.05 : 0.72;
+    const sillD = axis === 'x' ? w + 1.05 : 0.72;
+
+    // Outer recessed carved stone jamb surround
+    this.stoneBox(DARK_STONE, x + outX * 0.08, y, z + outZ * 0.08, frameW, h + 0.65, frameD);
+    // Warm leaded-glass window pane (native [0..1] UVs -> crisp mullions + diamond cames + curtains!)
+    this.windowPane(tintHex, x + outX * 0.24, y, z + outZ * 0.24, paneW, h, paneD);
+    // 3D forged-iron cross mullions
+    this.ironBox(x + outX * 0.34, y, z + outZ * 0.34, mulW, h, mulD);
+    this.ironBox(x + outX * 0.34, y + h * 0.08, z + outZ * 0.34, axis === 'z' ? w : 0.26, 0.14, axis === 'x' ? w : 0.26);
+    // Carved stone keystone lintel crown + snow cushion
+    this.stoneBox(WARM_STONE, x + outX * 0.28, y + h * 0.5 + 0.32, z + outZ * 0.28, sillW * 0.94, 0.42, sillD * 0.94);
+    this.stoneBox(WARM_STONE, x + outX * 0.38, y + h * 0.5 + 0.44, z + outZ * 0.38, axis === 'z' ? 0.56 : 0.52, 0.62, axis === 'x' ? 0.56 : 0.52);
+    this.box(SNOW, x + outX * 0.32, y + h * 0.5 + 0.60, z + outZ * 0.32, sillW * 0.96, 0.2, sillD * 0.96);
+    // Projecting stone sill + twin corbel brackets + snow cap
+    this.stoneBox(WARM_STONE, x + outX * 0.30, y - h * 0.5 - 0.3, z + outZ * 0.30, sillW, 0.34, sillD);
+    this.box(SNOW, x + outX * 0.36, y - h * 0.5 - 0.08, z + outZ * 0.36, sillW * 0.96, 0.16, sillD * 0.96);
+    for (const s of [-1, 1]) {
+      const off = s * (w * 0.34);
+      this.stoneBox(
+        DARK_STONE,
+        x + (axis === 'z' ? off : outX * 0.24),
+        y - h * 0.5 - 0.64,
+        z + (axis === 'x' ? off : outZ * 0.24),
+        0.34,
+        0.46,
+        0.34,
+      );
+    }
+  }
+
+  /** Hanging woven crimson & gold heraldic castle banner with forged rod and swallowtail tip. */
+  private heraldicBanner(x: number, y: number, z: number, width: number, height: number, axis: 'x' | 'z', dir: 1 | -1) {
+    const outX = axis === 'x' ? dir : 0;
+    const outZ = axis === 'z' ? dir : 0;
+    const spanW = axis === 'z' ? width : 0.16;
+    const spanD = axis === 'x' ? width : 0.16;
+    // Iron mounting crossbar + golden end finials
+    this.ironBox(x + outX * 0.18, y + height * 0.5 + 0.1, z + outZ * 0.18, axis === 'z' ? width + 0.6 : 0.22, 0.18, axis === 'x' ? width + 0.6 : 0.22);
+    for (const s of [-1, 1]) {
+      const fo = s * (width * 0.5 + 0.36);
+      this.ball(GOLD, x + outX * 0.18 + (axis === 'z' ? fo : 0), y + height * 0.5 + 0.1, z + outZ * 0.18 + (axis === 'x' ? fo : 0), 0.18);
+    }
+    // Woven crimson cloth body + tapered swallowtail bottom points
+    this.box(RED, x + outX * 0.16, y, z + outZ * 0.16, spanW, height, spanD, false, 0, 0, 0, 'fabric');
+    for (const s of [-1, 1]) {
+      const off = s * width * 0.28;
+      this.box(
+        BURGUNDY,
+        x + outX * 0.16 + (axis === 'z' ? off : 0),
+        y - height * 0.5 - 0.38,
+        z + outZ * 0.16 + (axis === 'x' ? off : 0),
+        axis === 'z' ? width * 0.42 : 0.14,
+        0.78,
+        axis === 'x' ? width * 0.42 : 0.14,
+        false,
+        0,
+        0,
+        0,
+        'fabric',
+      );
+    }
+    // Golden center stripe + radiant emblem
+    this.box(GOLD, x + outX * 0.26, y + 0.1, z + outZ * 0.26, axis === 'z' ? 0.26 : 0.08, height - 0.3, axis === 'x' ? 0.26 : 0.08, true);
+    this.ball(GOLD, x + outX * 0.28, y + height * 0.12, z + outZ * 0.28, width * 0.22);
+  }
+
+  /** Forged wrought-iron alpine wall lantern sconce with bracket, glass cage, glowing core & snowy hood. */
+  private forgedWallLantern(x: number, y: number, z: number, axis: 'x' | 'z', dir: 1 | -1) {
+    const outX = axis === 'x' ? dir : 0;
+    const outZ = axis === 'z' ? dir : 0;
+    // Wall backplate & curved wrought-iron arm
+    this.ironBox(x + outX * 0.08, y, z + outZ * 0.08, axis === 'z' ? 0.42 : 0.14, 0.85, axis === 'x' ? 0.42 : 0.14);
+    this.ironBox(x + outX * 0.45, y + 0.25, z + outZ * 0.45, axis === 'x' ? 0.85 : 0.14, 0.14, axis === 'z' ? 0.85 : 0.14);
+    const lx = x + outX * 0.82;
+    const lz = z + outZ * 0.82;
+    // Cage base + glowing warm glass + iron corner mullions + peaked hood + snow cap
+    this.ironBox(lx, y - 0.62, lz, 0.56, 0.12, 0.56);
+    this.box(GOLD, lx, y - 0.18, lz, 0.48, 0.78, 0.48, true);
+    for (const cx of [-0.25, 0.25]) {
+      for (const cz of [-0.25, 0.25]) {
+        this.ironBox(lx + cx, y - 0.18, lz + cz, 0.06, 0.82, 0.06);
+      }
+    }
+    this.cone(SLATE, lx, y + 0.36, lz, 0.56, 0.38);
+    this.cone(SNOW, lx, y + 0.48, lz, 0.42, 0.22);
   }
 
   private ball(color: number, x: number, y: number, z: number, r: number, lit = true, h = r, d = r) {
@@ -392,34 +677,105 @@ export class MagicTownWorld {
   private compile() {
     const color = new THREE.Color();
     for (const [start, block] of this.blocks) {
+      const staticBuckets = new Map<SolidBucket, THREE.BufferGeometry[]>();
+
       for (const [shape, parts] of block) {
-        const geometry =
-          shape === 'box' || shape === 'neon'
-            ? this.boxGeo
-            : shape === 'cone'
-              ? this.coneGeo
-              : this.globe;
-        const material =
-          shape === 'neon' || shape === 'bulb'
-            ? this.light
-            : shape === 'smoke'
-              ? this.haze
-              : this.solid;
-        const mesh = new THREE.InstancedMesh(geometry, material, parts.length);
-        const moving: Batch['moving'] = [];
-        parts.forEach(({ local, color: hex, pivot }, index) => {
-          if (pivot) {
-            moving.push({ index, local, pivot });
-            mesh.setMatrixAt(index, this.matrix.multiplyMatrices(pivot.matrix, local));
-          } else {
-            mesh.setMatrixAt(index, local);
+        const isTexturedSolid = shape === 'box' || shape === 'ball' || shape === 'cone' || shape === 'window';
+        const dynamicParts: Part[] = [];
+
+        if (isTexturedSolid) {
+          for (const part of parts) {
+            if (part.pivot) {
+              dynamicParts.push(part);
+              continue;
+            }
+            const bucket = part.bucket ?? classifySolidBucket(part.color, part.baseShape === 'cone');
+            const srcGeo =
+              part.baseShape === 'box'
+                ? this.boxGeo
+                : part.baseShape === 'cone'
+                  ? this.coneGeo
+                  : this.globe;
+            const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
+            g.applyMatrix4(part.local);
+            if (!g.getAttribute('normal')) g.computeVertexNormals();
+            const posAttr = g.getAttribute('position');
+            if (!posAttr) {
+              g.dispose();
+              continue;
+            }
+            if (bucket !== 'window') {
+              // World-scale triplanar UVs AFTER applyMatrix4 -> razor-sharp uniform masonry/wood/shingle!
+              ensureBoxUVs(g, SOLID_UV_SCALE[bucket], true);
+            }
+            color.setHex(bucket === 'window' ? 0xffffff : part.color);
+            const cols = new Float32Array(posAttr.count * 3);
+            for (let k = 0; k < posAttr.count; k++) {
+              cols[k * 3] = color.r;
+              cols[k * 3 + 1] = color.g;
+              cols[k * 3 + 2] = color.b;
+            }
+            g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+            for (const key of Object.keys(g.attributes)) {
+              if (key !== 'position' && key !== 'normal' && key !== 'uv' && key !== 'color') {
+                g.deleteAttribute(key);
+              }
+            }
+            let list = staticBuckets.get(bucket);
+            if (!list) {
+              list = [];
+              staticBuckets.set(bucket, list);
+            }
+            list.push(g);
           }
-          mesh.setColorAt(index, color.setHex(hex));
-        });
-        if (moving.length) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        } else {
+          for (const part of parts) dynamicParts.push(part);
+        }
+
+        if (dynamicParts.length > 0) {
+          const geometry =
+            shape === 'box' || shape === 'neon' || shape === 'window'
+              ? this.boxGeo
+              : shape === 'cone'
+                ? this.coneGeo
+                : this.globe;
+          const material =
+            shape === 'neon' || shape === 'bulb'
+              ? this.light
+              : shape === 'smoke'
+                ? this.haze
+                : this.solid;
+          const mesh = new THREE.InstancedMesh(geometry, material, dynamicParts.length);
+          const moving: Batch['moving'] = [];
+          dynamicParts.forEach(({ local, color: hex, pivot }, index) => {
+            if (pivot) {
+              moving.push({ index, local, pivot });
+              mesh.setMatrixAt(index, this.matrix.multiplyMatrices(pivot.matrix, local));
+            } else {
+              mesh.setMatrixAt(index, local);
+            }
+            mesh.setColorAt(index, color.setHex(hex));
+          });
+          if (moving.length) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          mesh.frustumCulled = false;
+          this.root.add(mesh);
+          this.batches.push({ mesh, start, span: 220, moving });
+        }
+      }
+
+      // Emit merged static PBR architecture chunks (1 draw call per material per 220m zone!)
+      for (const [bucket, geos] of staticBuckets) {
+        if (geos.length === 0) continue;
+        const merged = mergeGeometries(geos, false);
+        for (const g of geos) g.dispose();
+        if (!merged) continue;
+        this.ownedGeos.push(merged);
+        const mesh = new THREE.Mesh(merged, this.solidMats[bucket]);
+        mesh.castShadow = bucket !== 'window' && bucket !== 'snow';
+        mesh.receiveShadow = true;
         mesh.frustumCulled = false;
         this.root.add(mesh);
-        this.batches.push({ mesh, start, span: 220, moving });
+        this.batches.push({ mesh, start, span: 220, moving: [] });
       }
     }
     this.blocks.clear();
@@ -581,7 +937,15 @@ export class MagicTownWorld {
     }
     for (const g of this.ownedGeos) g.dispose();
     for (const m of this.ownedMats) m.dispose();
-    for (const res of [this.boxGeo, this.globe, this.coneGeo, this.solid, this.light, this.haze]) {
+    for (const res of [
+      this.boxGeo,
+      this.globe,
+      this.coneGeo,
+      this.solid,
+      this.light,
+      this.haze,
+      ...Object.values(this.solidMats),
+    ]) {
       res.dispose();
     }
     this.ownedGeos.length = this.ownedMats.length = 0;
@@ -825,12 +1189,14 @@ export class MagicTownWorld {
     const yaw0 = this.streetYaw(0);
 
     this.withFrame(origin, yaw0, () => {
-      this.box(WARM_STONE, 0, 12, -32, 34, 30, 18);
-      this.box(DARK_STONE, 0, 28, -32, 36, 2.2, 20);
+      // Main Rear Keep behind start line (ashlar brickwork, buttresses, stringcourses, leaded windows)
+      this.stoneBox(WARM_STONE, 0, 12, -32, 34, 30, 18);
+      this.stoneBox(DARK_STONE, 0, 0.8, -32, 35.6, 8, 19.6);
+      this.stoneBox(DARK_STONE, 0, 28, -32, 36, 2.2, 20);
       this.box(SNOW, 0, 29.4, -32, 36.5, 0.7, 20.5);
       for (let i = -3; i <= 3; i++) {
-        this.box(GOLD, i * 4.2, 16, -22.9, 2.1, 4.8, 0.25, true);
-        this.box(IVORY, i * 4.2, 8.5, -22.9, 2.1, 3.8, 0.25, true);
+        this.castleWindow(i * 4.4, 16.5, -22.9, 2.0, 4.4, 'z', 1, GOLD);
+        this.castleWindow(i * 4.4, 8.8, -22.9, 2.0, 3.6, 'z', 1, IVORY);
       }
       this.gothicTower(0, 18, -34, 5.2, 22, 24);
       this.gothicTower(-14, 14, -29, 3.8, 18, 17, COPPER);
@@ -838,23 +1204,54 @@ export class MagicTownWorld {
       this.gothicTower(-22, 6, -12, 4.2, 20, 16);
       this.gothicTower(22, 6, -12, 4.2, 20, 16);
 
+      // Flanking Castle Courtyard Curtain Walls (direct hero framing at z=0..34m!)
       for (const s of [-1, 1]) {
-        this.box(WARM_STONE, s * 20, 5, 16, 10, 20, 34);
-        this.box(SLATE, s * 20, 16.5, 16, 11.4, 3.5, 35);
-        this.box(SNOW, s * 20, 18.6, 16, 11.6, 0.65, 35.4);
-        this.gothicTower(s * 20.5, 4, 24, 3.6, 20, 18);
-        for (let k = 0; k < 4; k++) {
-          this.box(GOLD, s * 14.9, 6.5, 4 + k * 8.5, 0.2, 3.6, 2.1, true);
-          this.box(AMBER, s * 14.9, 12.2, 4 + k * 8.5, 0.2, 2.8, 1.8, true);
+        const dir = -s as 1 | -1; // faces inward toward courtyard center x=0
+        const innerFaceX = s * 15.0;
+
+        // Heavy battered stone plinth + main ashlar curtain wall + cornice moldings
+        this.stoneBox(DARK_STONE, s * 20, -1.2, 16, 11.4, 9.2, 35.6);
+        this.stoneBox(WARM_STONE, s * 20, 7.6, 16, 10.0, 16.2, 34.0);
+        // Horizontal carved stone stringcourse belt moldings + snow trim
+        this.stoneBox(DARK_STONE, s * 19.8, 3.6, 16, 10.9, 0.55, 34.8);
+        this.box(SNOW, innerFaceX + dir * 0.42, 3.98, 16, 0.45, 0.2, 34.6);
+        this.stoneBox(DARK_STONE, s * 19.8, 14.8, 16, 11.0, 0.65, 35.0);
+
+        // Projecting stone corbels supporting overhanging slate-shingle parapet roof!
+        for (let bz = 1; bz <= 31; bz += 4.2) {
+          this.stoneBox(DARK_STONE, innerFaceX + dir * 0.35, 14.1, bz, 0.85, 0.9, 0.55);
         }
-        for (const bz of [8, 24]) {
-          this.box(RED, s * 14.5, 11, bz, 0.2, 5.8, 1.8);
-          this.box(GOLD, s * 14.35, 11, bz, 0.14, 5.6, 0.36, true);
+        this.box(SLATE, s * 19.9, 16.7, 16, 11.8, 3.4, 35.4, false, 0, 0, 0, 'roof');
+        this.box(SNOW, s * 19.9, 18.6, 16, 12.1, 0.72, 35.8);
+
+        // 5 projecting stone buttress pilasters along each courtyard wall
+        for (const bz of [2, 10, 18, 26, 34]) {
+          this.stoneBox(DARK_STONE, innerFaceX + dir * 0.48, 6.8, bz, 1.35, 14.6, 1.55);
+          this.stoneBox(WARM_STONE, innerFaceX + dir * 0.58, 14.3, bz, 1.48, 0.45, 1.72);
+          this.box(SNOW, innerFaceX + dir * 0.6, 14.65, bz, 1.4, 0.22, 1.65);
+        }
+
+        // Flanking courtyard Gothic corner tower
+        this.gothicTower(s * 20.5, 4, 24, 3.6, 20, 18);
+
+        // Detailed framed leaded-glass castle windows with stone keystones & snow sills!
+        for (let k = 0; k < 4; k++) {
+          const wz = 6 + k * 8.0;
+          this.castleWindow(innerFaceX, 6.8, wz, 2.0, 3.3, 'x', dir, GOLD);
+          this.castleWindow(innerFaceX, 11.9, wz, 1.8, 2.6, 'x', dir, IVORY);
+        }
+
+        // Hanging woven crimson & gold heraldic banners + forged iron wall lanterns
+        for (const bz of [10, 26]) {
+          this.heraldicBanner(innerFaceX + dir * 0.92, 10.6, bz, 2.1, 5.6, 'x', dir);
+        }
+        for (const lz of [2, 18, 34]) {
+          this.forgedWallLantern(innerFaceX + dir * 1.15, 4.6, lz, 'x', dir);
         }
       }
     });
 
-    // Grand Castle Portcullis Gateway Arch (z = 44m)
+    // Grand Vaulted Castle Portcullis Gateway Arch (z = 44m — focal landmark at start!)
     const gateZ = 44;
     const gatePos = this.streetPos(gateZ, 0, 0);
     const gateYaw = this.streetYaw(gateZ);
@@ -863,36 +1260,104 @@ export class MagicTownWorld {
     this.withFrame(gatePos, gateYaw, () => {
       this.gothicTower(-gateW - 3.2, -2, 0, 4.2, 20, 17);
       this.gothicTower(gateW + 3.2, -2, 0, 4.2, 20, 17);
-      this.box(WARM_STONE, 0, 12.8, 0, gateW * 2 + 4, 4.6, 5.8);
-      this.box(SNOW, 0, 15.4, 0, gateW * 2 + 4.4, 0.6, 6.2);
-      for (let i = -5; i <= 5; i++) {
-        this.box(DARK_STONE, i * 2.2, 10.2, 0, 0.38, 1.8, 0.38);
-      }
-      for (let i = -6; i <= 6; i++) {
-        this.box(DARK_STONE, i * 2.4, 16.1, -2.5, 1.2, 1.4, 0.9);
-        this.ball(LIGHTS[Math.abs(i) % 4], i * 2.4, 15.1, -3.1, 0.24);
-      }
-      this.star(0, 13.4, -3.2, 2.1);
+
+      // Heavy flanking buttress piers framing the grand archway
       for (const s of [-1, 1]) {
-        this.box(DARK_STONE, s * (gateW - 0.5), 4.2, -3.1, 0.6, 1.5, 0.6);
-        this.ball(AMBER, s * (gateW - 0.5), 5.3, -3.1, 0.65);
+        this.stoneBox(DARK_STONE, s * (gateW + 0.6), 5.6, 0, 2.9, 14.5, 6.6);
+        this.stoneBox(WARM_STONE, s * (gateW + 0.4), 6.2, -3.35, 1.8, 12.2, 1.1);
+        this.heraldicBanner(s * (gateW + 3.2), 11.6, -4.1, 2.2, 6.2, 'z', -1);
+        this.forgedWallLantern(s * (gateW - 0.5), 4.6, -3.35, 'z', -1);
+      }
+
+      // TRUE 11-segment curved stone voussoir arch spanning the full street width!
+      const archSegs = 11;
+      const archSpan = gateW - 0.2;
+      const springY = 8.4;
+      const archRise = 3.2;
+      for (let i = 0; i < archSegs; i++) {
+        const u = ((i + 0.5) / archSegs) * 2 - 1; // -1..1
+        const theta = u * 1.12;
+        const ax = Math.sin(theta / 1.12) * archSpan;
+        const ay = springY + (1 - u * u) * archRise;
+        const tilt = -u * 0.44;
+        const isKeystone = i === Math.floor(archSegs / 2);
+        this.stoneBox(
+          isKeystone ? WARM_STONE : DARK_STONE,
+          ax,
+          ay,
+          0,
+          (gateW * 2.2) / archSegs + 0.35,
+          isKeystone ? 2.1 : 1.5,
+          isKeystone ? 6.5 : 5.9,
+          tilt,
+        );
+        // Decorative stone spandrel infill connecting arch curve up to gallery deck
+        const spandrelH = Math.max(0.6, 13.6 - ay);
+        this.stoneBox(
+          WARM_STONE,
+          ax,
+          ay + spandrelH * 0.5 + 0.45,
+          0,
+          (gateW * 2.2) / archSegs + 0.32,
+          spandrelH,
+          5.6,
+        );
+      }
+
+      // Upper battlement gallery cornice + snow ledge + machicolation corbels + snow-capped merlons
+      this.stoneBox(DARK_STONE, 0, 14.3, 0, gateW * 2 + 4.4, 1.4, 6.4);
+      this.box(SNOW, 0, 15.18, 0, gateW * 2 + 4.6, 0.52, 6.6);
+      for (let i = -6; i <= 6; i++) {
+        this.stoneBox(DARK_STONE, i * 2.4, 13.35, -3.15, 0.65, 1.15, 0.85);
+        this.stoneBox(WARM_STONE, i * 2.4, 16.05, -2.55, 1.32, 1.55, 0.95);
+        this.box(SNOW, i * 2.4, 16.92, -2.55, 1.42, 0.28, 1.05);
+        this.ball(LIGHTS[Math.abs(i) % 4], i * 2.4, 14.8, -3.3, 0.24);
+      }
+
+      // Raised forged-iron portcullis grate tucked cleanly along top arch clearance (y = 10.6..12.6m)
+      for (let i = -5; i <= 5; i++) {
+        this.ironBox(i * 2.1, 11.4, 0.4, 0.26, 2.2, 0.26);
+        this.cone(SLATE, i * 2.1, 10.1, 0.4, 0.18, 0.45, -1);
+      }
+      for (const ry of [10.65, 11.35, 12.05]) {
+        this.ironBox(0, ry, 0.4, gateW * 1.9, 0.22, 0.22);
+      }
+
+      // Carved stone medallion ring + glowing golden 3D Star crest
+      this.ball(DARK_STONE, 0, 13.4, -3.05, 2.55, false, 2.55, 0.45);
+      this.star(0, 13.4, -3.45, 2.0);
+
+      // Curved evergreen pine garland draping gracefully across the stone archway
+      let prevGarl: THREE.Vector3 | null = null;
+      for (let i = -6; i <= 6; i++) {
+        const u = i / 6;
+        const gx = u * (gateW - 0.8);
+        const gy = 13.6 - (1 - u * u) * 0.95;
+        const cur = pt(gx, gy, -3.22);
+        if (prevGarl) {
+          this.beam(PINE, prevGarl, cur, 0.36);
+        }
+        this.ball(LIGHTS[Math.abs(i) % 4], gx, gy - 0.26, -3.4, 0.22);
+        prevGarl = cur;
       }
     });
 
-    // Castle Rampart Parapets & Turrets descending into the Upper Old Town (z = 54..128m)
+    // Castle Rampart Parapets, Buttresses & Turrets descending into Upper Old Town (z = 54..128m)
     for (let z = 54; z <= 126; z += 12) {
       const w = this.halfWidth(z) + 1.4;
       const yaw = this.streetYaw(z);
       for (const s of [-1, 1]) {
         const p = this.streetPos(z, s * w, 0);
         this.withFrame(p, yaw, () => {
-          this.box(DARK_STONE, 0, -4.5, 0, 2.4, 12, 12.4);
-          this.box(WARM_STONE, 0, 1.7, 0, 2.2, 2.6, 12.4);
-          this.box(SNOW, 0, 3.1, 0, 2.4, 0.38, 12.4);
+          this.stoneBox(DARK_STONE, 0, -4.5, 0, 2.5, 12, 12.4);
+          this.stoneBox(WARM_STONE, 0, 1.7, 0, 2.2, 2.6, 12.4);
+          this.stoneBox(DARK_STONE, -s * 1.15, 0.6, 0, 0.72, 6.2, 1.15);
+          this.box(SNOW, 0, 3.1, 0, 2.45, 0.38, 12.4);
           for (const dz of [-4.0, 0, 4.0]) {
-            this.box(WARM_STONE, 0, 3.7, dz, 2.0, 1.1, 1.9);
+            this.stoneBox(WARM_STONE, 0, 3.7, dz, 2.0, 1.1, 1.9);
+            this.box(SNOW, 0, 4.35, dz, 2.15, 0.22, 2.05);
           }
-          this.ball(AMBER, -s * 1.2, 3.8, 0, 0.46);
+          this.forgedWallLantern(-s * 1.1, 2.8, 0, 'x', -s as 1 | -1);
         });
       }
       if (z === 78 || z === 114) {
@@ -1391,15 +1856,18 @@ export class MagicTownWorld {
           this.cone(SNOW, lx, 4.86, lz, 0.54, 0.26);
         }
       }
-      // Vaulted stone city archways framing the left & right entrances of the lower cross-street
+      // Vaulted stone city archways with carved voussoirs framing left & right entrances of lower cross-street
       for (const s of [-1, 1]) {
         const ax = s * (halfW + 10.5);
-        this.box(WARM_STONE, ax, 5.8, 0, 5.2, 12, 22);
-        this.box(DARK_STONE, ax, 2.8, -8.5, 5.8, 7.2, 4.2);
-        this.box(DARK_STONE, ax, 2.8, 8.5, 5.8, 7.2, 4.2);
+        this.stoneBox(WARM_STONE, ax, 5.8, 0, 5.2, 12, 22);
+        this.stoneBox(DARK_STONE, ax, 2.8, -8.5, 5.8, 7.2, 4.2);
+        this.stoneBox(DARK_STONE, ax, 2.8, 8.5, 5.8, 7.2, 4.2);
+        for (let k = -3; k <= 3; k++) {
+          this.stoneBox(k === 0 ? WARM_STONE : DARK_STONE, ax - s * 2.65, 8.6 - (k * k) * 0.25, k * 1.8, 0.65, 1.35, 1.45, 0, k * 0.14);
+        }
         this.box(SNOW, ax, 12.1, 0, 5.8, 0.65, 22.6);
-        this.ball(AMBER, ax - s * 2.8, 6.2, -5.8, 0.48);
-        this.ball(AMBER, ax - s * 2.8, 6.2, 5.8, 0.48);
+        this.forgedWallLantern(ax - s * 2.75, 5.8, -5.8, 'x', -s as 1 | -1);
+        this.forgedWallLantern(ax - s * 2.75, 5.8, 5.8, 'x', -s as 1 | -1);
       }
     });
 
@@ -1470,7 +1938,18 @@ export class MagicTownWorld {
           const x = u * span;
           const archLift = (1 - u * u) * 2.2;
           const segW = (span * 2) / segs + 0.2;
-          this.box(WARM_STONE, x, deckH + archLift, 0, segW, 1.0, 4.4);
+          this.stoneBox(WARM_STONE, x, deckH + archLift, 0, segW, 1.0, 4.4);
+          // Carved voussoir arch rib stones beneath the stone bridge deck
+          this.stoneBox(
+            i === 6 || i === 7 ? WARM_STONE : DARK_STONE,
+            x,
+            deckH + archLift - 0.58,
+            0,
+            segW * 0.92,
+            0.78,
+            4.72,
+            -u * 0.34,
+          );
           this.box(SNOW, x, deckH + archLift + 0.55, 0, segW, 0.28, 4.6);
           for (const rz of [-2.05, 2.05]) {
             this.box(TIMBER, x, deckH + archLift + 1.15, rz, segW, 1.05, 0.26);
@@ -1962,9 +2441,17 @@ export class MagicTownWorld {
       this.withFrame(origin, yaw, () => {
         this.gothicTower(-(w + 3.0), -6, 0, 3.0, 22, 12);
         this.gothicTower(w + 3.0, -6, 0, 3.0, 22, 12);
-        this.box(0xc8786e, 0, 19.5, 0, w * 2 + 2, 11.5, 6.8);
+        this.box(0xc8786e, 0, 19.5, 0, w * 2 + 2, 11.5, 6.8, false, 0, 0, 0, 'stucco');
+        // Corner stone quoins & carved timber cornice trim framing the Clockwork Arch facade
+        for (const s of [-1, 1]) {
+          for (let q = 0; q < 5; q++) {
+            this.stoneBox(WARM_STONE, s * (w + 0.9), 14.8 + q * 2.2, -3.45, 0.95, 1.1, 0.55);
+          }
+        }
+        this.box(DARK_TIMBER, 0, 13.7, -3.45, w * 2 + 2.4, 0.65, 0.65, false, 0, 0, 0, 'timber');
+        this.box(DARK_TIMBER, 0, 25.1, -3.45, w * 2 + 2.8, 0.72, 0.78, false, 0, 0, 0, 'timber');
         this.box(SNOW, 0, 25.6, 0, w * 2 + 3.2, 0.9, 7.6);
-        this.cone(SLATE, 0, 31.5, 0, 10.5, 11.5);
+        this.cone(SLATE, 0, 31.5, 0, 10.5, 11.5, 1);
         this.star(0, 37.8, 0, 2.2);
         // Illuminated golden clock dial
         this.ball(TIMBER, 0, 19.5, -3.6, 5.4, false, 5.4, 0.42);

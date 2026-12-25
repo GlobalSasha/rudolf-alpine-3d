@@ -34,12 +34,35 @@ def build_extra_20_houses(M, H):
         else:
             add_box(root, "Ground", (0, ground_h * 0.5, 0), (w, ground_h, d), M['wall_tint'], bevel=0.05)
         add_box(root, "Upper", (0, ground_h + upper_h * 0.5, 0), (w, upper_h, d), M['wall_tint'], bevel=0.05)
-        # Side windows so approaching street corners glow warmly
+        # Stepped stone water-table belt-course molding with snow trim between ground & upper floors
+        add_box(root, "BeltMld", (0, ground_h + 0.08, 0), (w + 0.42, 0.34, d + 0.46), M['stone_dark'], bevel=0.03)
+        add_box(root, "BeltSn", (0, ground_h + 0.30, d * 0.5 + 0.22), (w + 0.44, 0.14, 0.24), M['snow'], bevel=0.02)
+        # Alternating corner stone quoins framing front corners of ground floor
         for s in (-1, 1):
+            for qy_i in range(4):
+                qw = 0.58 if qy_i % 2 == 0 else 0.40
+                qy = 0.55 + qy_i * (ground_h - 0.8) / 3.0
+                add_box(root, f"Quoin_{s}_{qy_i}", (s * (w * 0.5 + 0.02), qy, d * 0.5 + 0.03), (qw, 0.48, 0.36), M['stone_base'], bevel=0.02)
+        # Half-timber Fachwerk corner posts & horizontal beam bands on upper story
+        for s in (-1, 1):
+            add_box(root, f"UPost_{s}", (s * (w * 0.49), ground_h + upper_h * 0.5, d * 0.5 + 0.03), (0.24, upper_h, 0.22), M['timber'], bevel=0.02)
+        add_box(root, "UTopBeam", (0, ground_h + upper_h - 0.14, d * 0.5 + 0.04), (w + 0.16, 0.26, 0.24), M['timber'], bevel=0.02)
+        # Framed mullioned side windows so approaching street corners show rich architectural depth
+        for s in (-1, 1):
+            sx = s * (w * 0.5 + 0.04)
             for wz in (-d * 0.22, d * 0.22):
-                add_box(root, f"SW_{s}_{wz:.1f}", (s * (w * 0.5 + 0.05), ground_h + upper_h * 0.42, wz), (0.14, 1.75, 1.3), M['window_gold'], bevel=0.02)
+                wy1 = ground_h + upper_h * 0.42
+                add_box(root, f"SWF_{s}_{wz:.1f}", (sx, wy1, wz), (0.22, 1.98, 1.54), M['timber_dark'], bevel=0.02)
+                add_box(root, f"SW_{s}_{wz:.1f}", (sx + s * 0.06, wy1, wz), (0.14, 1.72, 1.28), M['window_gold'], bevel=0.01)
+                add_box(root, f"SWMv_{s}_{wz:.1f}", (sx + s * 0.14, wy1, wz), (0.06, 1.72, 0.09), M['timber_dark'])
+                add_box(root, f"SWMh_{s}_{wz:.1f}", (sx + s * 0.14, wy1, wz), (0.06, 0.09, 1.28), M['timber_dark'])
+                add_box(root, f"SWS_{s}_{wz:.1f}", (sx + s * 0.12, wy1 - 1.04, wz), (0.26, 0.16, 1.66), M['stone_base'], bevel=0.02)
                 if upper_h > 6.0:
-                    add_box(root, f"SW2_{s}_{wz:.1f}", (s * (w * 0.5 + 0.05), ground_h + upper_h * 0.78, wz), (0.14, 1.55, 1.25), M['window_ivory'], bevel=0.02)
+                    wy2 = ground_h + upper_h * 0.78
+                    add_box(root, f"SW2F_{s}_{wz:.1f}", (sx, wy2, wz), (0.22, 1.78, 1.48), M['timber_dark'], bevel=0.02)
+                    add_box(root, f"SW2_{s}_{wz:.1f}", (sx + s * 0.06, wy2, wz), (0.14, 1.52, 1.22), M['window_ivory'], bevel=0.01)
+                    add_box(root, f"SW2Mv_{s}_{wz:.1f}", (sx + s * 0.14, wy2, wz), (0.06, 1.52, 0.09), M['timber_dark'])
+                    add_box(root, f"SW2Mh_{s}_{wz:.1f}", (sx + s * 0.14, wy2, wz), (0.06, 0.09, 1.22), M['timber_dark'])
 
     def add_balcony(root, prefix, y, zf, bw, garland=True):
         add_box(root, f"{prefix}_Fl", (0, y, zf + 0.85), (bw, 0.24, 1.55), M['timber'], bevel=0.03)

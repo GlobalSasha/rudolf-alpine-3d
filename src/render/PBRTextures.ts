@@ -14,6 +14,8 @@ export interface PineFrondTextureSet {
 export type PBRMaterialKind =
   | 'woodLog'
   | 'stoneMasonry'
+  | 'ashlarBrick'
+  | 'roofShingle'
   | 'treeBark'
   | 'pineNeedles'
   | 'graniteRock'
@@ -22,7 +24,7 @@ export type PBRMaterialKind =
   | 'wovenFabric'
   | 'plasterWall';
 
-export type PBRModelContext = 'chalet' | 'rudolf' | 'tree' | 'props';
+export type PBRModelContext = 'chalet' | 'rudolf' | 'tree' | 'props' | 'town';
 
 const TEX_SIZE = 256;
 const TEX_MASK = TEX_SIZE - 1;
@@ -30,6 +32,8 @@ const ANISOTROPY = 8;
 
 const textureCache = new Map<PBRMaterialKind, PBRTextureSet>();
 let pineFrondCache: PineFrondTextureSet | null = null;
+let leadedWindowCache: THREE.CanvasTexture | null = null;
+let glowingGlassCache: THREE.CanvasTexture | null = null;
 
 interface RealPBRPaths {
   diff: string;
@@ -97,6 +101,8 @@ interface MaterialTuning {
 const MATERIAL_TUNING: Record<PBRMaterialKind, MaterialTuning> = {
   woodLog: { normalScale: 0.68, uvScale: 0.65, meanRoughness: 0.84 },
   stoneMasonry: { normalScale: 1.15, uvScale: 0.85, meanRoughness: 0.89 },
+  ashlarBrick: { normalScale: 1.35, uvScale: 0.42, meanRoughness: 0.85 },
+  roofShingle: { normalScale: 1.25, uvScale: 0.55, meanRoughness: 0.72 },
   treeBark: { normalScale: 1.1, uvScale: 0.9, meanRoughness: 0.93 },
   pineNeedles: { normalScale: 0.95, uvScale: 1.35, meanRoughness: 0.86 },
   graniteRock: { normalScale: 1.05, uvScale: 0.55, meanRoughness: 0.88 },
@@ -394,6 +400,18 @@ function buildGrayscalePixels(values: Float32Array, size: number): Uint8ClampedA
   return out;
 }
 
+function makeTextureFromPixels(data: Uint8ClampedArray, size: number, srgb: boolean): THREE.Texture {
+  if (typeof document === 'undefined') {
+    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+  return finalizeTexture(createCanvasFromPixels(data, size), srgb);
+}
+
 function assembleTextureSet(
   albedoPixels: Uint8ClampedArray,
   heightField: Float32Array,
@@ -404,9 +422,9 @@ function assembleTextureSet(
   const roughPixels = buildGrayscalePixels(roughField, TEX_SIZE);
 
   return {
-    map: finalizeTexture(createCanvasFromPixels(albedoPixels, TEX_SIZE), true),
-    normalMap: finalizeTexture(createCanvasFromPixels(normalPixels, TEX_SIZE), false),
-    roughnessMap: finalizeTexture(createCanvasFromPixels(roughPixels, TEX_SIZE), false),
+    map: makeTextureFromPixels(albedoPixels, TEX_SIZE, true),
+    normalMap: makeTextureFromPixels(normalPixels, TEX_SIZE, false),
+    roughnessMap: makeTextureFromPixels(roughPixels, TEX_SIZE, false),
   };
 }
 
@@ -821,6 +839,195 @@ function generateGraniteRock(): PBRTextureSet {
   }
 
   return assembleTextureSet(albedo, height, rough, 4.6);
+}
+
+// ---------------------------------------------------------------------------
+// 5b. ashlarBrick: Staggered running-bond cut stone blocks / alpine brickwork
+// ---------------------------------------------------------------------------
+
+function generateAshlarBrick(): PBRTextureSet {
+  const size = TEX_SIZE;
+  const invSize = 1 / size;
+  const albedo = new Uint8ClampedArray(size * size * 4);
+  const height = new Float32Array(size * size);
+  const rough = new Float32Array(size * size);
+
+  const courses = 8;
+  const cols = 4;
+
+  for (let y = 0; y < size; y++) {
+    const v = y * invSize;
+    const rowF = v * courses;
+    const rowIdx = rowF | 0;
+    const rowLocal = rowF - rowIdx;
+    const stagger = (rowIdx & 1) === 1 ? 0.5 : 0.0;
+
+    // Slight organic horizontal mortar wobble
+    const dyEdge = Math.min(rowLocal, 1 - rowLocal);
+
+    for (let x = 0; x < size; x++) {
+      const u = x * invSize;
+      const idx = y * size + x;
+
+      const wobble = (periodicNoisePow2(u, v, 16, 16, 2111) - 0.5) * 0.018;
+      const colF = (u + stagger / cols) * cols;
+      const colIdx = (colF | 0) % cols;
+      const colLocal = colF - Math.floor(colF);
+      const dxEdge = Math.min(colLocal, 1 - colLocal);
+
+      // Account for 2:1 block aspect ratio so vertical & horizontal joints match visually
+      const distMortar = Math.min(dyEdge + wobble, (dxEdge + wobble) * 1.9);
+      const blockMask = smoothstep(0.055, 0.145, distMortar);
+      const bevelMask = smoothstep(0.055, 0.24, distMortar);
+
+      const id = hash2i(colIdx, rowIdx, 2203);
+      const id2 = hash2i(colIdx + 17, rowIdx + 31, 2237);
+      const chisel = periodicFbm(u, v, 16, 16, 3, 2281);
+      const grit = periodicNoisePow2(u, v, 64, 64, 2311);
+      const pit = periodicNoisePow2(u, v, 32, 32, 2351);
+      const microPit = pit < 0.08 ? -0.14 : 0;
+
+      const blockElev = 0.64 + (id - 0.5) * 0.16;
+      const hStone = blockElev * (0.72 + 0.28 * bevelMask) + (chisel - 0.5) * 0.14 + (grit - 0.5) * 0.05 + microPit;
+      const hMortar = 0.12 + grit * 0.08;
+      height[idx] = clamp01(lerp(hMortar, hStone, blockMask));
+
+      // White-centered (~0.88 sRGB) mineral variation so material color tints cleanly
+      let rTint = 1.0;
+      let gTint = 0.995;
+      let bTint = 0.985;
+      if (id2 < 0.34) {
+        rTint = 1.04;
+        gTint = 0.99;
+        bTint = 0.93;
+      } else if (id2 > 0.68) {
+        rTint = 0.95;
+        gTint = 0.98;
+        bTint = 1.03;
+      }
+
+      const stoneLum = 0.94 + (id - 0.5) * 0.17 + (chisel - 0.5) * 0.11 + (grit - 0.5) * 0.06 + microPit * 0.6;
+      const mortarLum = 0.58 + grit * 0.09;
+      const lum = lerp(mortarLum, stoneLum, blockMask);
+
+      const p = idx * 4;
+      albedo[p] = clampByte(lum * lerp(0.98, rTint, blockMask) * 255);
+      albedo[p + 1] = clampByte(lum * lerp(0.98, gTint, blockMask) * 255);
+      albedo[p + 2] = clampByte(lum * lerp(0.96, bTint, blockMask) * 255);
+      albedo[p + 3] = 255;
+
+      const rStone = 0.78 + (1 - chisel) * 0.14 + (microPit < 0 ? 0.08 : 0);
+      rough[idx] = clamp01(lerp(0.98, rStone, blockMask));
+    }
+  }
+
+  return assembleTextureSet(albedo, height, rough, 6.2);
+}
+
+// ---------------------------------------------------------------------------
+// 5c. roofShingle: Overlapping scalloped beaver-tail Alpine roof tiles
+// ---------------------------------------------------------------------------
+
+function generateRoofShingle(): PBRTextureSet {
+  const size = TEX_SIZE;
+  const invSize = 1 / size;
+  const albedo = new Uint8ClampedArray(size * size * 4);
+  const height = new Float32Array(size * size);
+  const rough = new Float32Array(size * size);
+
+  const courses = 8;
+  const cols = 8;
+
+  for (let y = 0; y < size; y++) {
+    const v = y * invSize;
+    const rowF = v * courses;
+    const rowIdx = rowF | 0;
+    const rowLocal = rowF - rowIdx; // 0 = bottom drip edge, 1 = under upper tile
+    const stagger = (rowIdx & 1) === 1 ? 0.5 : 0.0;
+
+    for (let x = 0; x < size; x++) {
+      const u = x * invSize;
+      const idx = y * size + x;
+
+      const colF = u * cols + stagger;
+      const colIdx = (colF | 0) % cols;
+      const colLocal = colF - Math.floor(colF); // 0..1 across tile width
+
+      // Check overlap with scalloped curve from upper row
+      const xCenter = (colLocal - 0.5) * 2.0; // -1..1
+      const scallopBottom = 0.24 * (1 - xCenter * xCenter); // rounded beaver-tail tip
+      const sideGap = smoothstep(0.015, 0.09, Math.min(colLocal, 1 - colLocal));
+
+      // Shingle ramp (higher toward drip tip so overlapping edge catches crisp shadow & highlight)
+      const inTile = rowLocal >= scallopBottom ? 1.0 : 0.0;
+      const effectiveRow = inTile > 0.5 ? rowIdx : (rowIdx + courses - 1) % courses;
+      const effectiveCol = inTile > 0.5 ? colIdx : (Math.floor(u * cols + ((effectiveRow & 1) === 1 ? 0.5 : 0.0))) % cols;
+      const localV = inTile > 0.5 ? rowLocal - scallopBottom : 1.0 + rowLocal - scallopBottom;
+
+      const tileId = hash2i(effectiveCol, effectiveRow, 2411);
+      const grain = periodicNoisePow2(u, v, 32, 16, 2467);
+      const ridge = Math.sin(colLocal * Math.PI) * 0.1;
+      const dripShadow = smoothstep(0.0, 0.16, Math.max(0, rowLocal - scallopBottom));
+      const underShadow = inTile > 0.5 ? 1.0 : 0.72 + localV * 0.12;
+
+      const h = clamp01((0.36 + (1 - Math.min(1, localV)) * 0.42 + ridge + (grain - 0.5) * 0.08) * (0.65 + 0.35 * sideGap));
+      height[idx] = h;
+
+      // White-centered (~0.88 sRGB) so slate, crimson & plum roofs remain vibrant
+      const lum =
+        (0.92 + (tileId - 0.5) * 0.18 + (grain - 0.5) * 0.08) *
+        (0.76 + 0.24 * sideGap) *
+        (0.74 + 0.26 * (inTile > 0.5 ? dripShadow : underShadow));
+
+      const p = idx * 4;
+      albedo[p] = clampByte(lum * 255);
+      albedo[p + 1] = clampByte(lum * 255);
+      albedo[p + 2] = clampByte(lum * 255);
+      albedo[p + 3] = 255;
+
+      rough[idx] = clamp01(0.58 + (tileId * 0.16) + (1 - sideGap) * 0.12 + (1 - grain) * 0.06);
+    }
+  }
+
+  return assembleTextureSet(albedo, height, rough, 5.4);
+}
+
+// ---------------------------------------------------------------------------
+// 5d. plasterWall: Hand-troweled European lime stucco
+// ---------------------------------------------------------------------------
+
+function generatePlasterWall(): PBRTextureSet {
+  const size = TEX_SIZE;
+  const invSize = 1 / size;
+  const albedo = new Uint8ClampedArray(size * size * 4);
+  const height = new Float32Array(size * size);
+  const rough = new Float32Array(size * size);
+
+  for (let y = 0; y < size; y++) {
+    const v = y * invSize;
+    for (let x = 0; x < size; x++) {
+      const u = x * invSize;
+      const idx = y * size + x;
+
+      const sweep = periodicFbm(u, v, 4, 4, 3, 2617);
+      const trowel = periodicRidgedFbm(u, v, 8, 4, 2, 2671);
+      const sand = periodicNoisePow2(u, v, 64, 64, 2713);
+
+      const h = 0.48 + (sweep - 0.5) * 0.22 + (trowel - 0.5) * 0.12 + (sand - 0.5) * 0.06;
+      height[idx] = clamp01(h);
+
+      const lum = 0.94 + (sweep - 0.5) * 0.07 + (sand - 0.5) * 0.04;
+      const p = idx * 4;
+      albedo[p] = clampByte(lum * 1.01 * 255);
+      albedo[p + 1] = clampByte(lum * 1.0 * 255);
+      albedo[p + 2] = clampByte(lum * 0.98 * 255);
+      albedo[p + 3] = 255;
+
+      rough[idx] = clamp01(0.84 + (1 - trowel) * 0.08 + sand * 0.05);
+    }
+  }
+
+  return assembleTextureSet(albedo, height, rough, 2.2);
 }
 
 // ---------------------------------------------------------------------------
@@ -1483,6 +1690,150 @@ export function getPineFrondTexture(): PineFrondTextureSet {
   return pineFrondCache;
 }
 
+/**
+ * 256x256 warm candlelit leaded-glass Alpine window texture with draped curtain silhouettes,
+ * dark timber outer frame, central cross mullions, and subtle diamond leaded cames.
+ */
+export function getLeadedWindowTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  if (leadedWindowCache) return leadedWindowCache;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Warm glowing hearth & candlelight interior gradient
+  const grad = ctx.createRadialGradient(size * 0.5, size * 0.58, 12, size * 0.5, size * 0.5, size * 0.66);
+  grad.addColorStop(0.0, '#fff8d6');
+  grad.addColorStop(0.45, '#ffd068');
+  grad.addColorStop(0.8, '#dc7b28');
+  grad.addColorStop(1.0, '#7c3210');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle cozy draped curtain silhouettes framing top & sides
+  ctx.fillStyle = 'rgba(82, 28, 14, 0.34)';
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(size * 0.28, 0);
+  ctx.quadraticCurveTo(size * 0.14, size * 0.45, size * 0.08, size);
+  ctx.lineTo(0, size);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(size, 0);
+  ctx.lineTo(size * 0.72, 0);
+  ctx.quadraticCurveTo(size * 0.86, size * 0.45, size * 0.92, size);
+  ctx.lineTo(size, size);
+  ctx.closePath();
+  ctx.fill();
+
+  // Warm glowing window sill reflection / candle glow halo
+  const candle = ctx.createRadialGradient(size * 0.5, size * 0.82, 2, size * 0.5, size * 0.82, 42);
+  candle.addColorStop(0.0, 'rgba(255, 250, 220, 0.9)');
+  candle.addColorStop(1.0, 'rgba(255, 190, 80, 0.0)');
+  ctx.fillStyle = candle;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle leaded diamond glass cames
+  ctx.strokeStyle = 'rgba(54, 34, 24, 0.48)';
+  ctx.lineWidth = 3;
+  const step = 42;
+  ctx.beginPath();
+  for (let i = -size; i < size * 2; i += step) {
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + size, size);
+    ctx.moveTo(i, size);
+    ctx.lineTo(i + size, 0);
+  }
+  ctx.stroke();
+
+  // Crisp dark timber outer window frame
+  ctx.strokeStyle = '#2d1c14';
+  ctx.lineWidth = 22;
+  ctx.strokeRect(0, 0, size, size);
+
+  // Central cross mullions
+  ctx.fillStyle = '#332016';
+  ctx.fillRect(size * 0.5 - 8, 0, 16, size);
+  ctx.fillRect(0, size * 0.5 - 7, size, 14);
+  // Inner highlight bevel on mullions
+  ctx.fillStyle = 'rgba(255, 214, 132, 0.25)';
+  ctx.fillRect(size * 0.5 - 8, 0, 2, size);
+  ctx.fillRect(0, size * 0.5 - 7, size, 2);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = ANISOTROPY;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  leadedWindowCache = tex;
+  return tex;
+}
+
+/**
+ * Seamless warm glowing leaded-glass texture (no heavy outer border) for
+ * box-UV-projected town house windows, bay windows, and streetlamp lanterns.
+ */
+export function getGlowingGlassPattern(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  if (glowingGlassCache) return glowingGlassCache;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Bright warm candlelit amber base (seamless tile)
+  ctx.fillStyle = '#ffda75';
+  ctx.fillRect(0, 0, size, size);
+
+  // Soft warm glowing hearth pools across the tile
+  for (const [cx, cy, r] of [
+    [64, 64, 72],
+    [192, 64, 68],
+    [64, 192, 68],
+    [192, 192, 74],
+    [128, 128, 86],
+  ] as const) {
+    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
+    g.addColorStop(0.0, 'rgba(255, 250, 224, 0.92)');
+    g.addColorStop(0.55, 'rgba(255, 206, 92, 0.35)');
+    g.addColorStop(1.0, 'rgba(220, 126, 36, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  // Subtle delicate leaded diamond cames (thin so windows ALWAYS stay bright & glowing!)
+  ctx.strokeStyle = 'rgba(110, 58, 22, 0.36)';
+  ctx.lineWidth = 4;
+  const step = 64;
+  ctx.beginPath();
+  for (let i = -size; i < size * 2; i += step) {
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + size, size);
+    ctx.moveTo(i, size);
+    ctx.lineTo(i + size, 0);
+  }
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = ANISOTROPY;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  glowingGlassCache = tex;
+  return tex;
+}
+
 // ---------------------------------------------------------------------------
 // Async upgrade pipeline: real CC0 Poly Haven 1K JPG PBR maps
 // ---------------------------------------------------------------------------
@@ -1500,7 +1851,7 @@ function configurePhotoTexture(tex: THREE.Texture, srgb: boolean): THREE.Texture
 }
 
 function lightenMaterialForPhotoDiffuse(mat: THREE.MeshStandardMaterial): void {
-  if (mat.userData.__realDiffuseLightened) return;
+  if (mat.userData.__realDiffuseLightened || mat.userData.__preserveColorTint) return;
   mat.color.lerp(NEUTRAL_WHITE, 0.72);
   mat.userData.__realDiffuseLightened = true;
 }
@@ -1570,7 +1921,7 @@ function triggerRealTextureUpgrade(kind: PBRMaterialKind): void {
       const tracked = liveMaterialsByKind.get(kind);
       if (tracked) {
         for (const mat of tracked) {
-          if (!paths.normalRoughOnly && diffTex) {
+          if (!paths.normalRoughOnly && diffTex && !mat.userData.__preserveColorTint) {
             mat.map = realSet.map;
             lightenMaterialForPhotoDiffuse(mat);
           }
@@ -1595,6 +1946,10 @@ function buildTextureSet(kind: PBRMaterialKind): PBRTextureSet {
       return generateWoodLog();
     case 'stoneMasonry':
       return generateStoneMasonry();
+    case 'ashlarBrick':
+      return generateAshlarBrick();
+    case 'roofShingle':
+      return generateRoofShingle();
     case 'treeBark':
       return generateTreeBark();
     case 'pineNeedles':
@@ -1608,7 +1963,7 @@ function buildTextureSet(kind: PBRMaterialKind): PBRTextureSet {
     case 'wovenFabric':
       return generateWovenFabric();
     case 'plasterWall':
-      return generateGraniteRock();
+      return generatePlasterWall();
   }
 }
 
@@ -1641,6 +1996,14 @@ export function disposePBRTextures(): void {
     pineFrondCache.map.dispose();
     pineFrondCache.normalMap.dispose();
     pineFrondCache = null;
+  }
+  if (leadedWindowCache) {
+    leadedWindowCache.dispose();
+    leadedWindowCache = null;
+  }
+  if (glowingGlassCache) {
+    glowingGlassCache.dispose();
+    glowingGlassCache = null;
   }
 }
 
@@ -1736,7 +2099,7 @@ const PINE_RE =
   /bough|foliage|needle|canopy|pine|spruce|(?:^|[_\-\s])fir(?:[_\-\s]|silver|$)|mugo|larch|xmastree|bush|wreath|garland/;
 const WOOD_RE =
   /wood|timber|log|plank|floor|beam|wall|table|rack|door|roof|(?:^|[_\-\s])arch|post|chair|bench|mantel|shelf|sign|fence|deck|porch|railing/;
-const MASONRY_RE = /fireplace|hearth|chimney|masonry|cobble|brick/;
+const MASONRY_RE = /fireplace|hearth|chimney|masonry|cobble|brick|ashlar|plinth|footing|foundation/;
 const ROCK_RE = /granite|boulder|cliff|rock|stone|crag/;
 const FUR_RE = /fur|torso|head|leg|arm|ear|body|snout|muzzle|tail|cheek|belly|cream|reindeer/;
 
@@ -1744,11 +2107,17 @@ function shouldSkipMaterial(
   mat: THREE.MeshStandardMaterial,
   matName: string,
   meshName: string,
+  context: PBRModelContext,
 ): boolean {
   // Preserve custom embedded GLB diffuse artwork (Burton/Elan gear, painted trail signs, etc.)
   if (mat.map && !mat.userData.__pbrKind) return true;
 
   if (mat.transparent && mat.opacity < 0.85) return true;
+
+  // In 'town' context, leaded-glass glowing windows are textured specially below
+  if (context === 'town' && (matName === 'windowgold' || matName === 'windowivory')) {
+    return false;
+  }
 
   const emissiveSum = mat.emissive.r + mat.emissive.g + mat.emissive.b;
   if (mat.emissiveIntensity > 0.35 && emissiveSum > 0.15) return true;
@@ -1768,6 +2137,16 @@ function classifyByName(
 ): PBRMaterialKind | null {
   if (!name) return null;
 
+  // Dedicated high-detail architectural material mapping for 'magic_town.glb'
+  if (context === 'town') {
+    if (/walltint/.test(name)) return 'plasterWall';
+    if (/roofslate|roofred|roofplum/.test(name)) return 'roofShingle';
+    if (/stonebase|stonedark|cobble/.test(name)) return 'ashlarBrick';
+    if (/timber|timberdark|shutterpine|shutterred/.test(name)) return 'woodLog';
+    if (/awningred|awningpine|awningcream|coattint/.test(name)) return 'wovenFabric';
+    if (/pineleaf/.test(name)) return 'pineNeedles';
+  }
+
   // 1. Bark before conifer foliage (e.g., "Bark_Spruce", "Bark_SwissPine", "Bark_WinterLarch")
   if (BARK_RE.test(name)) return 'treeBark';
 
@@ -1785,8 +2164,10 @@ function classifyByName(
   // 5. Pine needles & alpine conifer foliage (word-bounded "fir" avoids "fireplace")
   if (PINE_RE.test(name)) return 'pineNeedles';
 
-  // 6. Fireplace masonry vs outdoor alpine granite rocks
-  if (MASONRY_RE.test(name)) return 'stoneMasonry';
+  // 6. Masonry / brick plinths, footings, chimneys vs outdoor alpine granite rocks
+  if (MASONRY_RE.test(name)) {
+    return context === 'props' ? 'ashlarBrick' : 'stoneMasonry';
+  }
   if (ROCK_RE.test(name)) {
     return context === 'chalet' ? 'stoneMasonry' : 'graniteRock';
   }
@@ -1867,7 +2248,27 @@ export function applyPBRTexturesToModel(
         continue;
       }
 
-      if (shouldSkipMaterial(rawMat, matName, meshName)) continue;
+      if (shouldSkipMaterial(rawMat, matName, meshName, context)) continue;
+
+      // Leaded-glass glowing windows & streetlamp lanterns for 'magic_town.glb'
+      if (context === 'town' && (matName === 'windowgold' || matName === 'windowivory')) {
+        if (resolvedUvScale === null) resolvedUvScale = 0.85;
+        if (!processedMaterials.has(rawMat) && !rawMat.userData.__windowTexApplied) {
+          processedMaterials.add(rawMat);
+          const glassTex = getGlowingGlassPattern();
+          if (glassTex) {
+            rawMat.color.setHex(0xffffff);
+            rawMat.map = glassTex;
+            rawMat.emissiveMap = glassTex;
+            rawMat.emissive.setHex(matName === 'windowgold' ? 0xffcc62 : 0xffeeb8);
+            rawMat.emissiveIntensity = 1.9;
+            rawMat.roughness = 0.2;
+            rawMat.userData.__windowTexApplied = true;
+            rawMat.needsUpdate = true;
+          }
+        }
+        continue;
+      }
 
       const kind = resolveMaterialKind(rawMat, matName, meshName, context);
       if (!kind) continue;
@@ -1883,9 +2284,18 @@ export function applyPBRTexturesToModel(
       processedMaterials.add(rawMat);
 
       const texSet = getPBRTextureSet(kind);
+      const isTownPaintedShutter =
+        context === 'town' && /shutterpine|shutterred|awningred|awningpine|awningcream/.test(matName);
+      const preserveColorTint =
+        context === 'town' &&
+        /walltint|coattint|roofslate|roofred|roofplum|shutterpine|shutterred|awningred|awningpine|awningcream/.test(matName);
+      if (preserveColorTint) {
+        rawMat.userData.__preserveColorTint = true;
+      }
 
-      // Preserve base material color & emissive; lighten toward neutral when real photo diffuse is active
-      if (!rawMat.map) {
+      // Preserve base material color & emissive; white-centered procedural maps (shingles, plaster) multiply cleanly,
+      // while dark photo diffuse maps are skipped on painted shutters & awnings.
+      if (!rawMat.map && !isTownPaintedShutter) {
         rawMat.map = texSet.map;
       }
       if (!rawMat.normalMap) {
@@ -1905,7 +2315,7 @@ export function applyPBRTexturesToModel(
         }
         bucket.add(rawMat);
 
-        if (realLoadedKinds.has(kind) && !REAL_PBR_PATHS[kind]?.normalRoughOnly) {
+        if (realLoadedKinds.has(kind) && !REAL_PBR_PATHS[kind]?.normalRoughOnly && !preserveColorTint) {
           lightenMaterialForPhotoDiffuse(rawMat);
         }
       }

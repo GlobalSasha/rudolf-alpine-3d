@@ -188,6 +188,38 @@ def add_curved_gable_roof(parent, name, w, d, base_y, ridge_h, roof_mat, snow_ma
 
     _build_sheet("Roof", roof_mat, 0.0, 0.34, 0.85, 0.75)
     _build_sheet("Snow", snow_mat, 0.32, 0.42, 0.96, 0.85)
+    # Carved exposed timber purlin/rafter tails projecting under both front & back eaves
+    half_w = w * 0.5 + 0.35
+    half_d = d * 0.5 + 0.55
+    for k in range(5):
+        u = -0.82 + (k / 4.0) * 1.64
+        rx = u * half_w
+        ry = base_y + ridge_h * ((1.0 - abs(u)) ** 1.28) - 0.14
+        for z_dir in (-1.0, 1.0):
+            add_box(
+                parent,
+                f"{name}_Raf_{k}_{int(z_dir)}",
+                (rx, ry, z_center + z_dir * (half_d + 0.18)),
+                (0.24, 0.28, 0.62),
+                roof_mat,
+                bevel=0.02,
+            )
+    # Subtle crystalline snow/ice icicle spikes hanging cleanly along eaves
+    for z_dir in (-1.0, 1.0):
+        for k in (-0.88, -0.52, 0.52, 0.88):
+            ix = k * half_w
+            iy = base_y + ridge_h * ((1.0 - abs(k)) ** 1.28) - 0.28
+            add_cyl(
+                parent,
+                f"{name}_Ic_{k:.1f}_{int(z_dir)}",
+                (ix, iy, z_center + z_dir * (half_d + 0.22)),
+                0.015,
+                0.075,
+                0.42,
+                snow_mat,
+                segs=5,
+                smooth=False,
+            )
 
 
 def add_gable_triangle(parent, name, w, base_y, ridge_h, z_front, z_back, mat):
@@ -213,11 +245,12 @@ def add_gable_triangle(parent, name, w, base_y, ridge_h, z_front, z_back, mat):
 
 
 def add_arched_window(parent, prefix, x, y, z, w, h, frame_mat, glow_mat, shutter_mat, snow_mat, facing_z=1.0):
-    """Sculpt a charming arched European mullioned window with shutters & snow-dusted sill."""
+    """Sculpt a charming arched European mullioned window with keystone, shutters, flowerbox & snow sill."""
     fz = facing_z
-    # Outer beveled timber frame & curved arch top
+    # Outer beveled timber frame & curved arch top + projecting carved keystone at arch apex
     add_box(parent, f"{prefix}_Fr", (x, y, z), (w + 0.28, h + 0.22, 0.26), frame_mat, bevel=0.03)
     add_cyl(parent, f"{prefix}_Ar", (x, y + h * 0.5, z), w * 0.5 + 0.14, w * 0.5 + 0.14, 0.26, frame_mat, rot=(PI * 0.5, 0, 0), segs=12)
+    add_box(parent, f"{prefix}_Key", (x, y + h * 0.5 + w * 0.5 + 0.12, z + fz * 0.12), (0.32, 0.34, 0.30), frame_mat, bevel=0.03)
     # Warm recessed glowing glass + arched fanlight
     add_box(parent, f"{prefix}_Gl", (x, y, z + fz * 0.08), (w, h, 0.14), glow_mat, bevel=0.01)
     add_cyl(parent, f"{prefix}_GlA", (x, y + h * 0.5, z + fz * 0.08), w * 0.48, w * 0.48, 0.14, glow_mat, rot=(PI * 0.5, 0, 0), segs=12)
@@ -227,9 +260,14 @@ def add_arched_window(parent, prefix, x, y, z, w, h, frame_mat, glow_mat, shutte
     # Painted wooden shutters flanking the window
     for s in (-1, 1):
         add_box(parent, f"{prefix}_Sh{s}", (x + s * (w * 0.5 + 0.34), y, z + fz * 0.10), (0.44, h + 0.06, 0.10), shutter_mat, bevel=0.02)
-    # Snow-topped sill & pine window box
-    add_box(parent, f"{prefix}_Sill", (x, y - h * 0.5 - 0.14, z + fz * 0.18), (w + 0.46, 0.20, 0.38), frame_mat, bevel=0.03)
-    add_oval(parent, f"{prefix}_Sn", (x, y - h * 0.5 - 0.01, z + fz * 0.22), (w * 0.55 + 0.18, 0.14, 0.20), snow_mat, segs=10, rings=6)
+    # Snow-topped projecting sill, carved flowerbox with pine sprigs & twin corbel brackets
+    sill_y = y - h * 0.5 - 0.14
+    add_box(parent, f"{prefix}_Sill", (x, sill_y, z + fz * 0.18), (w + 0.46, 0.20, 0.38), frame_mat, bevel=0.03)
+    for s in (-1, 1):
+        add_box(parent, f"{prefix}_Br{s}", (x + s * (w * 0.36), sill_y - 0.22, z + fz * 0.14), (0.18, 0.26, 0.28), frame_mat, bevel=0.02)
+    add_box(parent, f"{prefix}_FBox", (x, sill_y + 0.14, z + fz * 0.28), (w + 0.08, 0.26, 0.26), frame_mat, bevel=0.02)
+    add_oval(parent, f"{prefix}_FPn", (x, sill_y + 0.29, z + fz * 0.28), (w * 0.46 + 0.04, 0.14, 0.16), shutter_mat, segs=8, rings=5)
+    add_oval(parent, f"{prefix}_Sn", (x, sill_y + 0.36, z + fz * 0.28), (w * 0.50 + 0.10, 0.11, 0.18), snow_mat, segs=10, rings=6)
 
 
 def merge_children_by_material(root_empty: bpy.types.Object) -> None:
@@ -555,12 +593,27 @@ def build_castle_tower(M):
     # Deep cylindrical stone foundation + main stone drum + flared machicolation crown
     add_cyl(root, "TFound", (0, -6.0, 0), 3.7, 3.5, 13.0, M['stone_dark'], segs=16)
     add_cyl(root, "TDrum", (0, 9.5, 0), 3.35, 3.2, 19.0, M['stone_base'], segs=16)
+    # 4 tapered stone buttresses anchoring the lower tower drum
+    for i in range(4):
+        a = i * PI * 0.5 + PI * 0.25
+        add_box(root, f"TBut_{i}", (3.5 * math.sin(a), 3.6, 3.5 * math.cos(a)), (1.15, 7.2, 1.35), M['stone_dark'], bevel=0.05, rot=(0, a, 0))
+        add_oval(root, f"TButSn_{i}", (3.55 * math.sin(a), 7.28, 3.55 * math.cos(a)), (0.64, 0.24, 0.72), M['snow'], segs=8, rings=5)
+    # 12 projecting stone machicolation corbels beneath the parapet crown
+    for i in range(12):
+        a = TAU * i / 12
+        add_box(root, f"TCorb_{i}", (3.35 * math.sin(a), 18.6, 3.35 * math.cos(a)), (0.48, 0.95, 0.72), M['stone_dark'], bevel=0.03, rot=(0, a, 0))
     add_cyl(root, "TCrown", (0, 19.6, 0), 3.3, 3.85, 1.6, M['stone_dark'], segs=16)
     add_oval(root, "TSnowLedge", (0, 20.5, 0), (3.9, 0.35, 3.9), M['snow'], segs=16, rings=6)
-    # 8 crenellation merlons around the circular parapet
+    # 8 crenellation merlons with pillowy snow caps around the circular parapet
     for i in range(8):
         a = TAU * i / 8
         add_box(root, f"Merl_{i}", (3.45 * math.sin(a), 21.1, 3.45 * math.cos(a)), (1.15, 1.2, 0.72), M['stone_base'], bevel=0.04, rot=(0, a, 0))
+        add_oval(root, f"MerlSn_{i}", (3.45 * math.sin(a), 21.78, 3.45 * math.cos(a)), (0.64, 0.20, 0.42), M['snow'], segs=8, rings=5)
+    # Hanging crimson & gold heraldic pennant banner on the front face
+    add_box(root, "TBanRod", (0, 16.0, 3.52), (2.2, 0.14, 0.14), M['iron'], bevel=0.02)
+    add_box(root, "TBanCloth", (0, 13.7, 3.52), (1.7, 4.4, 0.10), M['awning_red'], bevel=0.02)
+    add_box(root, "TBanTrim", (0, 13.7, 3.59), (0.28, 4.2, 0.06), M['gold_metal'], bevel=0.01)
+    add_oval(root, "TBanOrb", (0, 14.3, 3.60), (0.42, 0.42, 0.08), M['gold_metal'], segs=8, rings=5)
     # Tall gracefully flared conical gothic spire + snow blanket + golden finial!
     add_lathe(root, "Spire", [
         (4.1, 20.4), (3.1, 23.0), (1.9, 27.2), (0.85, 31.4), (0.14, 34.8)
@@ -570,11 +623,16 @@ def build_castle_tower(M):
     ], M['snow'], segs=16)
     add_cyl(root, "FinPole", (0, 35.8, 0), 0.14, 0.08, 2.4, M['gold_metal'], segs=8)
     add_oval(root, "FinOrb", (0, 37.1, 0), (0.52, 0.56, 0.52), M['star_glow'], segs=10, rings=6)
-    # Glowing arched lancet windows around the tower drum
+    # Framed glowing arched lancet windows with stone surrounds, sills & cross mullions
     for wy in (6.5, 12.2, 16.6):
         for i in range(4):
             a = i * PI * 0.5 + (0.4 if wy > 10 else 0.0)
-            add_box(root, f"TL_{wy}_{i}", (3.26 * math.sin(a), wy, 3.26 * math.cos(a)), (1.1, 2.6, 0.25), M['window_gold'], bevel=0.03, rot=(0, a, 0))
+            wx, wz = 3.26 * math.sin(a), 3.26 * math.cos(a)
+            add_box(root, f"TLF_{wy}_{i}", (wx, wy, wz), (1.42, 2.95, 0.34), M['stone_dark'], bevel=0.03, rot=(0, a, 0))
+            add_box(root, f"TL_{wy}_{i}", (3.32 * math.sin(a), wy, 3.32 * math.cos(a)), (1.06, 2.52, 0.22), M['window_gold'], bevel=0.02, rot=(0, a, 0))
+            add_box(root, f"TLMv_{wy}_{i}", (3.44 * math.sin(a), wy, 3.44 * math.cos(a)), (0.10, 2.52, 0.08), M['iron'], rot=(0, a, 0))
+            add_box(root, f"TLMh_{wy}_{i}", (3.44 * math.sin(a), wy + 0.1, 3.44 * math.cos(a)), (1.06, 0.10, 0.08), M['iron'], rot=(0, a, 0))
+            add_box(root, f"TLS_{wy}_{i}", (3.42 * math.sin(a), wy - 1.48, 3.42 * math.cos(a)), (1.62, 0.24, 0.48), M['stone_base'], bevel=0.02, rot=(0, a, 0))
 
     merge_children_by_material(root)
     return root
