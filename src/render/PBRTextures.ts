@@ -24,7 +24,7 @@ export type PBRMaterialKind =
   | 'wovenFabric'
   | 'plasterWall';
 
-export type PBRModelContext = 'chalet' | 'rudolf' | 'tree' | 'props' | 'town';
+export type PBRModelContext = 'chalet' | 'rudolf' | 'tree' | 'props' | 'town' | 'chalets';
 
 const TEX_SIZE = 256;
 const TEX_MASK = TEX_SIZE - 1;
@@ -2109,13 +2109,24 @@ function shouldSkipMaterial(
   meshName: string,
   context: PBRModelContext,
 ): boolean {
+  // Never re-process materials already upgraded by a specific PBR context (e.g. 'chalets' before 'props')
+  if (mat.userData.__pbrKind || mat.userData.__windowTexApplied || mat.userData.__chaletGlass) {
+    return true;
+  }
+
   // Preserve custom embedded GLB diffuse artwork (Burton/Elan gear, painted trail signs, etc.)
   if (mat.map && !mat.userData.__pbrKind) return true;
 
   if (mat.transparent && mat.opacity < 0.85) return true;
 
-  // In 'town' context, leaded-glass glowing windows are textured specially below
+  // In 'town' / 'chalets' contexts, glowing windows, panoramic glass & warm interiors are handled specially below
   if (context === 'town' && (matName === 'windowgold' || matName === 'windowivory')) {
+    return false;
+  }
+  if (
+    context === 'chalets' &&
+    (matName === 'windowwarm' || matName === 'glasspanoramic' || matName === 'interiorwarm')
+  ) {
     return false;
   }
 
@@ -2136,6 +2147,17 @@ function classifyByName(
   context: PBRModelContext,
 ): PBRMaterialKind | null {
   if (!name) return null;
+
+  // Dedicated high-detail architectural material mapping for 'alpine_chalets.glb'
+  if (context === 'chalets') {
+    if (/stoneslate/.test(name)) return 'stoneMasonry';
+    if (/stonebase|stonedark/.test(name)) return 'ashlarBrick';
+    if (/woodtimber|timberdark|balconywood|interiorwarm/.test(name)) return 'woodLog';
+    if (/stuccocream/.test(name)) return 'plasterWall';
+    if (/roofslate|roofshingle/.test(name)) return 'roofShingle';
+    if (/pinegarland/.test(name)) return 'pineNeedles';
+    return null;
+  }
 
   // Dedicated high-detail architectural material mapping for 'magic_town.glb'
   if (context === 'town') {
@@ -2250,6 +2272,42 @@ export function applyPBRTexturesToModel(
 
       if (shouldSkipMaterial(rawMat, matName, meshName, context)) continue;
 
+      // Leaded-glass glowing windows, transparent panoramic glass & warm lit interiors for 'alpine_chalets.glb'
+      if (context === 'chalets' && matName === 'windowwarm') {
+        if (resolvedUvScale === null) resolvedUvScale = 0.75;
+        if (!processedMaterials.has(rawMat) && !rawMat.userData.__windowTexApplied) {
+          processedMaterials.add(rawMat);
+          const glassTex = getGlowingGlassPattern();
+          if (glassTex) {
+            rawMat.color.setHex(0xffffff);
+            rawMat.map = glassTex;
+            rawMat.emissiveMap = glassTex;
+            rawMat.emissive.setHex(0xffcc64);
+            rawMat.emissiveIntensity = 1.75;
+            rawMat.roughness = 0.2;
+            rawMat.userData.__windowTexApplied = true;
+            rawMat.needsUpdate = true;
+          }
+        }
+        continue;
+      }
+
+      if (context === 'chalets' && matName === 'glasspanoramic') {
+        if (!processedMaterials.has(rawMat) && !rawMat.userData.__chaletGlass) {
+          processedMaterials.add(rawMat);
+          rawMat.color.setHex(0xd8ecff);
+          rawMat.transparent = true;
+          rawMat.opacity = 0.28;
+          rawMat.roughness = 0.08;
+          rawMat.metalness = 0.25;
+          rawMat.depthWrite = false;
+          rawMat.side = THREE.DoubleSide;
+          rawMat.userData.__chaletGlass = true;
+          rawMat.needsUpdate = true;
+        }
+        continue;
+      }
+
       // Leaded-glass glowing windows & streetlamp lanterns for 'magic_town.glb'
       if (context === 'town' && (matName === 'windowgold' || matName === 'windowivory')) {
         if (resolvedUvScale === null) resolvedUvScale = 0.85;
@@ -2285,12 +2343,19 @@ export function applyPBRTexturesToModel(
 
       const texSet = getPBRTextureSet(kind);
       const isTownPaintedShutter =
-        context === 'town' && /shutterpine|shutterred|awningred|awningpine|awningcream/.test(matName);
+        (context === 'town' && /shutterpine|shutterred|awningred|awningpine|awningcream/.test(matName)) ||
+        (context === 'chalets' && /timberdark|balconywood|interiorwarm/.test(matName));
       const preserveColorTint =
-        context === 'town' &&
-        /walltint|coattint|roofslate|roofred|roofplum|shutterpine|shutterred|awningred|awningpine|awningcream/.test(matName);
+        (context === 'town' &&
+          /walltint|coattint|roofslate|roofred|roofplum|shutterpine|shutterred|awningred|awningpine|awningcream/.test(matName)) ||
+        (context === 'chalets' &&
+          /timberdark|balconywood|interiorwarm|stuccocream|roofslate|roofshingle/.test(matName));
       if (preserveColorTint) {
         rawMat.userData.__preserveColorTint = true;
+      }
+      if (context === 'chalets' && matName === 'interiorwarm') {
+        rawMat.emissive.setHex(0xffa648);
+        rawMat.emissiveIntensity = 0.68;
       }
 
       // Preserve base material color & emissive; white-centered procedural maps (shingles, plaster) multiply cleanly,

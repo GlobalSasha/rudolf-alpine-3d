@@ -132,6 +132,7 @@ export class AlpineResortProps {
 
   private readonly surface: SurfaceSampler;
   private readonly track: TrackDefinition;
+  private readonly chaletsRoot: THREE.Group | null;
 
   private readonly disposableGeos: THREE.BufferGeometry[] = [];
   private readonly disposableMats: THREE.Material[] = [];
@@ -187,9 +188,10 @@ export class AlpineResortProps {
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
-  constructor(surface: SurfaceSampler, track: TrackDefinition) {
+  constructor(surface: SurfaceSampler, track: TrackDefinition, chaletsRoot: THREE.Group | null = null) {
     this.surface = surface;
     this.track = track;
+    this.chaletsRoot = chaletsRoot;
     this.group = new THREE.Group();
     this.group.name = `AlpineResortProps_${track.id}`;
   }
@@ -1918,12 +1920,13 @@ export class AlpineResortProps {
     const ironMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.42, metalness: 0.78 }));
     const skiAccentMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xd92638, roughness: 0.35, metalness: 0.15 }));
 
-    // 3 picturesque hut placements tucked into clearings off both sides of the piste
+    // 4 picturesque slope-side Alpine chalet lodges showcasing ALL 4 reference styles on every standard track!
     const hutPlans = [
-      { progress: 0.23, side: -1, offset: 21.0 },
-      { progress: 0.52, side: 1, offset: 25.2 }, // Right clearing just beyond the ski lift corridor
-      { progress: 0.77, side: -1, offset: 22.5 },
-    ];
+      { progress: 0.18, side: -1, offset: 16.5, style: 'Chalet_Courchevel', chimney: new THREE.Vector3(-2.2, 10.0, -1.4) },
+      { progress: 0.42, side: 1, offset: 22.0, style: 'Chalet_Savoyard', chimney: new THREE.Vector3(1.2, 10.8, -1.6) },
+      { progress: 0.66, side: -1, offset: 17.5, style: 'Chalet_Fachwerk', chimney: new THREE.Vector3(2.1, 10.8, -1.5) },
+      { progress: 0.85, side: 1, offset: 23.0, style: 'Chalet_Panoramic', chimney: new THREE.Vector3(-3.2, 10.8, -2.0) },
+    ] as const;
 
     const chimneyOrigins: THREE.Vector3[] = [];
 
@@ -1931,25 +1934,60 @@ export class AlpineResortProps {
       const plan = hutPlans[hIdx];
       const z = this.track.length * plan.progress;
       const center = this.surface.sampleSurface(0, z);
-      let side = plan.side;
-      let offset = plan.offset;
+      let side: number = plan.side;
+      let offset: number = plan.offset;
       let x = center.centerX + side * (center.trackHalfWidth + offset);
 
       // Keep clear of lift towers on the right side
       if (side === 1) {
         const tooCloseToLift = liftTowers.some((tw) => Math.hypot(tw.x - x, tw.z - z) < 10.5);
         if (tooCloseToLift) {
-          offset = Math.min(26.0, offset + 2.5);
+          offset = Math.min(26.0, offset + 3.0);
           x = center.centerX + side * (center.trackHalfWidth + offset);
           const stillClose = liftTowers.some((tw) => Math.hypot(tw.x - x, tw.z - z) < 9.5);
           if (stillClose) {
             side = -1;
-            x = center.centerX + side * (center.trackHalfWidth + 22.0);
+            x = center.centerX + side * (center.trackHalfWidth + 18.0);
           }
         }
       }
 
       const groundY = this.surface.sampleSurface(x, z).height;
+
+      const glbTpl = this.chaletsRoot?.getObjectByName(plan.style) ?? null;
+      if (glbTpl) {
+        const lodge = glbTpl.clone(true);
+        lodge.name = `MountainHut_${plan.style}_${hIdx}`;
+        lodge.position.set(x, groundY - 0.35, z);
+        const facePisteYaw = side === -1 ? Math.PI * 0.62 : -Math.PI * 0.62;
+        lodge.rotation.y = facePisteYaw + (rand() - 0.5) * 0.16;
+        const sc = 0.96 + rand() * 0.12;
+        lodge.scale.setScalar(sc);
+        lodge.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            const name = (obj.name || '').toLowerCase();
+            const isGlass = name.includes('glass');
+            const isSnow = name.includes('snow');
+            const isGlow = name.includes('glow') || name.includes('bulb') || name.includes('window');
+            obj.castShadow = !isGlass && !isSnow && !isGlow;
+            obj.receiveShadow = !isGlow;
+          }
+        });
+        this.group.add(lodge);
+        lodge.updateMatrixWorld(true);
+        chimneyOrigins.push(plan.chimney.clone().applyMatrix4(lodge.matrixWorld));
+
+        this.structureColliders.push({
+          id: `${this.track.id}-mountain-hut-${hIdx}`,
+          kind: 'rock',
+          x,
+          y: groundY,
+          z,
+          radius: 5.2,
+          height: 8.5,
+        });
+        continue;
+      }
 
       this.structureColliders.push({
         id: `${this.track.id}-mountain-hut-${hIdx}`,

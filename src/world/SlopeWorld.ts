@@ -378,11 +378,12 @@ export class SlopeWorld {
     void SlopeWorld.loadCachedGltf('./assets/props.glb?v=6', 'props');
     void SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=3');
     void SlopeWorld.loadCachedGltf('./assets/penguins.glb?v=2');
+    void SlopeWorld.loadCachedGltf('./assets/alpine_chalets.glb?v=2', 'chalets');
   }
 
   private static loadCachedGltf(
     url: string,
-    pbrKind?: 'tree' | 'props' | 'town',
+    pbrKind?: 'tree' | 'props' | 'town' | 'chalets',
   ): Promise<THREE.Group | null> {
     const existing = SlopeWorld.glbSceneCache.get(url);
     if (existing) return existing;
@@ -538,12 +539,13 @@ export class SlopeWorld {
 
     // 3. Load optional GLB assets from shared cache (zero repeat fetch/parse on track switches!)
     const town = this.track.theme === 'magic_town';
-    const [spruceRoot, propsRoot, wildlifeRoot, penguinsRoot, townGlb] = await Promise.all([
+    const [spruceRoot, propsRoot, wildlifeRoot, penguinsRoot, townGlb, chaletsRoot] = await Promise.all([
       SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=8', 'tree'),
       SlopeWorld.loadCachedGltf('./assets/props.glb?v=6', 'props'),
       town ? null : SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=3'),
       SlopeWorld.loadCachedGltf('./assets/penguins.glb?v=2'),
       town ? SlopeWorld.loadCachedGltf('./assets/magic_town.glb?v=3', 'town') : null,
+      town ? null : SlopeWorld.loadCachedGltf('./assets/alpine_chalets.glb?v=2', 'chalets'),
     ]);
 
     // 4. Instanced forest + rocks + slalom gates + mountain/ice tunnels + wildlife spectators + piste markers + jump kickers + living resort props + finish arch
@@ -553,7 +555,7 @@ export class SlopeWorld {
     } else {
       this.buildObstaclesAndForest(spruceRoot, propsRoot);
       if (this.track.theme === 'golden_valley') {
-        this.buildGoldenValleyVillage();
+        this.buildGoldenValleyVillage(chaletsRoot);
       }
       this.buildTunnels();
       this.buildSpectatorWildlife(wildlifeRoot);
@@ -561,7 +563,7 @@ export class SlopeWorld {
       this.buildJumpMarkers();
       this.buildMegaJumpChevrons();
 
-      this.resortProps = new AlpineResortProps(this.surface, this.track);
+      this.resortProps = new AlpineResortProps(this.surface, this.track, chaletsRoot);
       this.resortProps.build();
       this.surface.registerObstacles?.(this.resortProps.getStructureColliders());
       applyPBRTexturesToModel(this.resortProps.group, 'props');
@@ -1871,9 +1873,89 @@ export class SlopeWorld {
    * of 'golden_valley' (rich ashlar brickwork, timber logs, shingled roofs, leaded-glass
    * windows, balconies, garlands & solid colliders registered so Rudolf never clips a chalet).
    */
-  private buildGoldenValleyVillage(): void {
+  private buildGoldenValleyVillage(chaletsRoot: THREE.Group | null = null): void {
     const village = new THREE.Group();
     village.name = 'GoldenValleyVillage';
+
+    const styleCycle = [
+      'Chalet_Courchevel',
+      'Chalet_Savoyard',
+      'Chalet_Fachwerk',
+      'Chalet_Panoramic',
+      'Chalet_Courchevel',
+      'Chalet_Savoyard',
+    ] as const;
+
+    const placements: Array<{ z: number; side: -1 | 1; extra: number; w: number; h: number; d: number; rot: number; tower?: boolean }> = [
+      { z: 295, side: -1, extra: 11.5, w: 8.6, h: 4.8, d: 6.8, rot: 0.28 },
+      { z: 335, side: -1, extra: 18.0, w: 9.8, h: 5.2, d: 7.4, rot: 0.18 },
+      { z: 378, side: -1, extra: 12.2, w: 8.2, h: 4.6, d: 6.4, rot: 0.34 },
+      { z: 425, side: 1, extra: 13.5, w: 9.4, h: 5.0, d: 7.2, rot: -0.26 },
+      { z: 472, side: 1, extra: 19.5, w: 8.4, h: 4.8, d: 6.5, rot: -0.14 },
+      { z: 585, side: -1, extra: 16.0, w: 5.2, h: 14.5, d: 5.2, rot: 0.12, tower: true },
+      { z: 560, side: -1, extra: 24.5, w: 10.2, h: 5.6, d: 7.8, rot: 0.20 },
+      { z: 615, side: -1, extra: 23.5, w: 9.0, h: 5.0, d: 7.0, rot: 0.08 },
+      { z: 650, side: 1, extra: 14.5, w: 9.5, h: 5.1, d: 7.2, rot: -0.22 },
+      { z: 790, side: 1, extra: 13.0, w: 8.8, h: 4.9, d: 6.8, rot: -0.32 },
+      { z: 840, side: 1, extra: 19.0, w: 10.4, h: 5.4, d: 7.6, rot: -0.18 },
+      { z: 930, side: -1, extra: 13.5, w: 9.2, h: 5.0, d: 7.0, rot: 0.24 },
+      { z: 985, side: -1, extra: 20.5, w: 8.6, h: 4.7, d: 6.6, rot: 0.12 },
+      { z: 1120, side: 1, extra: 13.5, w: 9.6, h: 5.2, d: 7.2, rot: -0.28 },
+      { z: 1175, side: 1, extra: 18.5, w: 8.4, h: 4.6, d: 6.4, rot: -0.16 },
+      { z: 1290, side: -1, extra: 13.5, w: 9.4, h: 5.1, d: 7.2, rot: 0.22 },
+      { z: 1355, side: -1, extra: 19.5, w: 8.8, h: 4.9, d: 6.8, rot: 0.10 },
+      { z: 1455, side: 1, extra: 14.5, w: 10.2, h: 5.4, d: 7.6, rot: -0.20 },
+    ];
+
+    if (chaletsRoot) {
+      const colliders: ObstacleCollider[] = [];
+      let styleIdx = 0;
+      for (let i = 0; i < placements.length; i++) {
+        const p = placements[i]!;
+        const c = this.surface.sampleSurface(0, p.z);
+        const x = c.centerX + p.side * (c.trackHalfWidth + p.extra);
+        const s = this.surface.sampleSurface(x, p.z);
+        const tplName = p.tower ? 'Village_BellTower' : styleCycle[styleIdx++ % styleCycle.length]!;
+        const tpl = chaletsRoot.getObjectByName(tplName);
+        if (!tpl) continue;
+
+        const instance = tpl.clone(true);
+        instance.position.set(x, s.height - 0.35, p.z);
+        // Orient front facade (+Z) cleanly toward oncoming skiers along the piste
+        const faceYaw = p.side > 0 ? -Math.PI * 0.62 : Math.PI * 0.62;
+        instance.rotation.y = faceYaw + p.rot * 0.35;
+        const sc = p.tower ? 0.96 : 0.96 + (i % 3) * 0.08;
+        instance.scale.setScalar(sc);
+
+        instance.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            const name = (obj.name || '').toLowerCase();
+            const isGlass = name.includes('glass');
+            const isSnow = name.includes('snow');
+            const isGlow = name.includes('glow') || name.includes('bulb') || name.includes('window');
+            obj.castShadow = !isGlass && !isSnow && !isGlow;
+            obj.receiveShadow = !isGlow;
+          }
+        });
+
+        village.add(instance);
+        colliders.push({
+          id: `golden-chalet-${i}`,
+          kind: 'rock',
+          x,
+          y: s.height,
+          z: p.z,
+          radius: p.tower ? 3.2 : 5.4,
+          height: p.tower ? 24 : 9,
+        });
+      }
+
+      if (colliders.length > 0) {
+        this.group.add(village);
+        this.surface.registerObstacles?.(colliders);
+        return;
+      }
+    }
 
     const woodSet = getPBRTextureSet('woodLog');
     const brickSet = getPBRTextureSet('ashlarBrick');
@@ -2010,26 +2092,6 @@ export class SlopeWorld {
     };
 
     const colliders: ObstacleCollider[] = [];
-    const placements: Array<{ z: number; side: -1 | 1; extra: number; w: number; h: number; d: number; rot: number; tower?: boolean }> = [
-      { z: 295, side: -1, extra: 9.5, w: 8.6, h: 4.8, d: 6.8, rot: 0.28 },
-      { z: 335, side: -1, extra: 15.5, w: 9.8, h: 5.2, d: 7.4, rot: 0.18 },
-      { z: 378, side: -1, extra: 10.5, w: 8.2, h: 4.6, d: 6.4, rot: 0.34 },
-      { z: 425, side: 1, extra: 12.0, w: 9.4, h: 5.0, d: 7.2, rot: -0.26 },
-      { z: 472, side: 1, extra: 18.5, w: 8.4, h: 4.8, d: 6.5, rot: -0.14 },
-      { z: 585, side: -1, extra: 16.0, w: 5.2, h: 14.5, d: 5.2, rot: 0.12, tower: true },
-      { z: 560, side: -1, extra: 23.0, w: 10.2, h: 5.6, d: 7.8, rot: 0.20 },
-      { z: 615, side: -1, extra: 22.0, w: 9.0, h: 5.0, d: 7.0, rot: 0.08 },
-      { z: 650, side: 1, extra: 13.0, w: 9.5, h: 5.1, d: 7.2, rot: -0.22 },
-      { z: 790, side: 1, extra: 11.5, w: 8.8, h: 4.9, d: 6.8, rot: -0.32 },
-      { z: 840, side: 1, extra: 18.0, w: 10.4, h: 5.4, d: 7.6, rot: -0.18 },
-      { z: 930, side: -1, extra: 12.5, w: 9.2, h: 5.0, d: 7.0, rot: 0.24 },
-      { z: 985, side: -1, extra: 19.5, w: 8.6, h: 4.7, d: 6.6, rot: 0.12 },
-      { z: 1120, side: 1, extra: 12.0, w: 9.6, h: 5.2, d: 7.2, rot: -0.28 },
-      { z: 1175, side: 1, extra: 17.5, w: 8.4, h: 4.6, d: 6.4, rot: -0.16 },
-      { z: 1290, side: -1, extra: 12.5, w: 9.4, h: 5.1, d: 7.2, rot: 0.22 },
-      { z: 1355, side: -1, extra: 18.5, w: 8.8, h: 4.9, d: 6.8, rot: 0.10 },
-      { z: 1455, side: 1, extra: 13.5, w: 10.2, h: 5.4, d: 7.6, rot: -0.20 },
-    ];
 
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i]!;
