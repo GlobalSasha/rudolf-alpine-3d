@@ -3420,3 +3420,1084 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   .delivery-draw { stroke-dasharray: 1; animation: delivery-draw 1.45s ease-out both; }
 }
 @keyframes delivery-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+/* ============================================================================
+   JOYFUL HOLIDAY KIDS-GAME UI & MOTION SYSTEM
+   Snow-capped icy-blue frames, warm cream plaques, curved crimson ribbons,
+   3D glossy Nintendo/Astro-Bot toy buttons, and crisp tactile spring motion.
+============================================================================ */
+
+:root {
+  --toy-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --toy-ease-pop: cubic-bezier(0.34, 1.48, 0.64, 1);
+  --toy-cream: linear-gradient(180deg, #fffdf7 0%, #fff4de 100%);
+  --toy-ice-frame: linear-gradient(180deg, #b8e4ff 0%, #72baf4 52%, #4e98df 100%);
+  --toy-ink: #12376b;
+  --toy-ink-soft: #4e6f99;
+}
+
+@keyframes toyModalIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes toySlideRightIn {
+  from { opacity: 0; transform: translateX(26px) scale(0.96); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+@keyframes toyStarPop {
+  0% { opacity: 0; transform: translateY(14px) scale(0.32) rotate(-18deg); }
+  65% { opacity: 1; transform: translateY(-6px) scale(1.2) rotate(5deg); }
+  100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
+}
+
+@keyframes toyStickerPop {
+  0% { opacity: 0; transform: scale(0.55) rotate(-6deg); }
+  70% { opacity: 1; transform: scale(1.08) rotate(2deg); }
+  100% { opacity: 1; transform: scale(1) rotate(-1.5deg); }
+}
+
+/* Shared curved crimson-and-gold festive banner ribbon */
+.toy-ribbon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 34px 10px;
+  border-radius: 22px;
+  background: linear-gradient(180deg, #ff5b6f 0%, #e11d48 56%, #be123c 100%);
+  border: 3px solid #fff3c4;
+  color: #ffffff;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  text-shadow: 0 2.5px 0 #881337, 0 4px 10px rgba(80, 8, 28, 0.35);
+  box-shadow:
+    inset 0 3px 0 rgba(255, 224, 230, 0.55),
+    0 5px 0 #881337,
+    0 12px 24px rgba(10, 24, 58, 0.36);
+}
+
+.toy-ribbon-sm {
+  font-size: 20px;
+  padding: 6px 26px 8px;
+  border-radius: 18px;
+  align-self: center;
+  margin-bottom: 2px;
+}
+
+/* Shared chunky glossy 3D toy buttons */
+.toy-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 50px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border: 3px solid #ffffff;
+  font-family: var(--alpine-font);
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 120ms var(--toy-ease-out), filter 140ms ease, box-shadow 120ms var(--toy-ease-out);
+}
+
+.toy-btn:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.toy-btn:active {
+  transform: translateY(3px) scale(0.97);
+}
+
+.toy-btn-green {
+  background: linear-gradient(180deg, #52e57e 0%, #16a34a 58%, #15803d 100%);
+  color: #ffffff;
+  text-shadow: 0 2px 0 #14532d;
+  box-shadow:
+    inset 0 3px 0 rgba(215, 255, 228, 0.6),
+    0 5px 0 #14532d,
+    0 12px 24px rgba(21, 128, 61, 0.36);
+}
+
+.toy-btn-green:active {
+  box-shadow: inset 0 2px 0 rgba(215, 255, 228, 0.5), 0 2px 0 #14532d;
+}
+
+.toy-btn-blue {
+  background: linear-gradient(180deg, #5fd0ff 0%, #0284c7 58%, #0369a1 100%);
+  color: #ffffff;
+  text-shadow: 0 2px 0 #0c4a6e;
+  box-shadow:
+    inset 0 3px 0 rgba(218, 246, 255, 0.58),
+    0 5px 0 #0c4a6e,
+    0 10px 20px rgba(3, 105, 161, 0.32);
+}
+
+.toy-btn-blue:active {
+  box-shadow: inset 0 2px 0 rgba(218, 246, 255, 0.5), 0 2px 0 #0c4a6e;
+}
+
+.toy-btn-gold {
+  background: linear-gradient(180deg, #ffe27a 0%, #f59e0b 60%, #d97706 100%);
+  color: #5b2500;
+  text-shadow: 0 1px 0 rgba(255, 250, 220, 0.6);
+  box-shadow:
+    inset 0 3px 0 rgba(255, 252, 224, 0.72),
+    0 5px 0 #9a3412,
+    0 10px 18px rgba(217, 119, 6, 0.28);
+}
+
+.toy-btn-gold:active {
+  box-shadow: inset 0 2px 0 rgba(255, 252, 224, 0.65), 0 2px 0 #9a3412;
+}
+
+.toy-btn-round {
+  width: 52px;
+  min-width: 52px;
+  padding: 0;
+  font-size: 21px;
+  background: linear-gradient(180deg, #ffe799 0%, #f59e0b 65%, #d97706 100%);
+  color: #5c2400;
+  box-shadow:
+    inset 0 3px 0 rgba(255, 252, 224, 0.72),
+    0 5px 0 #9a3412,
+    0 8px 16px rgba(15, 42, 92, 0.28);
+}
+
+.toy-btn-round:active {
+  box-shadow: inset 0 2px 0 rgba(255, 252, 224, 0.65), 0 2px 0 #9a3412;
+}
+
+/* Modal backdrop smooth fade + soft alpine night tint */
+.alpine-modal-backdrop:not(.alpine-hidden) .alpine-modal:not(.toy-finish-plaque) {
+  animation: toyModalIn 220ms var(--toy-ease-out) both;
+}
+
+/* ==================== 1. JOYFUL FINISH / VICTORY SCREEN ==================== */
+/* Keep live 3D Rudolf & Christmas Square clearly visible on the left! */
+[data-role="finish-modal"].toy-finish-backdrop {
+  background: linear-gradient(
+    90deg,
+    rgba(6, 18, 44, 0.04) 0%,
+    rgba(6, 18, 44, 0.14) 44%,
+    rgba(7, 22, 54, 0.56) 74%,
+    rgba(7, 22, 54, 0.74) 100%
+  );
+  justify-content: flex-end;
+  align-items: center;
+  padding: max(22px, env(safe-area-inset-top)) max(44px, env(safe-area-inset-right)) max(22px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+}
+
+.toy-finish-track-pill {
+  position: absolute;
+  top: max(22px, env(safe-area-inset-top));
+  left: max(26px, env(safe-area-inset-left));
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffffff 0%, #e0f2ff 100%);
+  border: 3px solid #ffffff;
+  color: var(--toy-ink);
+  font: 900 15px/1.2 var(--alpine-font);
+  box-shadow: 0 5px 0 #2b6cb0, 0 12px 26px rgba(6, 20, 52, 0.38);
+  pointer-events: auto;
+}
+
+.delivery-card.toy-finish-plaque {
+  position: relative;
+  width: min(468px, 92vw);
+  border-radius: 34px;
+  padding: 10px;
+  background: var(--toy-ice-frame);
+  border: 4px solid #ffffff;
+  box-shadow:
+    inset 0 4px 0 rgba(255, 255, 255, 0.85),
+    0 10px 0 #215aa4,
+    0 26px 64px rgba(5, 16, 44, 0.58);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  overflow: visible;
+  animation: toySlideRightIn 260ms var(--toy-ease-out) both;
+}
+
+/* Snowdrift frosty cap across top of Victory Plaque */
+.delivery-card.toy-finish-plaque::before {
+  content: '';
+  position: absolute;
+  top: -12px;
+  left: 16px;
+  right: 16px;
+  height: 28px;
+  border-radius: 24px 24px 16px 16px;
+  background: radial-gradient(38% 95% at 18% 55%, #ffffff 74%, transparent 76%),
+              radial-gradient(42% 105% at 50% 45%, #ffffff 76%, transparent 78%),
+              radial-gradient(38% 95% at 82% 55%, #ffffff 74%, transparent 76%),
+              linear-gradient(180deg, #ffffff 0%, #e2f3ff 100%);
+  box-shadow: 0 4px 10px rgba(33, 90, 164, 0.22);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.delivery-card.toy-finish-plaque > *:not(.toy-finish-stars):not(.toy-finish-ribbon):not(.toy-record-sticker):not(.toy-finish-actions) {
+  width: 100%;
+}
+
+/* Warm cream inner board */
+.toy-finish-plaque::after {
+  content: '';
+  position: absolute;
+  inset: 10px;
+  border-radius: 25px;
+  background: var(--toy-cream);
+  box-shadow: inset 0 2px 0 #ffffff, inset 0 -3px 0 rgba(212, 184, 134, 0.45);
+  z-index: 0;
+  pointer-events: none;
+}
+
+.toy-finish-plaque > * {
+  position: relative;
+  z-index: 3;
+}
+
+.toy-finish-stars {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  margin-top: -54px;
+  margin-bottom: -6px;
+  z-index: 5;
+}
+
+.toy-finish-star {
+  display: inline-flex;
+  filter: drop-shadow(0 7px 12px rgba(145, 76, 0, 0.36));
+}
+
+.toy-finish-star.is-mid {
+  transform: translateY(-10px);
+}
+
+.toy-finish-star.is-lit {
+  animation: toyStarPop 480ms var(--toy-ease-pop) var(--star-delay, 160ms) both;
+}
+
+.toy-finish-star.is-empty {
+  filter: drop-shadow(0 4px 6px rgba(18, 55, 107, 0.18));
+  opacity: 0.88;
+}
+
+.toy-finish-ribbon {
+  margin-top: 4px;
+  font-size: 26px;
+  padding: 7px 36px 9px;
+  transform: rotate(-1.2deg);
+  z-index: 6;
+}
+
+.toy-finish-ribbon b {
+  font-weight: 900;
+}
+
+.toy-record-sticker {
+  position: relative;
+  align-self: center;
+  margin: 6px 0 -4px;
+  z-index: 8;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fff37a 0%, #fbbf24 58%, #f59e0b 100%);
+  border: 2.5px solid #ffffff;
+  color: #7c2d00;
+  font-size: 12.5px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  box-shadow: 0 4px 0 #b45309, 0 8px 16px rgba(10, 22, 52, 0.24);
+  animation: toyStickerPop 420ms var(--toy-ease-pop) 480ms both;
+}
+
+.toy-finish-plaque [data-role="finish-medal"] {
+  background: transparent;
+  color: #8f4700;
+  font-size: 13.5px;
+  font-weight: 900;
+  padding: 4px 8px 0;
+}
+
+.toy-finish-score-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 18px 8px;
+}
+
+.toy-finish-score {
+  font-size: clamp(44px, 6.2vh, 58px);
+  font-weight: 900;
+  line-height: 0.98;
+  color: #0e4db8;
+  -webkit-text-stroke: 2.5px #ffffff;
+  paint-order: stroke fill;
+  text-shadow: 0 5px 0 #95c8ff, 0 10px 18px rgba(14, 77, 184, 0.22);
+  font-variant-numeric: tabular-nums;
+}
+
+.toy-finish-star-hint {
+  margin-top: 7px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fff8d6 0%, #fde68a 100%);
+  border: 2px solid #ffffff;
+  box-shadow: 0 3px 0 #d99b1a;
+  color: #7c3a00;
+  font-size: 13px;
+  font-weight: 900;
+}
+
+.toy-finish-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  padding: 8px 18px 10px;
+}
+
+.toy-stat-card {
+  border-radius: 20px;
+  padding: 10px 6px 9px;
+  background: linear-gradient(180deg, #ffffff 0%, #f5ebd6 100%);
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 4px 0 #d5bd96, 0 6px 14px rgba(80, 56, 20, 0.12);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.toy-stat-ic { font-size: 24px; line-height: 1; }
+.toy-stat-card .toy-stat-val { margin-left: 0; text-align: center; font-size: 19px; font-weight: 900; color: var(--toy-ink); font-variant-numeric: tabular-nums; }
+.toy-stat-lbl { font-size: 11px; font-weight: 900; color: #786446; text-transform: uppercase; letter-spacing: 0.04em; }
+
+.toy-route-peek {
+  padding: 0 18px 10px;
+}
+
+.toy-route-peek summary {
+  list-style: none;
+  cursor: pointer;
+  text-align: center;
+  padding: 7px 14px;
+  border-radius: 14px;
+  background: rgba(14, 77, 184, 0.08);
+  color: #164f9c;
+  font-size: 13px;
+  font-weight: 800;
+  transition: background 140ms ease;
+}
+
+.toy-route-peek summary::-webkit-details-marker { display: none; }
+.toy-route-peek summary:hover { background: rgba(14, 77, 184, 0.14); }
+.toy-route-peek[open] .delivery-map { margin-top: 8px; padding: 10px; }
+.toy-route-peek .delivery-map svg { height: 108px; }
+
+.delivery-card.toy-finish-plaque footer.toy-finish-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 18px 14px;
+}
+
+.delivery-card.toy-finish-plaque button.toy-btn {
+  min-height: 50px;
+}
+
+.delivery-card.toy-finish-plaque button.toy-finish-next {
+  width: 100%;
+  min-height: 56px;
+  font-size: 20px;
+  color: #ffffff;
+  border: 3.5px solid #ffffff;
+  background: linear-gradient(180deg, #52e57e 0%, #16a34a 58%, #15803d 100%);
+  box-shadow: inset 0 3px 0 rgba(215, 255, 228, 0.6), 0 6px 0 #14532d, 0 12px 24px rgba(21, 128, 61, 0.36);
+  text-shadow: 0 2px 0 #14532d;
+}
+
+.toy-finish-sub-actions {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 54px 54px;
+  gap: 10px;
+}
+
+.delivery-card.toy-finish-plaque button.toy-finish-retry {
+  color: #ffffff;
+  border: 3px solid #ffffff;
+  background: linear-gradient(180deg, #5fd0ff 0%, #0284c7 58%, #0369a1 100%);
+  box-shadow: inset 0 3px 0 rgba(218, 246, 255, 0.58), 0 5px 0 #0c4a6e;
+  text-shadow: 0 2px 0 #0c4a6e;
+}
+
+.delivery-card.toy-finish-plaque button.toy-btn-round {
+  border: 3px solid #ffffff;
+  background: linear-gradient(180deg, #ffe799 0%, #f59e0b 65%, #d97706 100%);
+  color: #5c2400;
+  box-shadow: inset 0 3px 0 rgba(255, 252, 224, 0.72), 0 5px 0 #9a3412;
+}
+
+/* ==================== 2. JOYFUL SNOW-CAPPED PAUSE MENU ==================== */
+.alpine-modal.toy-pause-card {
+  position: relative;
+  width: min(440px, 92vw);
+  border-radius: 34px;
+  padding: 26px 22px 20px;
+  background: var(--toy-cream);
+  border: 6px solid #79c0f7;
+  outline: 3px solid #ffffff;
+  box-shadow:
+    inset 0 3px 0 #ffffff,
+    0 10px 0 #215aa4,
+    0 28px 66px rgba(4, 14, 38, 0.62);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  overflow: visible;
+}
+
+.alpine-modal.toy-pause-card::before {
+  content: '';
+  position: absolute;
+  top: -14px;
+  left: 20px;
+  right: 20px;
+  height: 24px;
+  border-radius: 22px 22px 14px 14px;
+  background: linear-gradient(180deg, #ffffff 0%, #e1f3ff 100%);
+  box-shadow: 0 4px 10px rgba(33, 90, 164, 0.22);
+  pointer-events: none;
+}
+
+.toy-pause-ribbon {
+  margin-top: -42px;
+  font-size: 26px;
+  padding: 7px 42px 9px;
+}
+
+.toy-pause-close {
+  position: absolute;
+  top: -12px;
+  right: -12px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 3px solid #ffffff !important;
+  background: linear-gradient(180deg, #74d2ff 0%, #1d75d8 100%) !important;
+  color: #ffffff !important;
+  font-size: 18px;
+  font-weight: 900;
+  box-shadow: 0 4px 0 #104386, 0 8px 18px rgba(7, 22, 54, 0.35) !important;
+}
+
+.toy-pause-meta {
+  padding: 5px 16px;
+  border-radius: 999px;
+  background: rgba(217, 160, 74, 0.16);
+  color: #6b4c24;
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+.toy-pause-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.toy-pause-resume {
+  width: 100%;
+  min-height: 56px;
+  font-size: 19px;
+}
+
+.toy-pause-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.toy-pause-grid .toy-btn {
+  padding: 0 12px;
+  font-size: 15px;
+}
+
+.toy-pause-utility {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 2px dashed rgba(114, 160, 212, 0.32);
+}
+
+.toy-toggle-chip {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 2.5px solid #ffffff;
+  background: linear-gradient(180deg, #ffffff 0%, #e7f3ff 100%);
+  box-shadow: 0 3px 0 #9cc3ea;
+  color: var(--toy-ink);
+  font-family: var(--alpine-font);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.toy-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  background: #b9cde3;
+  transition: background 160ms var(--toy-ease-out);
+}
+
+.toy-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+  transition: transform 160ms var(--toy-ease-out);
+}
+
+.toy-toggle-chip.is-on .toy-switch {
+  background: #22c55e;
+}
+
+.toy-toggle-chip.is-on .toy-switch::after {
+  transform: translateX(16px);
+}
+
+.toy-pause-settings {
+  width: 100%;
+}
+
+.toy-pause-settings-btn {
+  list-style: none;
+  cursor: pointer;
+  text-align: center;
+  padding: 9px 14px;
+  border-radius: 16px;
+  background: rgba(18, 55, 107, 0.08);
+  color: var(--toy-ink);
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+.toy-pause-settings-btn::-webkit-details-marker { display: none; }
+.toy-pause-settings[open] .alpine-settings { margin-top: 10px; }
+
+/* ==================== 3. JOYFUL GEAR & TRACK WIZARD ==================== */
+[data-role="gear-modal"] {
+  background: radial-gradient(75% 70% at 50% 42%, rgba(22, 54, 108, 0.54) 0%, rgba(7, 18, 42, 0.84) 100%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.alpine-modal.gs-modal {
+  background: linear-gradient(170deg, rgba(16, 44, 92, 0.88) 0%, rgba(10, 28, 64, 0.94) 100%);
+  border: 3px solid rgba(188, 228, 255, 0.65);
+  border-radius: 32px;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.35),
+    0 12px 0 rgba(6, 18, 44, 0.7),
+    0 30px 80px rgba(3, 10, 28, 0.72);
+  color: #f3f9ff;
+}
+
+.gs-modal .gs-header {
+  border-bottom: 1px solid rgba(168, 214, 255, 0.2);
+}
+
+.gs-modal .gs-step-pill {
+  border: 2.5px solid rgba(255, 255, 255, 0.85);
+  background: linear-gradient(180deg, #dff2ff 0%, #a9d6fa 100%);
+  color: #103a75;
+  box-shadow: 0 4px 0 #2660a8;
+  font-weight: 900;
+  transition: transform 140ms var(--toy-ease-out), box-shadow 140ms var(--toy-ease-out);
+}
+
+.gs-modal .gs-step-pill.active {
+  background: linear-gradient(180deg, #ffe37b 0%, #f59e0b 65%, #d97706 100%);
+  color: #5b2400;
+  border-color: #ffffff;
+  box-shadow: inset 0 2px 0 rgba(255, 252, 224, 0.75), 0 4px 0 #9a3412, 0 0 22px rgba(251, 191, 36, 0.42);
+}
+
+.gs-modal .gs-step-pill.done {
+  background: linear-gradient(180deg, #52e57e 0%, #16a34a 100%);
+  color: #ffffff;
+  border-color: #ffffff;
+  box-shadow: 0 4px 0 #14532d;
+}
+
+.gs-modal .gs-trophies {
+  background: linear-gradient(180deg, #ffe799 0%, #f59e0b 100%);
+  border: 2.5px solid #ffffff;
+  color: #5c2400;
+  box-shadow: 0 4px 0 #9a3412;
+  font-weight: 900;
+}
+
+.gs-modal .gs-step-heading,
+.gs-modal .gs-slide-counter,
+.gs-modal .gs-summary {
+  color: #d8ecff;
+}
+
+.gs-modal .gs-slide-counter {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(186, 224, 255, 0.35);
+}
+
+.gs-modal .gs-diff-tab {
+  border: 2px solid rgba(255, 255, 255, 0.72);
+  background: linear-gradient(180deg, #fffdf7 0%, #f4e8d1 100%);
+  color: #163b70;
+  box-shadow: 0 3px 0 #8a7350;
+  font-weight: 900;
+}
+
+.gs-modal .gs-diff-tab.active {
+  background: linear-gradient(180deg, #5fd0ff 0%, #0284c7 100%);
+  color: #ffffff;
+  border-color: #ffffff;
+  box-shadow: 0 3px 0 #0c4a6e, 0 0 16px rgba(56, 189, 248, 0.45);
+}
+
+/* Snow-capped Gear Showcase Card */
+.gs-gear-slide {
+  position: relative;
+  border-radius: 28px;
+  border: 4px solid #ffffff;
+  background: var(--toy-cream);
+  box-shadow: 0 8px 0 #2660a8, 0 18px 40px rgba(3, 12, 32, 0.45);
+  overflow: hidden;
+  transition: transform 240ms var(--toy-ease-out), opacity 220ms ease, box-shadow 220ms ease;
+}
+
+.gs-gear-slide.selected {
+  border: 5px solid #96d5ff;
+  outline: 3px solid #ffffff;
+  box-shadow: 0 10px 0 #1f559c, 0 22px 54px rgba(3, 12, 32, 0.58), 0 0 32px rgba(120, 208, 255, 0.35);
+}
+
+.gs-gear-slide:not(.selected) {
+  background: linear-gradient(180deg, #f5faff 0%, #dfeeff 100%);
+  opacity: 0.92;
+  transform: scale(0.9);
+}
+
+.gs-gear-slide:not(.selected) .gs-gear-visual {
+  background: transparent;
+}
+
+.gs-gear-slide:not(.selected) .gs-gear-emblem {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--toy-ink);
+}
+
+.gs-gear-emblem-art {
+  display: inline-flex;
+  filter: drop-shadow(0 6px 10px rgba(16, 48, 98, 0.2));
+}
+
+.gs-gear-emblem-name {
+  font-size: 16px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--toy-ink);
+}
+
+.toy-holly-tl,
+.toy-holly-tr {
+  position: absolute;
+  top: 4px;
+  z-index: 6;
+  pointer-events: none;
+  display: none;
+}
+
+.gs-gear-slide.selected .toy-holly-tl { display: block; left: 4px; }
+.gs-gear-slide.selected .toy-holly-tr { display: block; right: 4px; transform: scaleX(-1); }
+
+/* Glowing blue spotlight stage behind transparent 3D turntable */
+.gs-gear-slide.selected .gs-gear-visual {
+  background:
+    radial-gradient(64% 58% at 50% 42%, rgba(92, 198, 255, 0.45) 0%, rgba(25, 76, 148, 0.85) 56%, #0c2654 100%);
+  border-right: 3px solid #ffffff;
+}
+
+.gs-gear-slide.selected .gs-stage-hint {
+  background: linear-gradient(180deg, #5fd0ff 0%, #0284c7 100%);
+  border: 2.5px solid #ffffff;
+  color: #ffffff;
+  font-weight: 900;
+  box-shadow: 0 3px 0 #0c4a6e;
+}
+
+.gs-gear-details {
+  background: var(--toy-cream);
+  color: var(--toy-ink);
+  justify-content: center;
+  gap: 10px;
+}
+
+.gs-gear-tagline {
+  margin: 0;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 800;
+  color: #4f3a1d;
+}
+
+.toy-star-traits {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.toy-star-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.68);
+  border: 1.5px solid rgba(196, 168, 122, 0.32);
+}
+
+.toy-star-label {
+  font-size: 13.5px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #5b3b14;
+}
+
+.toy-star-icons {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+
+.gs-gear-slide .gs-gear-trick-pill {
+  background: linear-gradient(180deg, #fff5cc 0%, #fde68a 100%);
+  border: 2px solid #ffffff;
+  box-shadow: 0 3px 0 #d99b1a;
+  color: #6b3300;
+  font-weight: 900;
+  text-align: center;
+}
+
+/* Snow-Capped Track Postcards */
+.gs-track-card {
+  border-radius: 26px;
+  border: 4px solid #ffffff;
+  background: var(--toy-cream);
+  box-shadow: 0 8px 0 #2660a8, 0 16px 36px rgba(3, 12, 32, 0.44);
+  transition: transform 220ms var(--toy-ease-out), box-shadow 220ms ease, opacity 200ms ease;
+}
+
+.gs-track-card.selected {
+  border: 5px solid #96d5ff;
+  outline: 3px solid #ffffff;
+  box-shadow: 0 10px 0 #1f559c, 0 22px 54px rgba(3, 12, 32, 0.58), 0 0 28px rgba(120, 208, 255, 0.36);
+}
+
+.gs-track-stars {
+  display: inline-flex;
+  gap: 2px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(9, 25, 56, 0.68);
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(6px);
+}
+
+.gs-track-info {
+  background: var(--toy-cream);
+  color: var(--toy-ink);
+}
+
+.gs-track-name {
+  color: #163a70;
+  font-weight: 900;
+}
+
+.gs-track-best {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1.5px solid #f59e0b;
+  color: #854d0e;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.gs-track-sub {
+  color: #5b4a33;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gs-track-metrics .gs-chip {
+  background: #f5ebd6;
+  border: 1.5px solid #decba8;
+  color: #3d2c15;
+  font-weight: 800;
+}
+
+.gs-track-metrics .gs-chip-loop {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #854d0e;
+}
+
+/* Juicy toy footer buttons inside Gear/Track wizard */
+.gs-modal .gs-footer {
+  border-top: 1px solid rgba(168, 214, 255, 0.2);
+}
+
+.gs-modal .alpine-btn-primary {
+  border: 3px solid #ffffff;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #52e57e 0%, #16a34a 58%, #15803d 100%);
+  color: #ffffff;
+  text-shadow: 0 2px 0 #14532d;
+  box-shadow: inset 0 3px 0 rgba(215, 255, 228, 0.6), 0 5px 0 #14532d, 0 10px 22px rgba(21, 128, 61, 0.36);
+}
+
+.gs-modal .alpine-btn-primary:active {
+  transform: translateY(3px) scale(0.97);
+  box-shadow: 0 2px 0 #14532d;
+}
+
+.gs-modal .alpine-btn-secondary {
+  border: 3px solid #ffffff;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #5fd0ff 0%, #0284c7 58%, #0369a1 100%);
+  color: #ffffff;
+  text-shadow: 0 1.5px 0 #0c4a6e;
+  box-shadow: inset 0 2px 0 rgba(218, 246, 255, 0.55), 0 4px 0 #0c4a6e;
+}
+
+.gs-modal .alpine-btn-secondary:active {
+  transform: translateY(2px) scale(0.97);
+  box-shadow: 0 2px 0 #0c4a6e;
+}
+
+.gs-modal .gs-slider-arrow {
+  border: 3px solid #ffffff;
+  background: linear-gradient(180deg, #5fd0ff 0%, #0284c7 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 0 #0c4a6e, 0 8px 18px rgba(4, 16, 40, 0.42);
+}
+
+/* ==================== 4. MAIN MENU & LEADERBOARD POLISH ==================== */
+.ny-menu-screen .ny-btn-primary {
+  border: 3px solid #ffffff;
+  background: linear-gradient(180deg, #52e57e 0%, #16a34a 58%, #15803d 100%);
+  color: #ffffff;
+  text-shadow: 0 2px 0 #14532d;
+  box-shadow: inset 0 3px 0 rgba(215, 255, 228, 0.6), 0 5px 0 #14532d, 0 14px 28px rgba(21, 128, 61, 0.42);
+}
+
+.ny-menu-screen .ny-btn-primary .ny-btn-meta {
+  color: rgba(235, 255, 242, 0.92);
+}
+
+.ny-menu-screen .ny-btn-primary:active {
+  transform: translateY(3px) scale(0.97);
+  box-shadow: 0 2px 0 #14532d;
+}
+
+.ny-leaderboard-modal {
+  background: var(--toy-cream) !important;
+  border: 5px solid #79c0f7 !important;
+  outline: 3px solid #ffffff;
+  box-shadow: 0 10px 0 #215aa4, 0 26px 60px rgba(4, 14, 38, 0.58) !important;
+}
+
+.ny-filter-row {
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 90%, transparent 100%);
+  padding-right: 28px;
+}
+
+/* ==================== 5. MOBILE PORTRAIT & LANDSCAPE FIT ==================== */
+@media (max-width: 780px) and (orientation: portrait) {
+  [data-role="finish-modal"].toy-finish-backdrop {
+    justify-content: center;
+    align-items: flex-end;
+    background: linear-gradient(180deg, rgba(6, 18, 44, 0.04) 0%, rgba(6, 18, 44, 0.25) 38%, rgba(7, 22, 54, 0.72) 100%);
+    padding: 12px 12px max(14px, env(safe-area-inset-bottom));
+  }
+  .toy-finish-track-pill {
+    top: max(12px, env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 13px;
+    padding: 7px 14px;
+    white-space: nowrap;
+  }
+  .delivery-card.toy-finish-plaque {
+    width: 100%;
+    max-width: 420px;
+  }
+  .toy-finish-stars {
+    margin-top: -44px;
+  }
+  .toy-finish-ribbon {
+    font-size: 21px;
+    padding: 5px 28px 7px;
+  }
+  .toy-record-sticker {
+    margin: 5px 0 -4px;
+    font-size: 11.5px;
+    padding: 4px 12px;
+  }
+  .gs-tracks-bar {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+  .gs-diff-tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .gs-diff-tabs::-webkit-scrollbar { display: none; }
+  .gs-diff-tabs .gs-diff-tab { flex-shrink: 0; }
+  .gs-tracks-bar .gs-slide-counter { flex-shrink: 0; }
+  .gs-track-card .gs-track-visual { min-height: 185px; }
+  .gs-track-card .gs-track-badge { white-space: nowrap; font-size: 10.5px; padding: 3px 9px; }
+  .toy-finish-score {
+    font-size: 42px;
+  }
+  .toy-finish-stats {
+    gap: 8px;
+    padding: 6px 12px 8px;
+  }
+  .toy-stat-val { font-size: 16px; }
+  .delivery-card.toy-finish-plaque button.toy-finish-next {
+    min-height: 48px;
+    font-size: 17px;
+  }
+  .gs-gear-slide.selected .gs-gear-visual {
+    border-right: 0;
+    border-bottom: 3px solid #ffffff;
+  }
+  .toy-ribbon-sm { font-size: 16px; padding: 5px 20px 6px; }
+  .toy-star-row { padding: 3px 10px; }
+  .toy-star-icons svg { width: 19px; height: 19px; }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  [data-role="finish-modal"].toy-finish-backdrop {
+    padding: 8px max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
+  }
+  .delivery-card.toy-finish-plaque {
+    width: min(410px, 56vw);
+    margin-top: 16px;
+    padding: 7px;
+  }
+  .toy-finish-stars {
+    margin-top: -26px;
+    margin-bottom: -4px;
+  }
+  .toy-finish-stars svg {
+    width: 40px;
+    height: 40px;
+  }
+  .toy-finish-star.is-mid {
+    transform: translateY(-5px);
+  }
+  .toy-finish-star.is-mid svg {
+    width: 48px;
+    height: 48px;
+  }
+  .toy-finish-ribbon {
+    font-size: 16px;
+    padding: 4px 22px 5px;
+  }
+  .toy-record-sticker {
+    margin: 4px 0 -2px;
+    padding: 3px 10px;
+    font-size: 10.5px;
+  }
+  .toy-finish-score-block { padding: 4px 12px 3px; }
+  .toy-finish-score { font-size: 30px; }
+  .toy-finish-star-hint { font-size: 11px; padding: 2px 10px; margin-top: 3px; }
+  .toy-finish-plaque [data-role="finish-medal"] { font-size: 11.5px; padding-top: 2px; }
+  .toy-finish-stats { padding: 4px 12px 5px; gap: 7px; }
+  .toy-stat-card { padding: 5px 4px; border-radius: 14px; }
+  .toy-stat-ic { font-size: 16px; }
+  .toy-stat-card .toy-stat-val { font-size: 14px; }
+  .toy-route-peek { display: none; }
+  .delivery-card.toy-finish-plaque footer.toy-finish-actions { padding: 3px 12px 6px; gap: 5px; }
+  .delivery-card.toy-finish-plaque button.toy-finish-next { min-height: 36px; font-size: 15px; }
+  .delivery-card.toy-finish-plaque button.toy-btn { min-height: 34px; font-size: 13.5px; }
+  .alpine-modal.toy-pause-card {
+    width: min(480px, 84vw);
+    padding: 16px 18px 14px;
+    gap: 8px;
+  }
+  .toy-pause-ribbon { margin-top: -32px; font-size: 20px; padding: 4px 32px 6px; }
+  .toy-pause-resume { min-height: 42px; font-size: 16px; }
+  .toy-pause-grid .toy-btn { min-height: 38px; font-size: 13.5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alpine-modal-backdrop:not(.alpine-hidden) .alpine-modal,
+  .delivery-card.toy-finish-plaque,
+  .toy-finish-star.is-lit,
+  .toy-record-sticker {
+    animation: none !important;
+  }
+  .toy-btn,
+  .gs-gear-slide,
+  .gs-track-card {
+    transition: none !important;
+  }
+}

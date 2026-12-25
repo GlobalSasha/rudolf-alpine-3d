@@ -41,56 +41,68 @@ export class GearPreview3D {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
-      alpha: false,
+      alpha: true,
       powerPreference: 'default',
     });
-    this.scene.background = new THREE.Color(0x164182);
+    this.renderer.setClearColor(0x000000, 0);
     const isCoarse =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(pointer: coarse)').matches;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarse ? 1.5 : 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarse ? 1.75 : 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.18;
     this.renderer.domElement.className = 'gear-3d-canvas';
     this.host.appendChild(this.renderer.domElement);
 
-    // Crisp 3-point Alpine studio lighting (warm golden key + cool glacier rim + soft skylight)
-    const hemi = new THREE.HemisphereLight(0xd9ecff, 0x263952, 1.25);
-    const keyLight = new THREE.DirectionalLight(0xfff1d8, 2.2);
-    keyLight.position.set(2.8, 4.2, 3.2);
-    const rimLight = new THREE.DirectionalLight(0x7ac5ff, 1.6);
-    rimLight.position.set(-3.2, 2.2, -2.6);
-    const frontFill = new THREE.PointLight(0xffcf88, 1.1, 8, 1.5);
-    frontFill.position.set(0.4, 1.0, 2.4);
+    // Warm festive spotlight studio lighting (golden key + bright glacier rim + snowy fill)
+    const hemi = new THREE.HemisphereLight(0xeef6ff, 0x2a4572, 1.38);
+    const keyLight = new THREE.DirectionalLight(0xfff4d6, 2.45);
+    keyLight.position.set(2.6, 4.4, 3.2);
+    const rimLight = new THREE.DirectionalLight(0x88d4ff, 1.75);
+    rimLight.position.set(-3.2, 2.4, -2.4);
+    const frontFill = new THREE.PointLight(0xffd27a, 1.35, 9, 1.4);
+    frontFill.position.set(0.3, 1.1, 2.6);
     this.scene.add(hemi, keyLight, rimLight, frontFill);
 
-    // Frosted crystalline Alpine turntable pedestal
+    // Joyful golden-rimmed snow-capped showcase pedestal (matches the festive toy UI!)
     const pedestal = this.pedestal;
-    const disc = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.96, 1.08, 0.12, 36),
+    const goldBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.02, 1.18, 0.22, 40),
       new THREE.MeshStandardMaterial({
-        color: 0xdbeeff,
-        roughness: 0.35,
-        metalness: 0.12,
-        transparent: true,
-        opacity: 0.32,
+        color: 0xf7b93c,
+        emissive: new THREE.Color(0xb86e0c),
+        emissiveIntensity: 0.28,
+        roughness: 0.3,
+        metalness: 0.58,
       }),
     );
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.98, 0.016, 10, 48),
+    goldBase.position.y = -0.06;
+    const snowCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 1.03, 0.1, 40),
       new THREE.MeshStandardMaterial({
-        color: 0xffd27d,
-        emissive: new THREE.Color(0xf2a93b),
-        emissiveIntensity: 0.65,
-        roughness: 0.25,
-        metalness: 0.75,
+        color: 0xf8fcff,
+        emissive: new THREE.Color(0xcde7ff),
+        emissiveIntensity: 0.18,
+        roughness: 0.45,
+        metalness: 0.05,
+      }),
+    );
+    snowCap.position.y = 0.07;
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.98, 0.032, 12, 48),
+      new THREE.MeshStandardMaterial({
+        color: 0xffe68a,
+        emissive: new THREE.Color(0xffb703),
+        emissiveIntensity: 0.85,
+        roughness: 0.22,
+        metalness: 0.72,
       }),
     );
     ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.06;
-    pedestal.add(disc, ring);
+    ring.position.y = 0.04;
+    pedestal.add(goldBase, snowCap, ring);
     this.scene.add(pedestal);
 
     // Subtle floating alpine snow motes around the gear

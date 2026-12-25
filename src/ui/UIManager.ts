@@ -51,6 +51,9 @@ export interface UICallbacks {
   onResumeRun?: () => void;
   /** `persist` is false while a slider is still being dragged. */
   onSettingsChange?: (patch: Partial<GameSettings>, persist: boolean) => void;
+  onUiTick?: () => void;
+  onUiClick?: () => void;
+  onStarChime?: (starIndex: number) => void;
 }
 
 export interface UIBestRecordProvider {
@@ -92,70 +95,152 @@ const GEAR_META: Record<
   {
     icon: string;
     title: string;
+    ribbon: string;
     short: string;
     badge: string;
     badgeClass: string;
     trickHint: string;
+    tagline: string;
     desc: string;
     carve: number;
     drift: number;
     brake: number;
     speed: number;
+    starsSpeed: number;
+    starsTurn: number;
+    starsTricks: number;
   }
 > = {
   ski: {
     icon: '⛷',
     title: 'Лыжи Alpine ACE',
+    ribbon: 'Лыжи ACE',
     short: 'Лыжи',
     badge: 'Точный карвинг',
     badgeClass: 'alpine-badge-green',
-    trickHint: '✨ Бэкфлип · Фронтфлип · Инди Грэб',
+    trickHint: '✨ Бэкфлип · Мисти-флип · Инди Грэб',
+    tagline: 'Быстрые и точные!',
     desc: 'Острый вход в дугу, уверенное торможение и стабильная скорость на жёстком склоне.',
     carve: 92,
     drift: 48,
     brake: 86,
     speed: 90,
+    starsSpeed: 5,
+    starsTurn: 5,
+    starsTricks: 4,
   },
   snowboard: {
     icon: '🏂',
     title: 'Сноуборд Alpine',
+    ribbon: 'Сноуборд',
     short: 'Сноуборд',
     badge: 'Фрирайд и трюки',
     badgeClass: 'alpine-badge-blue',
     trickHint: '✨ Метод · Мисти 540° · Тейл Грэб',
+    tagline: 'Свободный фристайл и трюки!',
     desc: 'Широкие дуги, глубокий дрифт в пухляке и зрелищные флипы с мега-трамплинов.',
     carve: 78,
     drift: 92,
     brake: 76,
     speed: 84,
+    starsSpeed: 4,
+    starsTurn: 4,
+    starsTricks: 5,
   },
   sled: {
     icon: '🛷',
     title: 'Альпийские санки',
+    ribbon: 'Санки',
     short: 'Санки',
     badge: 'Быстрые полозья',
     badgeClass: 'alpine-badge-green',
     trickHint: '✨ Мёртвая петля · Супермен',
+    tagline: 'Молниеносный разгон на полозьях!',
     desc: 'Деревянные санки на стальных полозьях: стремительный разгон и азартный занос хвоста.',
     carve: 62,
     drift: 82,
     brake: 68,
     speed: 94,
+    starsSpeed: 5,
+    starsTurn: 3,
+    starsTricks: 4,
   },
   saucer: {
     icon: '🥏',
     title: 'Новогодняя ледянка',
+    ribbon: 'Ледянка',
     short: 'Ледянка',
     badge: 'Безумный дрифт',
     badgeClass: 'alpine-badge-red',
     trickHint: '✨ Вертолёт-штопор · Руки вверх!',
+    tagline: 'Весёлый вихрь и заносы!',
     desc: 'Сверхскользкий круглый диск: весёлое раскручивание в виражах и лёгкое скольжение по пухляку!',
     carve: 48,
     drift: 98,
     brake: 52,
     speed: 88,
+    starsSpeed: 4,
+    starsTurn: 3,
+    starsTricks: 5,
   },
 };
+
+function toyStarSvg(filled: boolean, tone: 'gold' | 'cyan' = 'gold', size = 24): string {
+  const fill = !filled
+    ? '#d8e9fa'
+    : tone === 'cyan'
+      ? '#38bdf8'
+      : '#fbbf24';
+  const stroke = !filled ? '#9cc2e6' : tone === 'cyan' ? '#0284c7' : '#b45309';
+  const gloss = !filled ? 'none' : 'rgba(255,255,255,0.58)';
+  return `<svg class="toy-star ${filled ? 'is-on' : 'is-off'} tone-${tone}" width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+    <path d="M20 3.5L25 13.8L36.3 15.4L28.1 23.4L30 34.7L20 29.4L10 34.7L11.9 23.4L3.7 15.4L15 13.8Z" fill="${fill}" stroke="${stroke}" stroke-width="2.6" stroke-linejoin="round"/>
+    ${filled ? `<path d="M20 8L22.6 14.2L17.4 15.5Z" fill="${gloss}"/>` : ''}
+  </svg>`;
+}
+
+function renderStarRow(count: number, tone: 'gold' | 'cyan'): string {
+  return Array.from({ length: 5 }, (_, i) => toyStarSvg(i < count, tone, 24)).join('');
+}
+
+const GEAR_ART_SVG: Record<GearType, string> = {
+  ski: `<svg viewBox="0 0 88 88" width="68" height="68" fill="none" aria-hidden="true">
+    <g transform="rotate(-32 44 44)">
+      <rect x="27" y="10" width="12" height="68" rx="6" fill="#38bdf8" stroke="#0369a1" stroke-width="2.5"/>
+      <rect x="49" y="10" width="12" height="68" rx="6" fill="#fbbf24" stroke="#b45309" stroke-width="2.5"/>
+      <rect x="25" y="38" width="16" height="14" rx="3" fill="#1e3a5f"/>
+      <rect x="47" y="38" width="16" height="14" rx="3" fill="#1e3a5f"/>
+    </g>
+  </svg>`,
+  snowboard: `<svg viewBox="0 0 88 88" width="68" height="68" fill="none" aria-hidden="true">
+    <g transform="rotate(-32 44 44)">
+      <rect x="30" y="8" width="28" height="72" rx="14" fill="#ff6b6b" stroke="#9f1239" stroke-width="2.6"/>
+      <rect x="34" y="24" width="20" height="40" rx="8" fill="#ffe066"/>
+      <rect x="33" y="27" width="22" height="10" rx="4" fill="#1d4ed8"/>
+      <rect x="33" y="51" width="22" height="10" rx="4" fill="#1d4ed8"/>
+    </g>
+  </svg>`,
+  sled: `<svg viewBox="0 0 88 88" width="68" height="68" fill="none" aria-hidden="true">
+    <path d="M16 58 H66 C74 58 76 50 71 45" stroke="#64748b" stroke-width="5" stroke-linecap="round"/>
+    <path d="M22 65 H72 C79 65 80 57 76 53" stroke="#94a3b8" stroke-width="4" stroke-linecap="round"/>
+    <rect x="18" y="36" width="46" height="13" rx="5" fill="#d97706" stroke="#78350f" stroke-width="2.6"/>
+    <path d="M26 49 V58 M54 49 V58" stroke="#78350f" stroke-width="4" stroke-linecap="round"/>
+  </svg>`,
+  saucer: `<svg viewBox="0 0 88 88" width="68" height="68" fill="none" aria-hidden="true">
+    <ellipse cx="44" cy="48" rx="32" ry="18" fill="#ef4444" stroke="#991b1b" stroke-width="3"/>
+    <ellipse cx="44" cy="44" rx="22" ry="11" fill="#fde047" stroke="#ffffff" stroke-width="2.5"/>
+    <circle cx="44" cy="44" r="6" fill="#ef4444"/>
+  </svg>`,
+};
+
+const HOLLY_CORNER_SVG = `<svg class="toy-holly" viewBox="0 0 46 46" width="40" height="40" fill="none" aria-hidden="true">
+  <path d="M22 20 C12 10 4 14 7 25 C12 27 17 24 22 20Z" fill="#16a34a" stroke="#14532d" stroke-width="2"/>
+  <path d="M24 20 C34 10 42 15 39 26 C34 28 29 24 24 20Z" fill="#22c55e" stroke="#14532d" stroke-width="2"/>
+  <path d="M23 22 C16 32 20 42 29 39 C31 33 27 27 23 22Z" fill="#15803d" stroke="#14532d" stroke-width="2"/>
+  <circle cx="20" cy="21" r="4.5" fill="#ef4444" stroke="#fff" stroke-width="1.4"/>
+  <circle cx="26" cy="22" r="4.5" fill="#dc2626" stroke="#fff" stroke-width="1.4"/>
+  <circle cx="23" cy="17" r="4.2" fill="#f87171" stroke="#fff" stroke-width="1.4"/>
+</svg>`;
 
 const MEDAL_META: Record<Exclude<Medal, 'none'>, { icon: string; label: string }> = {
   bronze: { icon: '🥉', label: 'Бронза' },
@@ -205,17 +290,6 @@ function renderSettingsPanel(): string {
         <a href="https://globalsasha.github.io/rudolf-alpine-3d/privacy.html" target="_blank" rel="noopener noreferrer">Политика конфиденциальности</a>
         <span>v1.0.0</span>
       </div>
-    </div>`;
-}
-
-function renderRunActions(paused: boolean): string {
-  return `
-    <div class="alpine-modal-actions run-actions">
-      <button type="button" class="alpine-btn alpine-btn-secondary" data-action="open-main-menu">Главное меню</button>
-      <button type="button" class="alpine-btn alpine-btn-secondary" data-action="return-chalet">Вернуться в шале</button>
-      <button type="button" class="alpine-btn alpine-btn-secondary" data-action="open-gear-select">Сменить снаряжение / трассу</button>
-      <button type="button" class="alpine-btn ${paused ? 'alpine-btn-secondary' : 'alpine-btn-primary'}" data-action="retry-run">Проехать ещё раз</button>
-      ${paused ? '<button type="button" class="alpine-btn alpine-btn-primary" data-action="resume-run">Продолжить спуск</button>' : ''}
     </div>`;
 }
 
@@ -518,6 +592,13 @@ export class UIManager {
   private finishStatsEl!: HTMLElement;
 
   private pauseModalEl!: HTMLElement;
+  private pauseMetaEl!: HTMLElement;
+  private finishStarsEl!: HTMLElement;
+  private finishScoreEl!: HTMLElement;
+  private finishStarHintEl!: HTMLElement;
+  private finishRouteDetailsEl!: HTMLDetailsElement;
+  private starChimeTimers: number[] = [];
+  private lastHudProgressPct = 0;
   private toastEl!: HTMLElement;
   private weatherButtons: HTMLButtonElement[] = [];
   private muteButtons: HTMLButtonElement[] = [];
@@ -760,6 +841,10 @@ export class UIManager {
     }
 
     this.progressTimerEl.textContent = formatTime(score.timeSeconds);
+    this.lastHudProgressPct = Math.max(0, Math.min(100, Math.round(rider.progress * 100)));
+    if (this.pauseMetaEl && resolvedName) {
+      this.pauseMetaEl.textContent = `${resolvedName} · ${this.lastHudProgressPct}%`;
+    }
     // Run time stands still while paused or wiped out, so it counts seconds actually ridden.
     if (
       this.shownHint === 'riding' &&
@@ -837,33 +922,62 @@ export class UIManager {
 
   public showFinishModal(result: RunResult, isNewRecord: boolean): void {
     const track = this.trackDefMap.get(result.trackId) ?? TRACK_LIST[0];
-    const medal = getMedal(result.score, getMedalThresholds(track));
-    const stamps = { gold: 'Экспресс-доставка!', silver: 'Подарки доставлены!',
-      bronze: 'Доставлено с приключениями!', none: 'Финиш пройден!' };
+    const th = getMedalThresholds(track);
+    const medal = getMedal(result.score, th);
+    const starCount = medal === 'gold' ? 3 : medal === 'silver' ? 2 : medal === 'bronze' ? 1 : 0;
+    const stamps = {
+      gold: 'УРА! ФИНИШ!',
+      silver: 'ФИНИШ!',
+      bronze: 'ФИНИШ!',
+      none: 'ФИНИШ!',
+    };
     this.finishTitleEl.textContent = stamps[medal];
-    this.finishSubtitleEl.textContent = `${track.name} · ${GEAR_FULL_LABELS[result.gear]}`;
+    this.finishSubtitleEl.textContent = `${track.name} · ${GEAR_META[result.gear].icon} ${GEAR_FULL_LABELS[result.gear]}`;
     this.finishRecordBadgeEl.classList.toggle('alpine-hidden', !isNewRecord);
     this.q('[data-role="finish-route"]').innerHTML = renderRunReplaySvg(track, result.telemetry, result.events);
-    const b = result.breakdown;
-    const points = (n?: number) => n === undefined ? '' : '+' + n.toLocaleString('ru-RU');
-    const rows = [
-      ['Подарки', `${result.giftsCollected}/${result.totalGifts}`, points(b?.gifts)],
-      ['Трюки / рейлы', b ? `${b.tricksCount} / ${b.railsCount}` : '—', points(b?.tricks)],
-      ['Время', formatTime(result.timeSeconds), ''],
-      ['Макс. скорость', Math.round(result.maxSpeedKmh) + ' км/ч', ''],
-      ['Скорость и бонусы', '', points(b?.speed)],
-      [result.wipeouts ? 'Падения' : 'Чистый спуск', result.wipeouts || '', points(b?.cleanBonus)],
-    ];
-    this.finishStatsEl.innerHTML = rows.map(([label, value, score]) =>
-      `<div><span>${label}</span><b>${value}</b><strong>${score}</strong></div>`).join('') +
-      '<div class="delivery-total">Итоговый счёт <output>0</output></div>';
-    const output = this.finishStatsEl.querySelector('output')!;
+    if (this.finishRouteDetailsEl) this.finishRouteDetailsEl.open = false;
+
+    // 3 big glossy 3D holiday stars popping in sequentially!
+    for (const id of this.starChimeTimers) window.clearTimeout(id);
+    this.starChimeTimers.length = 0;
+    this.finishStarsEl.innerHTML = [0, 1, 2]
+      .map((idx) => {
+        const lit = idx < starCount;
+        const size = idx === 1 ? 82 : 68;
+        const cls = `toy-finish-star ${idx === 1 ? 'is-mid' : ''} ${lit ? 'is-lit' : 'is-empty'}`;
+        return `<span class="${cls}" style="--star-delay:${160 + idx * 170}ms">${toyStarSvg(lit, 'gold', size)}</span>`;
+      })
+      .join('');
+    for (let i = 0; i < starCount; i++) {
+      this.starChimeTimers.push(window.setTimeout(() => this.callbacks.onStarChime?.(i), 180 + i * 170));
+    }
+
+    // 3 chunky playful kid-friendly stat badges (zero spreadsheet rows!)
+    const tricksTotal = (result.breakdown?.tricksCount ?? 0) + (result.breakdown?.railsCount ?? 0);
+    this.finishStatsEl.innerHTML = `
+      <div class="toy-stat-card">
+        <span class="toy-stat-ic" aria-hidden="true">🎁</span>
+        <b class="toy-stat-val">${result.giftsCollected}/${result.totalGifts}</b>
+        <span class="toy-stat-lbl">Подарки</span>
+      </div>
+      <div class="toy-stat-card">
+        <span class="toy-stat-ic" aria-hidden="true">⚡</span>
+        <b class="toy-stat-val">${tricksTotal}</b>
+        <span class="toy-stat-lbl">Трюки</span>
+      </div>
+      <div class="toy-stat-card">
+        <span class="toy-stat-ic" aria-hidden="true">⏱</span>
+        <b class="toy-stat-val">${formatTime(result.timeSeconds)}</b>
+        <span class="toy-stat-lbl">Время</span>
+      </div>`;
+
+    const output = this.finishScoreEl;
     cancelAnimationFrame(this.totalFrame);
     const start = performance.now();
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const count = (now: number) => {
-      const t = reduced ? 1 : Math.min(1, Math.max(0, now - start) / 850);
-      output.value = Math.round(result.score * (1 - (1 - t) ** 3)).toLocaleString('ru-RU');
+      const t = reduced ? 1 : Math.min(1, Math.max(0, now - start) / 760);
+      output.textContent = Math.round(result.score * (1 - (1 - t) ** 3)).toLocaleString('ru-RU');
       if (t < 1) this.totalFrame = requestAnimationFrame(count);
     };
     count(start);
@@ -879,16 +993,21 @@ export class UIManager {
     const medal = getMedal(result.score, th);
     const next =
       medal === 'none'
-        ? { name: 'бронзы', score: th.bronze }
+        ? { label: '1-й звезды', score: th.bronze }
         : medal === 'bronze'
-          ? { name: 'серебра', score: th.silver }
+          ? { label: '2-й звезды', score: th.silver }
           : medal === 'silver'
-            ? { name: 'золота', score: th.gold }
+            ? { label: '3-й звезды', score: th.gold }
             : null;
+    if (next) {
+      const diff = Math.max(1, next.score - result.score).toLocaleString('ru-RU');
+      this.finishStarHintEl.textContent = `⭐ Ещё ${diff} до ${next.label}!`;
+    } else {
+      this.finishStarHintEl.textContent = '🏆 Все 3 звезды собраны!';
+    }
     const earned =
-      medal === 'none' ? 'Пока без медали' : `${MEDAL_META[medal].icon} ${MEDAL_META[medal].label}`;
-    const delta = next ? ` · До ${next.name}: ${(next.score - result.score).toLocaleString('ru-RU')}` : '';
-    this.finishMedalEl.textContent = earned + delta;
+      medal === 'none' ? 'Финиш пройден!' : `${MEDAL_META[medal].icon} ${MEDAL_META[medal].label}`;
+    this.finishMedalEl.textContent = earned;
   }
 
   public showTrickPopup(text: string): void {
@@ -948,6 +1067,8 @@ export class UIManager {
 
   public dispose(): void {
     cancelAnimationFrame(this.totalFrame);
+    for (const id of this.starChimeTimers) window.clearTimeout(id);
+    this.starChimeTimers.length = 0;
     this.coverObserver?.disconnect();
     this.touchControls?.dispose();
     this.touchControls = null;
@@ -1225,7 +1346,7 @@ export class UIManager {
             <!-- Step 1: Large Swipeable Astro Bot PS5 Gear Slider -->
             <section class="gs-step-pane gs-gear-step" data-role="gear-step" aria-label="Выбор снаряжения">
               <div class="gs-step-bar">
-                <span class="gs-step-heading">Листай снаряжение и смотри характеристики</span>
+                <span class="gs-step-heading">Выбери снаряжение для спуска</span>
                 <span class="gs-slide-counter" data-role="gear-counter">1 / ${GEAR_ORDER.length}</span>
               </div>
               <div class="gs-slider-shell">
@@ -1235,36 +1356,31 @@ export class UIManager {
                     const m = GEAR_META[g];
                     return `
                       <div class="gs-gear-slide ${g === 'ski' ? 'selected' : ''}" data-gear-slide="${g}" role="button" tabindex="0">
+                        <span class="toy-holly-tl" aria-hidden="true">${HOLLY_CORNER_SVG}</span>
+                        <span class="toy-holly-tr" aria-hidden="true">${HOLLY_CORNER_SVG}</span>
                         <div class="gs-gear-visual">
                           <div class="gs-gear-emblem" aria-hidden="true">
-                            <span class="gs-gear-emblem-icon">${m.icon}</span>
+                            <span class="gs-gear-emblem-art">${GEAR_ART_SVG[g]}</span>
                             <span class="gs-gear-emblem-name">${m.short}</span>
                           </div>
                           <div class="gs-gear-stage-slot" data-gear-stage-slot="${g}"></div>
-                          <span class="gs-stage-hint">↻ Крути 3D-модель</span>
+                          <span class="gs-stage-hint">↻ Крути 3D</span>
                         </div>
                         <div class="gs-gear-details">
-                          <div class="gs-gear-head">
-                            <h3 class="gs-gear-card-title">${m.title}</h3>
-                            <span class="alpine-badge ${m.badgeClass}">${m.badge}</span>
-                          </div>
-                          <p class="gs-gear-card-desc">${m.desc}</p>
-                          <div class="gs-traits-grid">
-                            <div class="gs-trait">
-                              <div class="gs-trait-head"><span>Карвинг</span><span class="gs-trait-val">${m.carve}%</span></div>
-                              <div class="alpine-trait-bar"><div class="alpine-trait-fill" style="width:${m.carve}%"></div></div>
+                          <div class="toy-ribbon toy-ribbon-sm"><span>${m.ribbon}</span></div>
+                          <p class="gs-gear-tagline">${m.tagline}</p>
+                          <div class="toy-star-traits">
+                            <div class="toy-star-row">
+                              <span class="toy-star-label">Скорость</span>
+                              <span class="toy-star-icons" aria-label="Скорость ${m.starsSpeed} из 5">${renderStarRow(m.starsSpeed, 'gold')}</span>
                             </div>
-                            <div class="gs-trait">
-                              <div class="gs-trait-head"><span>Занос</span><span class="gs-trait-val">${m.drift}%</span></div>
-                              <div class="alpine-trait-bar"><div class="alpine-trait-fill" style="width:${m.drift}%"></div></div>
+                            <div class="toy-star-row">
+                              <span class="toy-star-label">Поворот</span>
+                              <span class="toy-star-icons" aria-label="Поворот ${m.starsTurn} из 5">${renderStarRow(m.starsTurn, 'cyan')}</span>
                             </div>
-                            <div class="gs-trait">
-                              <div class="gs-trait-head"><span>Торможение</span><span class="gs-trait-val">${m.brake}%</span></div>
-                              <div class="alpine-trait-bar"><div class="alpine-trait-fill" style="width:${m.brake}%"></div></div>
-                            </div>
-                            <div class="gs-trait">
-                              <div class="gs-trait-head"><span>Скорость</span><span class="gs-trait-val">${m.speed}%</span></div>
-                              <div class="alpine-trait-bar"><div class="alpine-trait-fill" style="width:${m.speed}%"></div></div>
+                            <div class="toy-star-row">
+                              <span class="toy-star-label">Трюки</span>
+                              <span class="toy-star-icons" aria-label="Трюки ${m.starsTricks} из 5">${renderStarRow(m.starsTricks, 'gold')}</span>
                             </div>
                           </div>
                           <div class="gs-gear-trick-pill">${m.trickHint}</div>
@@ -1288,16 +1404,16 @@ export class UIManager {
                 <div class="gs-diff-tabs" role="tablist" aria-label="Сложность трасс">
                   <button type="button" class="gs-diff-tab active" data-diff-filter="all">Все (${TRACK_LIST.length})</button>
                   <button type="button" class="gs-diff-tab" data-diff-filter="Green">
-                    <span class="alpine-diff-dot" style="background:#00c48c;color:#00c48c"></span>Зелёные
+                    <span class="alpine-diff-dot" style="background:#00c48c;color:#00c48c"></span>Лёгкие
                   </button>
                   <button type="button" class="gs-diff-tab" data-diff-filter="Blue">
-                    <span class="alpine-diff-dot" style="background:#0088ff;color:#0088ff"></span>Синие
+                    <span class="alpine-diff-dot" style="background:#0088ff;color:#0088ff"></span>Средние
                   </button>
                   <button type="button" class="gs-diff-tab" data-diff-filter="Red">
-                    <span class="alpine-diff-dot" style="background:#ff4757;color:#ff4757"></span>Красные
+                    <span class="alpine-diff-dot" style="background:#ff4757;color:#ff4757"></span>Сложные
                   </button>
                   <button type="button" class="gs-diff-tab" data-diff-filter="Black">
-                    <span class="alpine-diff-dot" style="background:#9333ea;color:#9333ea"></span>Чёрные ⚡
+                    <span class="alpine-diff-dot" style="background:#9333ea;color:#9333ea"></span>Экстрим ⚡
                   </button>
                 </div>
                 <span class="gs-slide-counter" data-role="slide-counter">1 / ${TRACK_LIST.length}</span>
@@ -1323,43 +1439,63 @@ export class UIManager {
         </div>
       </div>
 
-      <!-- Pause Mini Modal -->
+      <!-- Joyful Snow-Capped Pause Modal -->
       <div class="alpine-modal-backdrop alpine-hidden" data-role="pause-modal">
-        <div class="alpine-modal alpine-modal-sm" role="dialog" aria-label="Пауза">
-          <div class="alpine-modal-header">
-            <div>
-              <div class="alpine-eyebrow">Пауза</div>
-              <h2 class="alpine-modal-title">Спуск приостановлен</h2>
+        <div class="alpine-modal alpine-modal-sm toy-pause-card" role="dialog" aria-label="Пауза">
+          <div class="toy-ribbon toy-pause-ribbon"><span>ПАУЗА</span></div>
+          <button type="button" class="alpine-icon-btn toy-pause-close" data-action="resume-run" aria-label="Продолжить спуск" title="Продолжить спуск (Esc)">✕</button>
+          <div class="toy-pause-meta" data-role="pause-meta">Спуск приостановлен</div>
+          <div class="toy-pause-actions">
+            <button type="button" class="toy-btn toy-btn-green toy-pause-resume" data-action="resume-run">▶ Продолжить</button>
+            <div class="toy-pause-grid">
+              <button type="button" class="toy-btn toy-btn-blue" data-action="retry-run">↻ Ещё раз</button>
+              <button type="button" class="toy-btn toy-btn-blue" data-action="open-gear-select">🎿 Трассы</button>
+              <button type="button" class="toy-btn toy-btn-gold" data-action="return-chalet">🏠 В шале</button>
+              <button type="button" class="toy-btn toy-btn-gold" data-action="open-main-menu">☰ Меню</button>
             </div>
-            <button type="button" class="alpine-icon-btn" data-action="resume-run" aria-label="Продолжить спуск" title="Продолжить спуск (Esc)">✕</button>
           </div>
-          ${renderSettingsPanel()}
-          ${renderRunActions(true)}
+          <div class="toy-pause-utility">
+            <button type="button" class="toy-toggle-chip" data-quick-toggle="musicVolume" aria-pressed="true">
+              <span>🎵 Музыка</span><span class="toy-switch"></span>
+            </button>
+            <button type="button" class="toy-toggle-chip" data-quick-toggle="sfxVolume" aria-pressed="true">
+              <span>🔊 Звуки</span><span class="toy-switch"></span>
+            </button>
+          </div>
+          <details class="toy-pause-settings">
+            <summary class="toy-pause-settings-btn">⚙ Настройки графики и шале</summary>
+            ${renderSettingsPanel()}
+          </details>
         </div>
       </div>
 
       <button class="delivery-skip alpine-hidden" data-role="finish-skip">Пропустить ››</button>
-      <div class="alpine-modal-backdrop alpine-hidden" data-role="finish-modal">
-        <section class="delivery-card" role="dialog" aria-modal="true" aria-label="Отчёт о доставке">
-          <header>
-            <div><h2>Отчёт о доставке</h2><div data-role="finish-subtitle"></div></div>
-            <div class="delivery-stamp"><b data-role="finish-title"></b>
-              <span data-role="finish-record">★ Новый рекорд!</span></div>
-            <button data-action="return-chalet" aria-label="Закрыть и вернуться в шале">×</button>
-          </header>
-          <div class="delivery-body">
+      <div class="alpine-modal-backdrop toy-finish-backdrop alpine-hidden" data-role="finish-modal">
+        <div class="toy-finish-track-pill" data-role="finish-subtitle"></div>
+        <section class="delivery-card toy-finish-plaque" role="dialog" aria-modal="true" aria-label="Итоги спуска">
+          <div class="toy-finish-stars" data-role="finish-stars" aria-label="Заработанные звёзды"></div>
+          <div class="toy-ribbon toy-finish-ribbon"><b data-role="finish-title">ФИНИШ!</b></div>
+          <span class="toy-record-sticker alpine-hidden" data-role="finish-record">★ Новый рекорд!</span>
+          <div class="toy-finish-score-block">
+            <output class="toy-finish-score" data-role="finish-score">0</output>
+            <div class="toy-finish-star-hint" data-role="finish-star-hint"></div>
+            <span class="alpine-hidden" data-role="finish-medal"></span>
+          </div>
+          <div class="toy-finish-stats" data-role="finish-stats"></div>
+          <details class="toy-route-peek" data-role="finish-route-details">
+            <summary>🗺 Показать маршрут спуска</summary>
             <div class="delivery-map">
               <div data-role="finish-route"></div>
               <div class="delivery-key"><span>● Подарки</span><span>★ Трюки</span><span>✕ Падения</span><span>ϟ Пик</span></div>
-              <div data-role="finish-medal"></div>
             </div>
-            <div data-role="finish-stats"></div>
-          </div>
-          <footer>
-            <button data-action="return-chalet">В шале</button>
-            <button data-action="open-gear-select">Снаряжение / трасса</button>
-            <button data-action="retry-run">Ещё раз</button>
-            <button data-action="next-track">Следующая трасса →</button>
+          </details>
+          <footer class="toy-finish-actions">
+            <button type="button" class="toy-btn toy-btn-green toy-finish-next" data-action="next-track">Дальше ▶</button>
+            <div class="toy-finish-sub-actions">
+              <button type="button" class="toy-btn toy-btn-blue toy-finish-retry" data-action="retry-run">↻ Ещё раз</button>
+              <button type="button" class="toy-btn toy-btn-round" data-action="return-chalet" aria-label="В шале" title="В шале">🏠</button>
+              <button type="button" class="toy-btn toy-btn-round" data-action="open-gear-select" aria-label="Выбор трассы и снаряжения" title="Снаряжение и трассы">🎿</button>
+            </div>
           </footer>
         </section>
       </div>
@@ -1460,8 +1596,13 @@ export class UIManager {
     this.finishTitleEl = this.q('[data-role="finish-title"]');
     this.finishSubtitleEl = this.q('[data-role="finish-subtitle"]');
     this.finishStatsEl = this.q('[data-role="finish-stats"]');
+    this.finishStarsEl = this.q('[data-role="finish-stars"]');
+    this.finishScoreEl = this.q('[data-role="finish-score"]');
+    this.finishStarHintEl = this.q('[data-role="finish-star-hint"]');
+    this.finishRouteDetailsEl = this.q<HTMLDetailsElement>('[data-role="finish-route-details"]');
 
     this.pauseModalEl = this.q('[data-role="pause-modal"]');
+    this.pauseMetaEl = this.q('[data-role="pause-meta"]');
     this.toastEl = this.q('[data-role="toast"]');
 
     this.weatherButtons = Array.from(this.root.querySelectorAll<HTMLButtonElement>('[data-weather]'));
@@ -1740,6 +1881,14 @@ export class UIManager {
       input.addEventListener('input', () => apply(false));
       input.addEventListener('change', () => apply(true));
     });
+    all<HTMLButtonElement>('[data-quick-toggle]').forEach((btn) => {
+      const key = btn.dataset.quickToggle as 'musicVolume' | 'sfxVolume';
+      btn.addEventListener('click', () => {
+        const next = this.settings[key] > 0 ? 0 : 1;
+        this.changeSettings({ [key]: next }, true);
+        this.callbacks.onUiClick?.();
+      });
+    });
     this.syncSettingsPanels();
   }
 
@@ -1766,6 +1915,11 @@ export class UIManager {
       });
       this.root.querySelectorAll(`[data-volume-value="${key}"]`).forEach((out) => {
         out.textContent = `${percent}%`;
+      });
+      this.root.querySelectorAll<HTMLButtonElement>(`[data-quick-toggle="${key}"]`).forEach((btn) => {
+        const on = percent > 0;
+        btn.classList.toggle('is-on', on);
+        btn.setAttribute('aria-pressed', String(on));
       });
     }
   }
@@ -1883,12 +2037,17 @@ export class UIManager {
     const hasSave = this.savedSession !== null;
     this.continueBtnEl.disabled = !hasSave;
     this.continueBtnEl.setAttribute('aria-disabled', String(!hasSave));
+    this.continueBtnEl.classList.toggle('alpine-hidden', !hasSave);
     this.continueBtnEl.classList.toggle('ny-btn-primary', hasSave);
     this.continueBtnEl.classList.toggle('ny-btn-glass', !hasSave);
     this.continueBtnEl.classList.toggle('ny-btn-disabled', !hasSave);
 
     this.newGameBtnEl.classList.toggle('ny-btn-primary', !hasSave);
     this.newGameBtnEl.classList.toggle('ny-btn-glass', hasSave);
+    const newTitle = this.newGameBtnEl.querySelector<HTMLElement>('.ny-btn-title');
+    if (newTitle) newTitle.textContent = hasSave ? 'Новая игра' : 'Играть';
+    const newArrow = this.newGameBtnEl.querySelector<HTMLElement>('.ny-btn-arrow');
+    if (newArrow) newArrow.textContent = hasSave ? '＋' : '▶';
 
     if (this.savedSession) {
       const loc = this.savedSession.location === 'yard' ? 'Заснеженный двор' : 'Альпийское шале';
@@ -1991,6 +2150,7 @@ export class UIManager {
   }
 
   private setGearStep(step: 'gear' | 'tracks'): void {
+    if (this.gearStep !== step) this.callbacks.onUiClick?.();
     this.clearSliderScrollTimers();
     this.gearStep = step;
     this.syncGearStepUI(true);
@@ -2037,6 +2197,7 @@ export class UIManager {
   }
 
   private selectGear(gear: GearType, behavior: ScrollBehavior = 'smooth'): void {
+    if (this.selectedGear !== gear) this.callbacks.onUiTick?.();
     this.selectedGear = gear;
     this.gearPreview3D?.setGear(gear);
     this.syncGearSliderChrome();
@@ -2136,16 +2297,22 @@ export class UIManager {
         const def = this.trackDefMap.get(t.id);
         const rec = this.recordProvider?.getBestRecord(t.id, this.selectedGear) ?? null;
         const hasTunnel = (def?.tunnels?.length ?? 0) > 0;
+        const hasLoop = (def?.loops?.length ?? 0) > 0;
         const jumpCount = def?.jumps?.length ?? 0;
+        const giftCount = def?.giftCount ?? 0;
         const thumbSvg = renderTrackThumbSvg(def, t.difficulty, t.defaultWeather);
         const medal = def ? getMedal(bestScore(t.id), getMedalThresholds(def)) : 'none';
-        const medalHtml =
-          medal === 'none'
-            ? ''
-            : `<span class="gs-track-medal" role="img" aria-label="Медаль: ${MEDAL_META[medal].label}" title="${MEDAL_META[medal].label}">${MEDAL_META[medal].icon}</span>`;
-        const recordHtml = rec
-          ? `<span class="gs-track-rec">★ ${rec.bestScore.toLocaleString('ru-RU')}</span>`
-          : '';
+        const starCount = medal === 'gold' ? 3 : medal === 'silver' ? 2 : medal === 'bronze' ? 1 : 0;
+        const starsHtml = `<span class="gs-track-stars" aria-label="Звёзд: ${starCount} из 3">${[0, 1, 2]
+          .map((i) => toyStarSvg(i < starCount, 'gold', 20))
+          .join('')}</span>`;
+        const featureChip = hasLoop
+          ? '<span class="gs-chip gs-chip-loop">🔁 Петля</span>'
+          : hasTunnel
+            ? '<span class="gs-chip gs-chip-tunnel">⛰ Тоннель</span>'
+            : jumpCount > 0
+              ? `<span class="gs-chip">🛫 ${jumpCount} трампл.</span>`
+              : `<span class="gs-chip">${WEATHER_ICONS[t.defaultWeather]} ${WEATHER_LABELS[t.defaultWeather]}</span>`;
 
         return `
           <button type="button" class="gs-track-card ${t.id === this.selectedTrackId ? 'selected' : ''}" data-track-id="${t.id}" data-difficulty="${t.difficulty}">
@@ -2158,23 +2325,20 @@ export class UIManager {
                   ${diff.label}
                 </span>
                 <div class="gs-hero-right-badges">
-                  ${medalHtml}
-                  ${recordHtml}
+                  ${starsHtml}
                 </div>
               </div>
             </div>
             <div class="gs-track-info">
               <div class="gs-track-top">
                 <span class="gs-track-name">${t.name}</span>
+                ${rec ? `<span class="gs-track-best">★ ${rec.bestScore.toLocaleString('ru-RU')}</span>` : ''}
               </div>
-              ${t.inspiration ? `<div class="gs-track-loc">📍 ${t.inspiration}</div>` : ''}
               <p class="gs-track-sub">${t.subtitle}</p>
               <div class="gs-track-metrics">
                 <span class="gs-chip">📏 ${t.length} м</span>
-                <span class="gs-chip">⬇ ${t.verticalDrop} м</span>
-                <span class="gs-chip" aria-label="${WEATHER_LABELS[t.defaultWeather]}">${WEATHER_ICONS[t.defaultWeather]}<span class="gs-chip-detail"> ${WEATHER_LABELS[t.defaultWeather]}</span></span>
-                ${jumpCount > 0 ? `<span class="gs-chip" aria-label="Трамплины: ${jumpCount}">🛫 ${jumpCount}<span class="gs-chip-detail"> трампл.</span></span>` : ''}
-                ${hasTunnel ? '<span class="gs-chip gs-chip-tunnel" aria-label="Тоннель">⛰<span class="gs-chip-detail"> Тоннель</span></span>' : ''}
+                ${featureChip}
+                ${giftCount > 0 ? `<span class="gs-chip">🎁 ${giftCount}</span>` : `<span class="gs-chip">⬇ ${t.verticalDrop} м</span>`}
               </div>
             </div>
           </button>`;
@@ -2209,6 +2373,7 @@ export class UIManager {
   }
 
   private selectTrackInSlider(id: TrackId, behavior: ScrollBehavior = 'smooth'): void {
+    if (this.selectedTrackId !== id) this.callbacks.onUiTick?.();
     this.selectedTrackId = id;
     this.syncSliderChrome();
     this.scrollSelectedCardIntoView(behavior);

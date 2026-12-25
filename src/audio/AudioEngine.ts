@@ -559,16 +559,56 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(720, now);
-    osc.frequency.exponentialRampToValueAtTime(480, now + 0.04);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(640, now);
+    osc.frequency.exponentialRampToValueAtTime(860, now + 0.045);
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.07, now + 0.005);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    gain.gain.linearRampToValueAtTime(0.075, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
     osc.connect(gain);
     gain.connect(this.sfxBus);
     osc.start(now);
-    osc.stop(now + 0.05);
+    osc.stop(now + 0.065);
+  }
+
+  /** Crisp wooden/ice marimba tick for carousel slides and tab switches. */
+  public playUITick(): void {
+    if (!this.ctx || !this.sfxBus || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(920, now);
+    osc.frequency.exponentialRampToValueAtTime(540, now + 0.028);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.045, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
+    osc.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.04);
+  }
+
+  /** Sparkling rising holiday bell chime as each Finish star pops in (starIndex = 0, 1, 2). */
+  public playStarChime(starIndex: number): void {
+    if (!this.ctx || !this.sfxBus || this.muted) return;
+    const now = this.ctx.currentTime;
+    const freqs = [587.33, 783.99, 1046.5]; // D5 -> G5 -> C6 joyous holiday triad
+    const base = freqs[Math.max(0, Math.min(2, starIndex))]!;
+    const partials = starIndex === 2 ? [1, 1.5, 2] : [1, 2];
+    for (const mult of partials) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = mult === 1 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(base * mult, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(mult === 1 ? 0.11 : 0.05, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + (starIndex === 2 ? 0.55 : 0.34));
+      osc.connect(gain);
+      gain.connect(this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 0.58);
+    }
   }
 
   /**

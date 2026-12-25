@@ -291,6 +291,9 @@ export class Game {
         if (persist) saveSettings(this.settings);
         this.ui.setSettings(this.settings);
       },
+      onUiTick: () => this.audio.playUITick(),
+      onUiClick: () => this.audio.playUIClick(),
+      onStarChime: (starIndex: number) => this.audio.playStarChime(starIndex),
     });
     this.applySettings();
     this.ui.setSettings(this.settings);

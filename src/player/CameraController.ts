@@ -484,10 +484,14 @@ export class CameraController {
 
     if (isFinish) {
       this.finishOrbitAngle = Math.min(1, this.finishOrbitAngle + dt / 2.6);
-      const angle = -0.14 + 0.43 * THREE.MathUtils.smoothstep(this.finishOrbitAngle, 0, 1);
+      const ease = THREE.MathUtils.smoothstep(this.finishOrbitAngle, 0, 1);
+      const angle = -0.14 + 0.43 * ease;
       const { x, y, z } = state.position;
-      this.desiredPos.set(x + Math.sin(angle) * 7.6, y + 3.25, z + 2 - Math.cos(angle) * 7.6);
-      this.desiredLookAt.set(x, y + 2.15, z + 2.5);
+      // On widescreen, gently shift the look target right (-X when facing +Z) so live 3D Rudolf
+      // celebrates in full view on the left half while the festive Victory Plaque floats on the right!
+      const sideOffset = this.camera.aspect >= 1.15 ? -1.85 * ease : 0;
+      this.desiredPos.set(x + Math.sin(angle) * 7.8 + sideOffset * 0.45, y + 3.15, z + 2 - Math.cos(angle) * 7.8);
+      this.desiredLookAt.set(x + sideOffset, y + 2.05, z + 2.5);
       dampVec3(this.currentPos, this.posVelocity, this.desiredPos, 0.19, safeDt);
       dampVec3(this.currentLookAt, this.lookVelocity, this.desiredLookAt, 0.16, safeDt);
       if (sampleGroundY) this.currentPos.y = Math.max(this.currentPos.y, sampleGroundY(this.currentPos.x, this.currentPos.z) + 1.25);
