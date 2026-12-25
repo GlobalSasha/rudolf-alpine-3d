@@ -69,6 +69,7 @@ import {
 } from '../gameplay/GameSave';
 import { AudioEngine } from '../audio/AudioEngine';
 import { UIManager } from '../ui/UIManager';
+import { ChessModal } from '../ui/ChessModal';
 
 const FIXED_DT = 1 / 120;
 const WALK_SPEED = 3.4;
@@ -117,6 +118,7 @@ export class Game {
   private readonly nearMiss = new NearMissTracker();
   private readonly audio: AudioEngine;
   private readonly ui: UIManager;
+  private readonly chessModal: ChessModal;
 
   // Active slope state
   private activeTrack: TrackDefinition = TRACKS.sunnegga;
@@ -329,6 +331,23 @@ export class Game {
     this.ui.setWeather('snow');
     this.input.setEnabled(false);
 
+    this.chessModal = new ChessModal(this.uiRoot, {
+      onClose: () => {
+        this.ui.showToast('Возвращаемся в шале');
+      },
+      onMoveSound: (captured, check) => {
+        if (check) this.audio.playClockChime();
+        else if (captured) this.audio.playGiftPickup(2, false);
+        else this.audio.playUITick();
+      },
+      onWinSound: () => {
+        this.audio.playFinish();
+      },
+      onUiClick: () => {
+        this.audio.playUIClick();
+      },
+    });
+
     window.addEventListener('resize', this.handleResize);
     window.visualViewport?.addEventListener('resize', this.handleResize);
     window.addEventListener('orientationchange', this.handleOrientationChange);
@@ -451,6 +470,9 @@ export class Game {
       this.ui.setMode('CHALET');
       if (params.get('sofa') === '1') {
         this.sitOnSofa();
+      } else if (params.get('chess') === '1') {
+        this.walkPos.set(1.35, 3.55, -3.55);
+        this.chessModal.show();
       }
     }
 
@@ -880,14 +902,16 @@ export class Game {
     }
 
     if (this.input.consumeEscape()) {
-      if (this.mode === 'GEAR_SELECT') {
+      if (this.chessModal.isOpen()) {
+        this.chessModal.close();
+      } else if (this.mode === 'GEAR_SELECT') {
         this.closeGearSelect();
       } else if (this.canPause()) {
         this.setPaused(!this.paused);
       }
     }
 
-    if (this.paused) {
+    if (this.paused || this.chessModal.isOpen()) {
       this.updateAudio(dt);
       return;
     }
@@ -1124,10 +1148,14 @@ export class Game {
   }
 
   private handleInteraction(
-    id: 'fireplace' | 'sofa' | 'cocoa' | 'tangerines' | 'door_exit' | 'door_enter' | 'ski_rack' | 'snowballs',
+    id: 'fireplace' | 'sofa' | 'cocoa' | 'tangerines' | 'chess' | 'door_exit' | 'door_enter' | 'ski_rack' | 'snowballs',
   ): void {
     if (this.soundEnabled) this.audio.unlock();
-    if (id === 'fireplace') {
+    if (id === 'chess') {
+      this.audio.playUIClick();
+      this.ui.setInteractionPrompt(null);
+      this.chessModal.show();
+    } else if (id === 'fireplace') {
       this.chaletWorld.stokeFire();
       this.audio.boostFirewood();
       this.rudolf.triggerFirewoodGesture();
@@ -1617,6 +1645,10 @@ export class Game {
   private readonly handleBack = (): 'handled' | 'exit' => {
     const deadline = this.exitDeadline;
     this.exitDeadline = 0;
+    if (this.chessModal.isOpen()) {
+      this.chessModal.close();
+      return 'handled';
+    }
     if (this.ui.handleBackAction()) return 'handled';
 
     if (this.mode === 'GEAR_SELECT') {
@@ -1683,6 +1715,7 @@ export class Game {
 
     this.input.dispose();
     this.audio.dispose();
+    this.chessModal.dispose();
     this.ui.dispose();
     this.rudolf.dispose();
     this.snowTrails.dispose();

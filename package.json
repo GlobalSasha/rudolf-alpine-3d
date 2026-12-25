@@ -18,6 +18,8 @@
   "dependencies": {
     "@capacitor/android": "^7.6.11",
     "@capacitor/core": "^7.6.11",
+    "chess.js": "^1.4.0",
+    "js-chess-engine": "^2.4.6",
     "three": "^0.175.0"
   },
   "devDependencies": {

@@ -421,7 +421,7 @@ export interface RunResult {
 }
 
 export interface InteractablePrompt {
-  id: 'fireplace' | 'sofa' | 'cocoa' | 'tangerines' | 'door_exit' | 'door_enter' | 'ski_rack' | 'snowballs';
+  id: 'fireplace' | 'sofa' | 'cocoa' | 'tangerines' | 'chess' | 'door_exit' | 'door_enter' | 'ski_rack' | 'snowballs';
   label: string;
   keyHint: string;
 }

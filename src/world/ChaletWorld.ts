@@ -252,6 +252,14 @@ export class ChaletWorld {
         zone: 'chalet',
       },
       {
+        id: 'chess',
+        label: 'Сыграть в шахматы с Ёлкиным',
+        keyHint: 'E',
+        position: new THREE.Vector3(1.35, 3.55, -4.55),
+        radius: 2.35,
+        zone: 'chalet',
+      },
+      {
         id: 'door_exit',
         label: 'Выйти во двор',
         keyHint: 'E',
@@ -2401,6 +2409,7 @@ export class ChaletWorld {
 
     for (const item of this.interactables) {
       if (item.zone !== targetZone) continue;
+      if (Math.abs(pos.y - item.position.y) > 1.65) continue;
       const dx = pos.x - item.position.x;
       const dz = pos.z - item.position.z;
       const distSq = dx * dx + dz * dz;
