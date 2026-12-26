@@ -263,6 +263,17 @@ export class DeliveryPlaza extends THREE.Group {
     this.onLanding = undefined;
   }
 
+  /** Ribbon whole again, sleigh empty: ready for the next finish. */
+  reset(): void {
+    this.ribbonTorn = false;
+    this.ribbonTearAge = 0;
+    for (const hinge of this.ribbons) hinge.rotation.set(0, 0, 0);
+    this.confetti.visible = false;
+    this.wraps.count = this.bows.count = this.parcelCount = 0;
+    for (const p of this.parcels) p.landed = false;
+    this.onLanding = undefined;
+  }
+
   trigger(gifts: number, onLanding?: () => void): void {
     this.ribbonTorn = true;
     this.ribbonTearAge = 0;

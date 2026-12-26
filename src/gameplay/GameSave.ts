@@ -11,6 +11,7 @@ export interface SavedSession {
 
 const SAVE_KEY = 'rudolf_alpine_save_v1';
 const SOUND_KEY = 'rudolf_alpine_sound_v1';
+const KIDS_ASSIST_KEY = 'rudolf_alpine_kids_assist_v1';
 
 export function loadSavedSession(): SavedSession | null {
   try {
@@ -78,6 +79,25 @@ export function saveSoundEnabled(enabled: boolean): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
     window.localStorage.setItem(SOUND_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/** «Малыш» mode. Off until switched on, and kept through "Новая игра" like the sound switch. */
+export function loadKidsAssist(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    return window.localStorage.getItem(KIDS_ASSIST_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveKidsAssist(enabled: boolean): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(KIDS_ASSIST_KEY, enabled ? '1' : '0');
   } catch {
     // Ignore storage errors
   }

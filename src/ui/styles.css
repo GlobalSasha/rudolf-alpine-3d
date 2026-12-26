@@ -1151,7 +1151,7 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 }
 
 .alpine-trick-popup.pop {
-  animation: alpineTrickPop 0.32s cubic-bezier(0.22, 1.25, 0.36, 1) forwards;
+  animation: alpineTrickPop 0.24s cubic-bezier(0.22, 1.25, 0.36, 1) forwards;
 }
 
 .alpine-trick-popup.fade-out {
@@ -2743,7 +2743,7 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   min-height: 50px;
 }
 
-.delivery-card.toy-finish-plaque button.toy-finish-next {
+.delivery-card.toy-finish-plaque button.toy-finish-retry {
   width: 100%;
   min-height: 56px;
   font-size: 20px;
@@ -2761,7 +2761,7 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   gap: 10px;
 }
 
-.delivery-card.toy-finish-plaque button.toy-finish-retry {
+.delivery-card.toy-finish-plaque button.toy-finish-next {
   color: #ffffff;
   border: 3px solid #ffffff;
   background: linear-gradient(180deg, #5fd0ff 0%, #0284c7 58%, #0369a1 100%);
@@ -3896,7 +3896,7 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
     padding: 6px 12px 8px;
   }
   .toy-stat-val { font-size: 16px; }
-  .delivery-card.toy-finish-plaque button.toy-finish-next {
+  .delivery-card.toy-finish-plaque button.toy-finish-retry {
     min-height: 48px;
     font-size: 17px;
   }
@@ -3945,7 +3945,7 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   .toy-stat-card .toy-stat-val { font-size: 14px; }
   .toy-route-peek { display: none; }
   .delivery-card.toy-finish-plaque footer.toy-finish-actions { padding: 3px 12px 6px; gap: 5px; }
-  .delivery-card.toy-finish-plaque button.toy-finish-next { min-height: 36px; font-size: 15px; }
+  .delivery-card.toy-finish-plaque button.toy-finish-retry { min-height: 36px; font-size: 15px; }
   .delivery-card.toy-finish-plaque button.toy-btn { min-height: 34px; font-size: 13.5px; }
   .alpine-modal.toy-pause-card {
     width: min(480px, 84vw);
@@ -4477,4 +4477,220 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   .chess-actions { grid-area: actions; grid-template-columns: 1fr 1fr; }
   .chess-actions .chess-btn-exit { grid-column: 1 / -1; }
   .chess-actions .toy-btn { min-height: 36px; font-size: 12.5px; }
+}
+
+/* Northern boost lives inside the speedometer, in the same safe area. */
+.boost-gauge {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  min-width: 144px;
+  padding: 3px 5px;
+  gap: 5px;
+  border-radius: 20px;
+  background: #051224a8;
+  color: #87e9ff;
+  box-shadow: inset 0 0 0 1px #bdeaff26;
+}
+.boost-gauge b, [data-touch-boost] span {
+  font: 900 19px/1 system-ui, sans-serif;
+  transform: skew(-9deg);
+}
+.boost-track {
+  flex: 1;
+  position: relative;
+  height: 7px;
+  border-radius: 8px;
+  background: #8ed3ff30;
+  overflow: hidden;
+}
+.boost-track::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 35%;
+  width: 1.5px;
+  background: #fff9d6b3;
+}
+.boost-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #24caff, #65ffe5 37%, #ffcf52 88%, #fff4bd);
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 110ms linear;
+}
+.boost-gauge :is(kbd,small) {
+  font: 800 10px/1.35 var(--alpine-font);
+  padding: 1px 5px;
+  border-radius: 5px;
+  color: #fff5d8;
+  background: #ffffff20;
+  box-shadow: inset 0 -1px 0 #fff4;
+}
+.boost-gauge small, .boost-gauge.auto kbd, .touch-ui .boost-gauge kbd,
+[data-touch-boost] small, .boost-gauge.burning .boost-track::after { display: none; }
+.boost-gauge.auto small, [data-touch-boost].auto small { display: block; }
+.boost-gauge:is(.ready,.burning) { color: #ffda64; box-shadow: inset 0 0 0 1px #ffda6473; }
+.boost-gauge.burning .boost-fill { background: linear-gradient(90deg,#ff8926,#ffc83f,#fff7ac); }
+.boost-gauge.burning .boost-track { box-shadow: 0 0 9px #ffa92799; }
+@keyframes aurora-breathe { to { box-shadow: 0 0 13px #ffcd5666, inset 0 0 0 1px #ffe3989c; } }
+.boost-gauge.ready:not(.burning), [data-touch-boost].burning {
+  animation: aurora-breathe 950ms ease-in-out infinite alternate;
+}
+.alpine-trick-popup.perfect {
+  color: #ffedac;
+  border-color: #ffdd77;
+  background: linear-gradient(115deg,#293346ef,#603b18f5 54%,#263148f5);
+  box-shadow: inset 0 0 12px #ffd27650, 0 0 24px #ffb52874, 0 6px 16px #08162852;
+  text-shadow: 0 1px 2px #4e2505, 0 0 12px #ffbb57ba;
+}
+
+/* The right thumb moves between jump, brake and boost. Utility keys stay inboard. */
+.alpine-touch.riding .alpine-touch-buttons {
+  display: grid;
+  width: auto;
+  grid-template: 'pause recover boost' 66px '. brake jump' 60px / 60px 74px 74px;
+  gap: 8px;
+  align-items: end;
+  justify-items: center;
+}
+.riding .alpine-touch-btn { width: 100%; height: 100%; padding: 0; background-color: #0c1a30da; }
+.riding [data-touch='jump'] { grid-area: jump; }
+.riding [data-touch='brake'] { grid-area: brake; }
+.riding [data-touch='recover'] { grid-area: recover; }
+.riding [data-touch='pause'] { grid-area: pause; }
+.riding :is([data-touch='pause'],[data-touch='recover']) {
+  font-size: 11px;
+  height: 44px;
+  border-radius: 14px;
+}
+.riding [data-touch-boost] {
+  grid-area: boost;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 66px;
+  border-radius: 50%;
+  font-size: 12px;
+  color: #bfdbeb;
+  border: 2px solid #a9d8f763;
+  opacity: .68;
+  transition: opacity 150ms ease, transform 110ms var(--ease-out);
+}
+[data-touch-boost] span { font-size: 24px; }
+[data-touch-boost] small { font-size: 9px; letter-spacing: .06em; }
+.riding [data-touch-boost]:is(.ready,.burning) {
+  color: #422300;
+  border-color: #fff7c1;
+  background: radial-gradient(circle at 42% 22%,#fffbcb,#ffcd54 55%,#fc9627);
+  box-shadow: inset 0 -3px 0 #ba6110aa, 0 0 13px #ffe792ab, 0 0 0 3px #79f8ff99;
+  opacity: 1;
+}
+.riding [data-touch-boost]:active { transform: scale(.95); }
+.riding [data-touch]:active { background-color: #825524e0; }
+.touch-ui .boost-gauge { min-width: 106px; padding-block: 1px; }
+.touch-ui .boost-gauge b { font-size: 16px; }
+@media (max-width: 560px), (max-height: 420px) {
+  .touch-ui .alpine-speedo-meta { display: none; }
+}
+.touch-ui .alpine-ride-stats { align-items: flex-start; }
+.touch-ui .alpine-combo-badge { background: #222636de; }
+.touch-ui .alpine-duel-pill {
+  max-width: 28vw;
+  white-space: normal;
+  padding: 4px 9px;
+  font-size: 11px;
+  line-height: 1.25;
+}
+@media (max-width: 560px) and (orientation: portrait) {
+  .touch-ui .alpine-duel-pill {
+    position: absolute;
+    top: 174px;
+    left: 0;
+    max-width: calc(100vw - 172px);
+    border-radius: 12px;
+  }
+  .touch-ui .alpine-hazard-pill { top: calc(234px + env(safe-area-inset-top)); }
+  .touch-ui :is(.alpine-trick-popup,.alpine-hint) { top: calc(275px + env(safe-area-inset-top)); }
+}
+@media (max-width: 389px) {
+  .alpine-touch.riding .alpine-touch-buttons {
+    grid-template-columns: 49px 65px 65px;
+    gap: 5px;
+    right: calc(9px + env(safe-area-inset-right));
+  }
+  .riding .alpine-touch-btn { font-size: 11px; }
+  .riding [data-touch='recover'] { font-size: 10px; }
+  .touch-ui .riding .alpine-stick { width: 100px; height: 100px; left: 12px; }
+}
+@media (max-height: 420px) {
+  .alpine-touch.riding .alpine-touch-buttons { grid-template-rows: 60px 52px; }
+  .riding [data-touch-boost] { width: 60px; }
+  .touch-ui .alpine-speedo { padding: 5px 9px; gap: 3px; }
+  .touch-ui [data-role="ride-hud"]:not(.alpine-hidden) ~ .alpine-hint { max-width: 48vw; }
+  .touch-ui .alpine-ride-bottom { max-width: 38vw; }
+}
+
+.kids-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 15px;
+  border: 1px solid #85b4d9;
+  background: #f3faff;
+  color: #15375b;
+  font: 800 14px/1.2 var(--alpine-font);
+  text-align: left;
+  cursor: pointer;
+}
+.kids-toggle small { display: block; font-size: 11px; font-weight: 600; margin-top: 3px; color: #425f7b; }
+.kids-toggle i {
+  width: 40px;
+  height: 23px;
+  flex: none;
+  border-radius: 14px;
+  background: #71879e;
+  padding: 3px;
+  transition: background-color 150ms ease;
+}
+.kids-toggle i::after {
+  content: '';
+  display: block;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 3px #001c434d;
+  transition: transform 180ms var(--ease-out);
+}
+.kids-toggle.active { background: #d7fff2; border-color: #54d4bd; }
+.kids-toggle.active i { background: #00846e; }
+.kids-toggle.active i::after { transform: translateX(17px); }
+.kids-toggle:focus-visible { outline: 3px solid #ffbd46; outline-offset: 2px; }
+.kids-toggle:focus-visible i, .kids-toggle:focus-visible i::after { transition: none; }
+.gs-pane .kids-toggle { align-self: center; width: min(440px, 100%); }
+.near-medal {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid #e79c22;
+  border-radius: 14px;
+  color: #743606;
+  background: linear-gradient(105deg, #ffdb80, #fff2bd 52%, #ffdc84);
+  font: 800 14px/1.3 var(--alpine-font);
+  text-align: center;
+}
+@media (max-width: 480px), (max-height: 520px) {
+  .kids-toggle { padding: 6px 8px; gap: 5px; font-size: 13px; }
+  .kids-toggle small { font-size: 10px; }
+  .near-medal { padding: 5px 8px; font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .boost-gauge.ready, [data-touch-boost].burning, .alpine-trick-popup.pop { animation: none !important; }
+  .boost-fill, .riding [data-touch-boost], .alpine-trick-popup, .kids-toggle i, .kids-toggle i::after {
+    transition: none;
+  }
 }

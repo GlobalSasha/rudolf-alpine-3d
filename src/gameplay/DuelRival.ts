@@ -29,6 +29,10 @@ const GEAR_PROFILE: Record<
   saucer: { cruiseSpeed: 22.4, maxSpeed: 30.8, carveAgility: 4.5, trickChance: 0.78 },
 };
 
+const DUEL_BOOST_SPEED = 3.5;
+const DUEL_BOOST_SECONDS = 1.8;
+const DUEL_BOOST_PAUSE = 8;
+
 export interface DuelSimState {
   gear: GearType;
   position: Vec3;
@@ -61,6 +65,9 @@ export interface DuelSimState {
   stumbleTimer: number;
   stumbleCooldown: number;
   jumpBoostCooldown: number;
+  /** Seconds of Грумм's own Northern Boost left, and seconds before he can light the next one */
+  boostTimer: number;
+  boostCooldown: number;
   seenJumpIndices: Set<number>;
   collectedGiftIds: Set<string>;
 }
@@ -119,6 +126,8 @@ export function createDuelRivalState(
     stumbleTimer: 0,
     stumbleCooldown: 6.0 + rng() * 5.0,
     jumpBoostCooldown: 0,
+    boostTimer: 0,
+    boostCooldown: 5,
     seenJumpIndices: new Set<number>(),
     collectedGiftIds: new Set<string>(),
   };
@@ -135,7 +144,8 @@ export function stepDuelRival(
   track: TrackDefinition,
   surface: SurfaceSampler,
   gifts: readonly GiftItem[],
-  rudolf: Pick<RiderState, 'position' | 'speed' | 'progress' | 'finished' | 'wipeoutCount' | 'mode'>,
+  rudolf: Pick<RiderState, 'position' | 'speed' | 'progress' | 'finished' | 'wipeoutCount' | 'mode'>
+    & Partial<Pick<RiderState, 'boostActive'>>,
   rng: () => number = Math.random,
 ): { justFinished: boolean; justLandedTrick: boolean; justCollectedGift: boolean } {
   const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
@@ -205,8 +215,17 @@ export function stepDuelRival(
   if (state.stumbleTimer > 0) {
     desiredSpeed *= 0.68;
   }
+  // Answers the player's Northern Boost, or a long trail, with a short burst of his own.
+  state.boostTimer = Math.max(0, state.boostTimer - safeDt);
+  state.boostCooldown = Math.max(0, state.boostCooldown - safeDt);
+  if (state.boostCooldown <= 0 && gapToRudolf > (rudolf.boostActive ? 2 : 30)) {
+    state.boostTimer = DUEL_BOOST_SECONDS;
+    state.boostCooldown = DUEL_BOOST_PAUSE;
+  }
+  const burst = state.boostTimer > 0 ? DUEL_BOOST_SPEED : 0;
+  desiredSpeed += burst;
   const minFloor = gapToRudolf < -16 ? Math.max(7.5, state.smoothedPlayerSpeed * 0.72) : 9.8;
-  desiredSpeed = Math.max(minFloor, Math.min(profile.maxSpeed * 1.04, desiredSpeed));
+  desiredSpeed = Math.max(minFloor, Math.min(profile.maxSpeed * 1.04 + burst, desiredSpeed));
 
   const accelRate = state.speed < 8 ? 5.2 : 2.8;
   state.speed += (desiredSpeed - state.speed) * Math.min(1, safeDt * accelRate);

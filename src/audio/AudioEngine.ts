@@ -343,6 +343,16 @@ export class AudioEngine {
     });
   }
 
+  /** Alpine bell for a perfect landing; each one in a row rings a pentatonic step higher, eight steps at most. */
+  public playPerfectStomp(streak: number): void {
+    const hz = giftNoteHz(clamp(Math.floor(streak), 1, 8) - 1);
+    // Partials of a struck bell: the upper ones are not harmonic and die away first.
+    this.townNote(hz, hz, 0, 1.1, 0.15);
+    this.townNote(hz * 2.76, hz * 2.76, 0, 0.45, 0.05);
+    this.townNote(hz * 5.4, hz * 5.4, 0, 0.16, 0.025);
+    this.townNote(hz * 1.5, hz * 1.5, 0.07, 0.8, 0.07);
+  }
+
   private townNote(hz: number, target: number, delay: number, duration: number, level: number): void {
     if (!this.ctx || !this.sfxBus || this.muted) return;
     const start = this.ctx.currentTime + delay;

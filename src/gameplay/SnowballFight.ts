@@ -91,6 +91,14 @@ class SnowPuffs {
       0, 0.15, 0, 0.34, 0.085, 0.4);
   }
 
+  clear(): void {
+    this.life.fill(0);
+    this.alive = 0;
+    this.m.makeScale(0, 0, 0);
+    for (let i = 0; i < this.capacity; i++) this.mesh.setMatrixAt(i, this.m);
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
   update(dt: number): void {
     if (this.alive === 0) return;
     const { pos, vel, life, m } = this;
@@ -427,6 +435,18 @@ export class SlopeGrinchAmbush {
       result = e;
     }
     return result;
+  }
+
+  /** Every station armed again, no snowballs left in the air. */
+  reset(): void {
+    for (const st of this.stations) {
+      st.state = 0;
+      st.throwsLeft = st.phase = st.laugh = 0;
+      st.released = false;
+    }
+    for (const b of this.balls) freeBall(b);
+    this.pendingDodges = 0;
+    this.puffs.clear();
   }
 
   /** Lob a snowball at the spot slightly ahead on Rudolf's current path (fair, readable arc). */

@@ -128,6 +128,9 @@ export class CameraController {
   private lastStompSeq = 0;
   private lastLandingSeq = 0;
   private lastFeatureSeq = 0;
+  private boostLens = 0;
+  private shakePhase = 0;
+  private perfectPunch = 0;
   /** 1 right after a turbo gate, fades within a second or so */
   private surge = 0;
   private motionScale = 1;
@@ -204,6 +207,7 @@ export class CameraController {
     this.currentLookAt.set(lookAt.x, lookAt.y, lookAt.z);
     this.lookVelocity.set(0, 0, 0);
     this.shotAir = this.shotRail = this.lastStompSeq = this.lastLandingSeq = this.lastFeatureSeq = this.surge = 0;
+    this.boostLens = this.shakePhase = this.perfectPunch = 0;
     this.fovSpring.value = fov;
     this.fovSpring.velocity = 0;
     this.bankSpring.value = 0;
@@ -467,6 +471,7 @@ export class CameraController {
     const landing = state.lastLanding;
     if (landing && landing.seq !== this.lastLandingSeq) {
       this.lastLandingSeq = landing.seq;
+      if (landing.perfect) this.perfectPunch = .12;
       const force = clamp((landing.impact - 1.5) / 8.5, 0, 1) * this.motionScale;
       this.thumpSpring.velocity -= 1.2 + 9 * force;
       this.pinchSpring.velocity -= 130 * force;
@@ -482,6 +487,9 @@ export class CameraController {
     if (state.inLoop) this.surge = Math.max(this.surge, state.loopBoosted ? 1 : 0.6);
     this.surge = Math.max(0, this.surge - safeDt / 1.2);
 
+    const boosting = state.boostActive && !isWipeout && !isFinish;
+    this.boostLens = THREE.MathUtils.damp(this.boostLens, boosting ? 1 : 0, boosting ? 18 : 6, safeDt);
+    const widen = 7 * this.boostLens * this.motionScale;
     if (isFinish) {
       this.finishOrbitAngle = Math.min(1, this.finishOrbitAngle + dt / 2.6);
       const ease = THREE.MathUtils.smoothstep(this.finishOrbitAngle, 0, 1);
@@ -497,7 +505,7 @@ export class CameraController {
       if (sampleGroundY) this.currentPos.y = Math.max(this.currentPos.y, sampleGroundY(this.currentPos.x, this.currentPos.z) + 1.25);
       dampScalar(this.fovSpring, 58, 0.4, safeDt);
       dampScalar(this.bankSpring, 0, 0.3, safeDt);
-      this.applyCameraTransform(0);
+      this.applyCameraTransform(0, 0, 0, widen);
       return;
     }
 
@@ -634,7 +642,15 @@ export class CameraController {
     const targetBank = isWipeout ? 0 : clamp(-state.edgeAngle * 0.11 * (0.4 + speedRatio * 0.6), -0.085, 0.085);
     const bank = dampScalar(this.bankSpring, targetBank, 0.18, safeDt);
 
-    this.applyCameraTransform(bank, thump, pinch);
+    // Keep speed feedback out of the tracking springs so the chase target stays steady.
+    this.shakePhase += safeDt * 81;
+    const punch = Math.sin(Math.PI * this.perfectPunch / .12) * this.motionScale;
+    this.perfectPunch = Math.max(0, this.perfectPunch - safeDt);
+    this.applyCameraTransform(bank, thump - 0.055 * punch, pinch - 1.65 * punch, widen);
+    if (this.motionScale === 1 && this.boostLens > .001) {
+      this.camera.position.x += .009 * this.boostLens * Math.sin(this.shakePhase);
+      this.camera.position.y += .012 * this.boostLens * Math.sin(this.shakePhase * 1.37);
+    }
   }
 
   /**
@@ -726,11 +742,11 @@ export class CameraController {
     pos.z = clamp(pos.z, b.minZ, b.maxZ);
   }
 
-  private applyCameraTransform(bankRadians: number, dip = 0, pinch = 0): void {
+  private applyCameraTransform(bankRadians: number, dip = 0, pinch = 0, widen = 0): void {
     this.camera.position.copy(this.currentPos);
     this.camera.position.y += dip;
 
-    const fov = fitFov(this.fovSpring.value + pinch, this.camera.aspect);
+    const fov = fitFov(this.fovSpring.value + pinch, this.camera.aspect) + widen;
     if (Math.abs(this.camera.fov - fov) > 0.01) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();

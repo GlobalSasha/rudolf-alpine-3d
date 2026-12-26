@@ -2,7 +2,7 @@ import type { GameMode, InteractablePrompt } from '../core/Contracts';
 import { isTouchDevice } from '../core/Device';
 import { stickToAxes, type InputManager, type TouchButton } from '../core/Input';
 
-type TouchInput = Pick<InputManager, 'setTouchAxes' | 'setTouchButton' | 'resetTouch'>;
+type TouchInput = Pick<InputManager, 'setTouchAxes' | 'setTouchButton' | 'setTouchBoost' | 'resetTouch'>;
 
 const BUTTON_LABELS: Record<TouchButton, string> = {
   interact: 'Действие',
@@ -19,6 +19,7 @@ export class TouchControls {
   private readonly stickEl: HTMLElement;
   private readonly knobEl: HTMLElement;
   private readonly buttons = new Map<TouchButton, HTMLButtonElement>();
+  private readonly boost: HTMLButtonElement;
   private readonly coarse = window.matchMedia('(pointer: coarse)');
   private touch = false;
 
@@ -35,6 +36,9 @@ export class TouchControls {
     this.rootEl.innerHTML = `
       <div class="alpine-stick" aria-label="Стик движения"><span class="alpine-stick-knob"></span></div>
       <div class="alpine-touch-buttons">
+        <button type="button" class="alpine-touch-btn alpine-hidden" data-touch-boost aria-label="Турбо">
+          <span aria-hidden="true">ϟ</span>Турбо<small>АВТО</small>
+        </button>
         ${(Object.keys(BUTTON_LABELS) as TouchButton[])
           .map(
             (b) =>
@@ -52,9 +56,10 @@ export class TouchControls {
     this.rootEl.addEventListener('gesturestart', blockGesture, { passive: false });
     this.rootEl.addEventListener('gesturechange', blockGesture, { passive: false });
     this.bindStick();
-    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((el) => {
-      const button = el.dataset.touch as TouchButton;
-      this.buttons.set(button, el);
+    this.boost = this.rootEl.querySelector<HTMLButtonElement>('[data-touch-boost]')!;
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-touch], [data-touch-boost]').forEach((el) => {
+      const button = el.dataset.touch as TouchButton | undefined;
+      if (button) this.buttons.set(button, el);
       const suppressGhostClick = (e: Event) => {
         e.preventDefault();
         e.stopPropagation();
@@ -69,9 +74,13 @@ export class TouchControls {
         } catch {
           // iOS WebKit may throw InvalidStateError during rapid multi-touch; release still fires via pointerup/cancel
         }
-        this.input.setTouchButton(button, true);
+        if (button) this.input.setTouchButton(button, true);
+        else this.input.setTouchBoost(true);
       });
-      const release = () => this.input.setTouchButton(button, false);
+      const release = () => {
+        if (button) this.input.setTouchButton(button, false);
+        else this.input.setTouchBoost(false);
+      };
       el.addEventListener('pointerup', release);
       el.addEventListener('pointercancel', release);
       el.addEventListener('lostpointercapture', release);
@@ -87,6 +96,12 @@ export class TouchControls {
     this.started = started;
     this.prompt = prompt;
     this.render();
+  }
+
+  public setBoost(ready: boolean, active: boolean, auto: boolean): void {
+    this.boost.classList.toggle('ready', ready);
+    this.boost.classList.toggle('burning', active);
+    this.boost.classList.toggle('auto', auto);
   }
 
   public dispose(): void {
@@ -124,6 +139,9 @@ export class TouchControls {
     this.lastKey = key;
 
     this.rootEl.classList.toggle('alpine-hidden', !visible);
+    this.rootEl.classList.toggle('riding', riding);
+    this.boost.classList.toggle('alpine-hidden', !visible || !riding);
+    if (!visible || !riding) this.input.setTouchBoost(false);
     for (const [button, el] of this.buttons) {
       const show = shown.includes(button);
       el.classList.toggle('alpine-hidden', !show);

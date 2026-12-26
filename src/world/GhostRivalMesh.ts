@@ -1,0 +1,200 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { GhostPose } from '../gameplay/GhostSystem';
+import { StarPool } from '../render/BoostEffects';
+
+/** Bake the coat, fur, twin skis and branching antlers into a single draw. */
+function silhouette() {
+  const parts: THREE.BufferGeometry[] = [];
+  function add(g: THREE.BufferGeometry, color: number) {
+    const tint = new THREE.Color(color);
+    const rgb = new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3);
+    for (let i = 0; i < rgb.count; i++) rgb.setXYZ(i, tint.r, tint.g, tint.b);
+    parts.push(g.setAttribute('color', rgb));
+  }
+  const honey = 0xffae24,
+    snow = 0xfff1a2,
+    teal = 0x008998,
+    cyan = 0x39faff;
+  function oval(x: number, y: number, z: number, w: number, h: number, d: number, color: number, tilt = 0) {
+    add(new THREE.SphereGeometry(1, 16, 10).scale(w, h, d).rotateZ(tilt).translate(x, y, z), color);
+  }
+  for (const s of [-1, 1]) {
+    const branch = (points: number[][], width: number, color: number) => {
+      const curve = new THREE.CatmullRomCurve3(points.map(([x, y, z]) => new THREE.Vector3(s * x, y, z)));
+      add(new THREE.TubeGeometry(curve, 12, width, 7), color);
+      const tip = curve.getPoint(1);
+      oval(tip.x, tip.y, tip.z, width, width, width, color);
+    };
+    oval(0.2 * s, 0.085, 0, 0.108, 0.053, 1.03, teal);
+    oval(0.2 * s, 0.122, 0, 0.095, 0.03, 1.02, snow);
+    branch(
+      [
+        [0.2, 0.11, 0.73],
+        [0.2, 0.13, 0.94],
+        [0.2, 0.22, 1.09],
+      ],
+      0.063,
+      honey,
+    );
+    oval(0.2 * s, 0.24, 0.055, 0.14, 0.17, 0.24, teal);
+    oval(0.19 * s, 0.44, 0.03, 0.13, 0.24, 0.14, honey);
+    oval(0.42 * s, 0.87, 0, 0.126, 0.31, 0.14, honey, 0.68 * s);
+    oval(0.61 * s, 0.65, 0.06, 0.135, 0.14, 0.15, cyan);
+    oval(0.36 * s, 1.64, 0.08, 0.105, 0.224, 0.098, honey, -1.02 * s);
+    oval(0.37 * s, 1.64, 0.03, 0.063, 0.17, 0.07, snow, -1.02 * s);
+    branch(
+      [
+        [0.15, 1.74, 0.07],
+        [0.29, 1.98, 0.02],
+        [0.57, 2.1, 0],
+        [0.7, 2.33, 0.03],
+      ],
+      0.049,
+      honey,
+    );
+    branch(
+      [
+        [0.31, 1.99, 0.02],
+        [0.35, 2.16, 0.03],
+        [0.32, 2.31, 0.08],
+      ],
+      0.037,
+      snow,
+    );
+    branch(
+      [
+        [0.54, 2.09, 0],
+        [0.56, 2.23, 0],
+        [0.53, 2.43, 0.04],
+      ],
+      0.036,
+      snow,
+    );
+    oval(s * 0.147, 1.57, 0.393, 0.04, 0.063, 0.032, 0x093649);
+  }
+  oval(0, 0.84, 0, 0.39, 0.472, 0.32, teal);
+  oval(0, 0.55, 0, 0.398, 0.098, 0.328, snow);
+  oval(0, 1.22, 0.04, 0.363, 0.118, 0.316, cyan);
+  oval(-0.18, 1.025, -0.32, 0.081, 0.237, 0.045, cyan, -0.43);
+  oval(0, 1.56, 0.106, 0.363, 0.354, 0.334, honey);
+  oval(0, 1.45, 0.36, 0.25, 0.159, 0.178, snow);
+  oval(0, 1.49, 0.532, 0.108, 0.097, 0.083, 0xff6827);
+  const geometry = mergeGeometries(parts);
+  for (const g of parts) g.dispose();
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.48,
+    fog: false,
+    vertexColors: true,
+    uniforms: { time: { value: 0 }, opacity: { value: 0.48 } },
+    vertexShader: `
+      varying vec3 tint;
+      varying float rim, height;
+      void main(){
+        vec4 p = modelViewMatrix * vec4(position,1.);
+        rim = pow(1.-clamp(dot(normalize(normalMatrix*normal),normalize(-p.xyz)),0.,1.),2.);
+        height = position.y;
+        tint = color;
+        gl_Position = projectionMatrix * p;
+      }`,
+    fragmentShader: `
+      uniform float time, opacity;
+      varying vec3 tint;
+      varying float rim, height;
+      void main(){
+        float shine = pow(.5+.5*cos(height*7.-time*3.),12.);
+        vec3 edge = mix(vec3(.1,1.,1.),vec3(1.,.8,.22),smoothstep(.6,1.9,height));
+        gl_FragColor = vec4(tint*(.8+.38*shine)+edge*(rim*1.9+.11*shine),opacity+.38*rim);
+        #include <colorspace_fragment>
+      }`,
+  });
+  return new THREE.Mesh(geometry, material);
+}
+
+export class GhostRivalMesh {
+  readonly root = new THREE.Group();
+  private readonly body = silhouette();
+  private readonly stars = new StarPool(16);
+  private readonly canvas = document.createElement('canvas');
+  private readonly map = new THREE.CanvasTexture(this.canvas);
+  private readonly badge = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: this.map,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+    }),
+  );
+  private label = '';
+  private emission = 0;
+
+  constructor() {
+    this.canvas.width = 384;
+    this.canvas.height = 96;
+    this.map.colorSpace = THREE.SRGBColorSpace;
+    this.badge.scale.set(1.48, 0.37, 1);
+    this.root.add(this.body, this.badge, this.stars.mesh);
+    this.root.traverse((obj) => {
+      obj.userData.__excludeAO = true;
+    });
+    this.reset();
+  }
+
+  private paintLabel(label: string): void {
+    this.label = label;
+    const c = this.canvas.getContext('2d')!;
+    c.clearRect(0, 0, 384, 96);
+    c.beginPath();
+    c.roundRect(3, 3, 378, 90, 45);
+    c.fillStyle = '#082a40';
+    c.fill();
+    c.lineWidth = 5;
+    c.strokeStyle = '#ffdc85';
+    c.stroke();
+    c.textAlign = 'center';
+    c.fillStyle = '#74f6ff';
+    c.font = 'bold 53px sans-serif';
+    c.fillText('✦', 53, 67);
+    c.fillStyle = '#fff2c3';
+    c.fillText(label, 215, 66, 270);
+    this.map.needsUpdate = true;
+  }
+
+  update(dt: number, pose: GhostPose | null): void {
+    if (!pose) {
+      this.reset();
+      return;
+    }
+    this.root.visible = true;
+    if (pose.label !== this.label) this.paintLabel(pose.label);
+    this.body.material.uniforms.time.value += dt;
+    this.body.position.copy(pose);
+    this.body.rotation.set(pose.inAir ? -0.14 : 0.12, pose.yaw, 0, 'YXZ');
+    this.badge.position.set(pose.x, pose.y + 2.78, pose.z);
+    this.emission += dt * 38;
+    while (this.emission >= 1) {
+      this.emission--;
+      const x = Math.random() - 0.5;
+      this.stars.emit(pose, x * 0.8, x, Math.random() * 1.8, -1.5, 0.4, 0.18 + Math.random() * 0.22);
+    }
+    this.stars.update(dt);
+  }
+
+  reset(): void {
+    this.root.visible = false;
+    this.emission = 0;
+    this.stars.reset();
+  }
+
+  dispose(): void {
+    this.root.removeFromParent();
+    this.stars.dispose();
+    this.body.geometry.dispose();
+    this.body.material.dispose();
+    this.badge.material.dispose();
+    this.map.dispose();
+  }
+}

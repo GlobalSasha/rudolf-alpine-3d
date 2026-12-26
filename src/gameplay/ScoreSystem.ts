@@ -1,4 +1,6 @@
 import type { GearType, GiftItem, RunResult, RunTelemetryPoint, RunTelemetryEvent, RunTelemetryEventKind, TrackId } from '../core/Contracts';
+import { TRACKS } from '../data/tracks';
+import { getMedalThresholds, getNearMissMedal } from './Medals';
 
 export interface TrackBestRecord {
   bestScore: number;
@@ -106,8 +108,8 @@ export class ScoreSystem {
   }
 
   // Check the peak every frame. Thin the whole route evenly on long runs.
-  public recordTelemetry(progress: number, lateral: number, speedKmh: number): void {
-    const point = { progress: Math.max(0, Math.min(1, progress)),
+  public recordTelemetry(progress: number, lateral: number, speedKmh: number, y?: number, inAir?: boolean): void {
+    const point: RunTelemetryPoint = { t: this.timeSeconds, y, inAir, progress: Math.max(0, Math.min(1, progress)),
       lateral: Math.max(-1.5, Math.min(1.5, lateral)), speedKmh: Math.max(0, speedKmh) };
     if (!this.peak || point.speedKmh > this.peak.speedKmh) this.peak = point;
     this.maxSpeedKmh = Math.max(this.maxSpeedKmh, point.speedKmh);
@@ -235,6 +237,7 @@ export class ScoreSystem {
       const { progress, lateral } = this.peak;
       events.push({ progress, lateral, kind: 'peak' });
     }
+    const score = this.score + cleanBonus;
     const result: RunResult = {
       telemetry: this.telemetry.slice(),
       events,
@@ -245,7 +248,8 @@ export class ScoreSystem {
       },
       trackId: this.trackId,
       gear: this.gear,
-      score: this.score + cleanBonus,
+      score,
+      nearMissMedal: getNearMissMedal(score, getMedalThresholds(TRACKS[this.trackId])),
       giftsCollected: this.giftsCollected,
       totalGifts: this.totalGifts,
       timeSeconds: Math.round(this.timeSeconds * 100) / 100,

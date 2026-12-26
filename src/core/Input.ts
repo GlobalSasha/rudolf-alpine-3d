@@ -78,6 +78,7 @@ export class InputManager {
   private touchX = 0;
   private touchZ = 0;
   private readonly touchDown = new Set<TouchButton>();
+  private touchBoost = false;
   private recoverQueued = false;
   private escapeQueued = false;
   private muteQueued = false;
@@ -202,6 +203,7 @@ export class InputManager {
         flipPressed: false,
         grabHeld: false,
         recoverPressed: false,
+        boost: false,
       };
     }
 
@@ -217,11 +219,8 @@ export class InputManager {
       this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown') || this.touchDown.has('brake')
         ? 1
         : 0;
-    const grabHeld =
-      this.touchDown.has('jump') ||
-      this.keysDown.has('Space') ||
-      this.keysDown.has('ShiftLeft') ||
-      this.keysDown.has('ShiftRight');
+    const shift = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
+    const grabHeld = this.touchDown.has('jump') || this.keysDown.has('Space') || shift;
 
     return {
       steer,
@@ -231,6 +230,7 @@ export class InputManager {
       flipPressed: this.consumeFlip(),
       grabHeld,
       recoverPressed: this.consumeRecover(),
+      boost: shift || this.touchBoost,
     };
   }
 
@@ -305,11 +305,17 @@ export class InputManager {
     else if (button === 'recover') this.recoverQueued = true;
   }
 
+  /** Northern Boost button: true on press, false on release. */
+  public setTouchBoost(active: boolean): void {
+    this.touchBoost = active && this.enabled;
+  }
+
   /** Releases held touch state; presses already queued still reach the game. */
   public resetTouch(): void {
     this.touchX = 0;
     this.touchZ = 0;
     this.touchDown.clear();
+    this.touchBoost = false;
   }
 
   private queueJump(nowMs: number): void {

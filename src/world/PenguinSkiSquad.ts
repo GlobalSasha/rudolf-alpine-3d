@@ -234,6 +234,16 @@ export class PenguinSkiSquad {
     return this.members.map((m) => ({ x: m.x, y: m.y, z: m.z }));
   }
 
+  /** Hides the squad and picks a new meeting point for the next run. */
+  public reset(): void {
+    this.phase = 'waiting';
+    this.group.visible = false;
+    this.squadTimer = this.bumpCooldown = 0;
+    this.everBumped = false;
+    this.departSide = this.rng() < 0.5 ? -1 : 1;
+    this.triggerZ = this.pickTriggerZ(this.rng);
+  }
+
   /** Force an immediate spawn near a given z (optionally switching mode for QA/testing). */
   public forceSpawnAt(z: number, rider?: RiderState, overrideMode?: PenguinEncounterMode): void {
     if (overrideMode && (overrideMode !== this.mode || this.activeCount < 4)) {

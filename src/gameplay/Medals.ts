@@ -31,6 +31,23 @@ export function getMedal(score: number, th: MedalThresholds): Medal {
   return 'none';
 }
 
+/** The next medal when the score is at most 15% of its threshold short, otherwise null. */
+export function getNearMissMedal(
+  score: number,
+  th: MedalThresholds,
+): { medal: Exclude<Medal, 'none'>; deficit: number } | null {
+  const medal = nextMedal(getMedal(score, th));
+  if (!medal) return null;
+  const deficit = th[medal] - score;
+  // In whole hundredths, so that a score exactly 15% short is not lost to rounding.
+  return deficit > 0 && deficit * 100 <= th[medal] * 15 ? { medal, deficit } : null;
+}
+
+export function nextMedal(current: Medal): Exclude<Medal, 'none'> | null {
+  if (current === 'gold') return null;
+  return current === 'silver' ? 'gold' : current === 'bronze' ? 'silver' : 'bronze';
+}
+
 /** 1/2/3 trophies per bronze/silver/gold track, at most 3 × track count. */
 export function countTrophies(best: (id: TrackId) => number): number {
   return TRACK_LIST.reduce(

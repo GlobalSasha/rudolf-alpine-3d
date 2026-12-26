@@ -54,6 +54,7 @@ export interface UICallbacks {
   onResumeRun?: () => void;
   /** `persist` is false while a slider is still being dragged. */
   onSettingsChange?: (patch: Partial<GameSettings>, persist: boolean) => void;
+  onSetKidsAssist?: (enabled: boolean) => void;
   onUiTick?: () => void;
   onUiClick?: () => void;
   onStarChime?: (starIndex: number) => void;
@@ -329,6 +330,12 @@ const CHALET_TRACK_LABELS = Object.fromEntries(
   Object.entries(CHALET_TRACKS).map(([id, t]) => [id, t.title]),
 ) as Record<GameSettings['chaletTrack'], string>;
 /** Shared by the Main Menu and Pause; both copies are bound and synced together. */
+const kidsToggle = `
+  <button type="button" class="kids-toggle" data-kids-assist aria-pressed="false">
+    <span>Режим „Малыш“<small>Автоподруливание, авто-ускорение и без падений</small></span>
+    <i aria-hidden="true"></i>
+  </button>`;
+
 function renderSettingsPanel(): string {
   const segment = (attr: string, labels: Record<string, string>) =>
     Object.entries(labels)
@@ -345,6 +352,7 @@ function renderSettingsPanel(): string {
     </label>`;
   return `
     <div class="alpine-settings">
+      ${kidsToggle}
       <div class="alpine-setting-group">
         <span class="alpine-setting-label">Графика</span>
         <div class="ny-sound-segment" role="group" aria-label="Качество графики">${segment('data-quality', QUALITY_LABELS)}</div>
@@ -387,8 +395,8 @@ const HINT_COPY: Record<HintContext, { keyboard: string; touch: string }> = {
     touch: 'Тропинка с фонарями ведёт к лыжам. Кнопки — действие и снежок.',
   },
   riding: {
-    keyboard: 'A/D — поворот, W — разгон, S — тормоз, Пробел — прыжок, Esc — пауза.',
-    touch: 'Стик — поворот, вверх — разгон. Кнопки — прыжок и тормоз.',
+    keyboard: 'A/D — поворот, W — разгон, S — тормоз, Shift — ускорение, Пробел — прыжок, Esc — пауза.',
+    touch: 'Стик — поворот, вверх — разгон. Кнопки — прыжок, тормоз и турбо.',
   },
 };
 
@@ -448,6 +456,7 @@ export class UIManager {
   private paused = false;
   private savedSession: SavedSession | null = null;
   private settings: GameSettings = { ...DEFAULT_SETTINGS };
+  private kidsAssist = false;
   private touchControls: TouchControls | null = null;
   private activePrompt: InteractablePrompt | null = null;
   private shownHint: HintContext | null = null;
@@ -501,6 +510,9 @@ export class UIManager {
   private surfaceTagEl!: HTMLElement;
   private alertBannerEl!: HTMLElement;
   private hazardPillEl!: HTMLElement;
+  private boostEl!: HTMLElement;
+  private boostFillEl!: HTMLElement;
+  private boostDuration = 0;
   private trickPopupEl!: HTMLElement;
   private calloutEl!: HTMLElement;
   private speedLinesEl!: HTMLCanvasElement;
@@ -622,6 +634,26 @@ export class UIManager {
   public setSettings(s: GameSettings): void {
     this.settings = { ...s };
     this.syncSettingsPanels();
+  }
+
+  /** Marks every `[data-kids-assist]` toggle. A click on one should go to `callbacks.onSetKidsAssist`. */
+  public setKidsAssist(enabled: boolean): void {
+    this.kidsAssist = enabled;
+    this.boostEl.classList.toggle('auto', enabled);
+    this.touchControls?.setBoost(this.boostEl.classList.contains('ready'), this.boostEl.classList.contains('burning'), enabled);
+    this.root.querySelectorAll('[data-kids-assist]').forEach((btn) => {
+      btn.classList.toggle('active', enabled);
+      btn.setAttribute('aria-pressed', String(enabled));
+    });
+  }
+
+  public isKidsAssist(): boolean {
+    return this.kidsAssist;
+  }
+
+  /** The gear wizard can be open over a paused run, which the game itself still sees as paused. */
+  public isGearSelectOpen(): boolean {
+    return this.currentMode === 'GEAR_SELECT';
   }
 
   public handleBackAction(): boolean {
@@ -781,6 +813,20 @@ export class UIManager {
     activeTrack?: TrackDefinition,
     duel?: DuelLiveSnapshot | null,
   ): void {
+    const ready = rider.boostCharge >= .35;
+    const burning = rider.boostActive;
+    // Duration depends on the charge actually spent. The physics clock pauses in the air.
+    this.boostDuration = burning ? Math.max(this.boostDuration, rider.boostTimer) : 0;
+    const charge = burning ? rider.boostTimer / (this.boostDuration || 1) : rider.boostCharge;
+    const percent = Math.round(Math.max(0, Math.min(1, charge)) * 100);
+    if (this.boostEl.getAttribute('aria-valuenow') !== String(percent)) {
+      this.boostFillEl.style.transform = `scaleX(${percent / 100})`;
+      this.boostEl.setAttribute('aria-valuenow', String(percent));
+    }
+    this.boostEl.classList.toggle('ready', ready);
+    this.boostEl.classList.toggle('burning', burning);
+    this.touchControls?.setBoost(ready, burning, this.kidsAssist);
+
     const kmh = Math.round(rider.speed * 3.6);
     this.speedNumEl.textContent = String(kmh);
     this.gearTagEl.textContent = GEAR_SHORT_LABELS[rider.gear] ?? 'Лыжи';
@@ -925,6 +971,14 @@ export class UIManager {
     const track = this.trackDefMap.get(result.trackId) ?? TRACK_LIST[0];
     const th = getMedalThresholds(track);
     const medal = getMedal(result.score, th);
+    const miss = result.nearMissMedal;
+    const banner = this.q('[data-role="near-medal"]');
+    banner.classList.toggle('alpine-hidden', !miss);
+    if (miss) {
+      const name = { bronze: 'Бронзы', silver: 'Серебра', gold: 'Золота' }[miss.medal];
+      const points = plural(miss.deficit, 'очка', 'очков', 'очков');
+      banner.textContent = `Почти получилось! До ${name} не хватило ${miss.deficit.toLocaleString('ru-RU')} ${points}`;
+    }
     const duel = result.duel;
     const isDuel = Boolean(duel);
     const starCount = isDuel
@@ -988,6 +1042,7 @@ export class UIManager {
           : duel.winner === 'grinch'
             ? `Грумм опередил тебя на ${diffSec} с — возьми реванш!`
             : 'Финишировали одновременно!';
+      this.finishStarHintEl.classList.remove('alpine-hidden');
       this.finishStarHintEl.textContent = timeSummary;
       this.finishMedalEl.classList.add('alpine-hidden');
       this.finishStatsEl.classList.add('alpine-hidden');
@@ -1028,11 +1083,11 @@ export class UIManager {
           ${row('💨', 'Скорость', `${rSpeed} км/ч`, `${gSpeed} км/ч`, rSpeed > gSpeed, gSpeed > rSpeed)}
           ${row('⚡', 'Трюки', String(tricksTotal), String(duel.tricksCount), tricksTotal > duel.tricksCount, duel.tricksCount > tricksTotal)}
         </div>`;
-      this.finishRetryBtnEl.textContent = '↻ Реванш!';
+      this.finishRetryBtnEl.innerHTML = '↻ Реванш!' + keyHint('R');
     } else {
       this.finishStatsEl.classList.remove('alpine-hidden');
       this.finishDuelCompareEl.classList.add('alpine-hidden');
-      this.finishRetryBtnEl.textContent = '↻ Ещё раз';
+      this.finishRetryBtnEl.innerHTML = '↻ Ещё раз' + keyHint('R');
       // 3 chunky playful kid-friendly stat badges (zero spreadsheet rows!)
       this.finishStatsEl.innerHTML = `
         <div class="toy-stat-card">
@@ -1080,6 +1135,7 @@ export class UIManager {
           : medal === 'silver'
             ? { label: '3-й звезды', score: th.gold }
             : null;
+    this.finishStarHintEl.classList.toggle('alpine-hidden', Boolean(result.nearMissMedal));
     if (next) {
       const diff = Math.max(1, next.score - result.score).toLocaleString('ru-RU');
       this.finishStarHintEl.textContent = `⭐ Ещё ${diff} до ${next.label}!`;
@@ -1091,7 +1147,22 @@ export class UIManager {
     this.finishMedalEl.textContent = earned;
   }
 
-  public showTrickPopup(text: string): void {
+  public clearRideCallouts(): void {
+    if (this.trickTimeout !== null) window.clearTimeout(this.trickTimeout);
+    this.trickTimeout = null;
+    this.trickPopupEl.className = 'alpine-trick-popup alpine-hidden';
+    this.trickPopupEl.textContent = '';
+    this.calloutEl.className = 'alpine-callout';
+    this.calloutEl.textContent = '';
+    this.boostDuration = 0;
+  }
+
+  public showPerfectStomp(streak: number): void {
+    this.showTrickPopup(`ИДЕАЛЬНЫЙ СТОМП${streak >= 2 ? ' ×' + streak : ''}!`, true);
+  }
+
+  public showTrickPopup(text: string, perfect = false): void {
+    this.trickPopupEl.classList.toggle('perfect', perfect);
     // The first successful move replaces the riding tutorial in the same HUD area.
     if (this.shownHint === 'riding') this.closeHint();
     this.trickPopupEl.textContent = text;
@@ -1379,6 +1450,10 @@ export class UIManager {
             <span class="alpine-speedo-num" data-role="speed-num">0</span>
             <span class="alpine-speedo-unit">км/ч</span>
           </div>
+          <div class="boost-gauge" data-role="boost" role="meter" aria-label="Северное ускорение" aria-valuemin="0" aria-valuemax="100">
+            <b aria-hidden="true">ϟ</b><div class="boost-track"><div class="boost-fill"></div></div>
+            <kbd>Shift</kbd><small>АВТО</small>
+          </div>
           <div class="alpine-speedo-meta">
             <span data-role="gear-tag">Лыжи</span>
             <span class="alpine-surface-tag packed" data-role="surface-tag">Укатанный снег</span>
@@ -1388,7 +1463,7 @@ export class UIManager {
         <div class="alpine-ride-bottom">
           <div class="alpine-alert-banner alpine-hidden" data-role="alert-banner"></div>
           <div class="alpine-ride-hints">
-            A/D — карвинг · W — стойка · S — тормоз · Пробел — прыжок · 2× Пробел — сальто · A/D в воздухе — 360° · Пробел в воздухе — грэб · [R] На трассу · [Esc] Пауза
+            A/D — карвинг · W — стойка · S — тормоз · Shift — ускорение · Пробел — прыжок · 2× Пробел — сальто · A/D в воздухе — 360° · Пробел в воздухе — грэб · [R] На трассу · [Esc] Пауза
           </div>
         </div>
       </div>
@@ -1438,6 +1513,7 @@ export class UIManager {
                 }).join('')}
               </div>
             </div>
+            ${kidsToggle}
           </section>
 
           <section class="gs-pane alpine-hidden" data-pane="gear" aria-label="Снаряжение">
@@ -1602,9 +1678,10 @@ export class UIManager {
             </div>
           </details>
           <footer class="toy-finish-actions">
-            <button type="button" class="toy-btn toy-btn-green toy-finish-next" data-action="next-track">Дальше ▶</button>
+            <div class="near-medal alpine-hidden" data-role="near-medal"></div>
+            <button type="button" class="toy-btn toy-btn-green toy-finish-retry" data-action="retry-run">↻ Ещё раз${keyHint('R')}</button>
             <div class="toy-finish-sub-actions">
-              <button type="button" class="toy-btn toy-btn-blue toy-finish-retry" data-action="retry-run">↻ Ещё раз</button>
+              <button type="button" class="toy-btn toy-btn-blue toy-finish-next" data-action="next-track">Дальше ▶</button>
               <button type="button" class="toy-btn toy-btn-round" data-action="return-chalet" aria-label="В шале" title="В шале">🏠</button>
               <button type="button" class="toy-btn toy-btn-round" data-action="open-gear-select" aria-label="Выбор трассы и снаряжения" title="Снаряжение и трассы">🎿</button>
             </div>
@@ -1658,6 +1735,8 @@ export class UIManager {
     this.surfaceTagEl = this.q('[data-role="surface-tag"]');
     this.alertBannerEl = this.q('[data-role="alert-banner"]');
     this.hazardPillEl = this.q('[data-role="hazard-pill"]');
+    this.boostEl = this.q('[data-role="boost"]');
+    this.boostFillEl = this.q('.boost-fill');
     this.trickPopupEl = this.q('[data-role="trick-popup"]');
     this.calloutEl = this.q('[data-role="callout"]');
     this.speedLinesEl = this.q<HTMLCanvasElement>('[data-role="speed-lines"]');
@@ -2012,6 +2091,9 @@ export class UIManager {
   };
 
   private bindSettingsPanels(): void {
+    this.root.querySelectorAll('[data-kids-assist]').forEach(btn => {
+      btn.addEventListener('click', () => this.callbacks.onSetKidsAssist?.(!this.isKidsAssist()));
+    });
     const all = <T extends HTMLElement>(selector: string) =>
       Array.from(this.root.querySelectorAll<T>(selector));
 

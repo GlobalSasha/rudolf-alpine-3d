@@ -141,6 +141,7 @@ class AlpineGTAOPass extends GTAOPass {
   }
 
   private shouldExcludeFromAO(obj: THREE.Object3D): boolean {
+    if (obj.userData.__excludeAO === true) return true;
     if (obj instanceof THREE.Sprite || obj instanceof THREE.Points || obj instanceof THREE.Line) {
       return true;
     }

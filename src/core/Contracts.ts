@@ -199,6 +199,8 @@ export interface RiderInput {
   grabHeld?: boolean;
   /** True on manual recovery press (R) */
   recoverPressed: boolean;
+  /** True while the Northern Boost key (Shift) or touch button is held */
+  boost?: boolean;
 }
 
 export interface UpcomingHazard {
@@ -236,6 +238,10 @@ export interface LandingEvent {
   stomp: boolean;
   /** Onto a snowpark rail rather than the snow */
   rail: boolean;
+  /** Clean touchdown on snow after at least 0.45 s of air: speed kick, boost charge and chime */
+  perfect?: boolean;
+  /** Perfect landings in a row, this one included */
+  stompStreak?: number;
   x: number;
   y: number;
   z: number;
@@ -329,6 +335,16 @@ export interface RiderState {
   /** Seconds of fall protection left after a quick get-up */
   protectTimer: number;
   quickUpSeq: number;         // increments on each quick get-up
+
+  /** Northern Boost: charge 0..1, seconds left (the clock waits in the air), and whether it is burning */
+  boostCharge: number;
+  boostTimer: number;
+  boostActive: boolean;
+  stompStreak: number;        // perfect landings in a row, 0 after a wipeout or a sloppy one
+  lastStompPerfect: boolean;  // whether `lastLanding` was perfect, false again after a wipeout
+  /** «Малыш» mode: no wipeouts, a pull towards the piste centre and automatic boosts */
+  kidsAssist: boolean;
+
   /** Latest gate passed or obstacle hit / cleared */
   lastFeature: TrackFeatureEvent | null;
 
@@ -363,6 +379,10 @@ export interface RunTelemetryPoint {
   progress: number;
   lateral: number;
   speedKmh: number;
+  /** Run time, seconds */
+  t?: number;
+  y?: number;
+  inAir?: boolean;
 }
 export type RunTelemetryEventKind = 'gift' | 'trick' | 'rail' | 'wipeout' | 'peak';
 export interface RunTelemetryEvent {
@@ -412,6 +432,8 @@ export interface RunResult {
   breakdown?: RunScoreBreakdown;
   runMode?: RunMode;
   duel?: DuelRivalResult;
+  /** The next medal when the score fell at most 15% short of it */
+  nearMissMedal?: { medal: 'bronze' | 'silver' | 'gold'; deficit: number } | null;
   trackId: TrackId;
   gear: GearType;
   score: number;

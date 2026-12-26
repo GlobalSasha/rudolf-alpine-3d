@@ -30,6 +30,21 @@ const KNEE_RATE = 18;
 const KNEE_DAMPING = 0.55;
 const KNEE_KICK = KNEE_RATE / 0.446;
 const TURBO_BOOST = 6;
+/** Northern Boost: charge that lights it, speed it adds, how hard it pushes, and the speed it never pushes past */
+const BOOST_MIN_CHARGE = 0.35;
+const BOOST_AUTO_CHARGE = 0.92;
+const BOOST_GAIN = 7.5;
+const BOOST_RATE = 14;
+const BOOST_SPEED_CAP = 38;
+const BOOST_CHARGE = { trick: 0.32, stomp: 0.22, rail: 0.24 };
+/** Air time of a perfect stomp, the speed it gives and how fast a big-air one is handed over */
+const PERFECT_AIR_TIME = 0.45;
+const PERFECT_KICK = 3;
+const PERFECT_KICK_RATE = 30;
+/** Share of the piste half-width where kids assist starts to pull back */
+const KIDS_LANE = 0.72;
+/** Seconds without moving 2 m along the slope before a child stuck out there is put back on the piste */
+const KIDS_RESCUE = 4;
 const TWO_PI = Math.PI * 2;
 const BACKFLIP_RATE = 7.4;
 const SKI_FLIP_RATE = 7.6;
@@ -63,6 +78,13 @@ interface RiderClock {
   carveSide: number;
   /** m/s still to be handed back after a carve exit or stomp */
   pump: number;
+  /** m/s of a big-air perfect stomp still to be handed over */
+  kick: number;
+  /** Speed the burning Northern Boost holds */
+  boostTarget: number;
+  /** Kids assist: where along the slope the rider last made way, and how long ago */
+  strayZ: number;
+  strayTime: number;
   landingSeq: number;
   getUp: boolean;
   featureSeq: number;
@@ -259,9 +281,18 @@ export function createInitialRiderState(gear: GearType, surface: SurfaceSampler)
     flipAngle: 0, flipKind: 'none', flipCount: 0, inTunnel: isInTunnel(surface, 0),
     lastTrickText: null, lastTrickBonus: 0, trickSeq: 0, stompBoost: 0, upcomingHazard: null,
     protectTimer: 0, quickUpSeq: 0, lastFeature: null,
+    boostCharge: 0, boostTimer: 0, boostActive: false, stompStreak: 0, lastStompPerfect: false, kidsAssist: false,
     lastImpact: null, fenceStretch: null,
     maxSpeedReached: 0, finished: false,
   };
+}
+
+export function addBoostCharge(r: RiderState, delta: number): void {
+  r.boostCharge = clamp(r.boostCharge + delta, 0, 1);
+}
+
+export function setKidsAssist(r: RiderState, enabled: boolean): void {
+  r.kidsAssist = enabled;
 }
 
 function lookAhead(surface: SurfaceSampler, z: number): RiderState['upcomingHazard'] {
@@ -312,6 +343,10 @@ function changeMode(rider: RiderState, mode: RiderState['mode']) {
   rider.flipKind = 'none';
   rider.flipCount = 0;
   if (mode === 'wipeout') rider.wipeoutCount++;
+  if (mode === 'wipeout' || mode === 'recover') {
+    rider.boostActive = rider.lastStompPerfect = false;
+    rider.boostTimer = rider.stompStreak = 0;
+  }
   if (mode === 'recover') {
     rider.lastImpact = null;
     rider.fenceStretch = null;
@@ -760,7 +795,7 @@ function land(r: RiderState, s: SurfaceSample, clock: RiderClock, rail = false) 
   // Clean landings absorb high vertical impacts cleanly; only extreme flat slams (>= 12 m/s) crash.
   const impactLimit = alignment < 0.55 ? 11.7 : 10.8;
   const failed = badSpin || badFlip || impact > impactLimit || badAngle || (impact > 9.4 && alignment > 1.05);
-  if (failed && !r.protectedLanding && r.protectTimer <= 0) {
+  if (failed && !r.protectedLanding && r.protectTimer <= 0 && !r.kidsAssist) {
     changeMode(r, 'wipeout');
     r.compression = 1;
     return false;
@@ -771,13 +806,32 @@ function land(r: RiderState, s: SurfaceSample, clock: RiderClock, rail = false) 
     const clean = !failed && alignment < 0.45 && pitchErr < 0.5 && Math.abs(spin - halfSpins * Math.PI) < 0.5;
     if (!failed) awardTrick(r, halfSpins, landedFlips);
     const stomp = clean && r.airborneTime >= STOMP_AIR_TIME;
+    // Hops off rails, penguins and guided launches neither build a stomp streak nor break it.
+    const ownAir = !rail && !r.protectedLanding && r.airborneTime >= PERFECT_AIR_TIME;
+    const perfect = clean && ownAir;
+    if (ownAir) r.stompStreak = perfect ? r.stompStreak + 1 : 0;
+    r.lastStompPerfect = perfect;
+    if (perfect) addBoostCharge(r, BOOST_CHARGE.stomp);
     if (r.trickSeq !== tricks) {
-      r.stompBoost = clean ? 2.5 + 2 * Math.min(1, r.lastTrickBonus / 1500) : 0;
+      if (clean) addBoostCharge(r, BOOST_CHARGE.trick);
+      // A trick has a kick of its own, so the stomp only sets the least it can be.
+      const kick = 2.5 + 2 * Math.min(1, r.lastTrickBonus / 1500);
+      r.stompBoost = clean ? Math.max(perfect ? PERFECT_KICK : 0, kick) : 0;
       r.velocity = add(along, travel, r.stompBoost);
+    } else if (perfect) {
+      const kick = clamp(BOOST_SPEED_CAP - length(along), 0, PERFECT_KICK);
+      // Out of big air it comes over a tenth of a second, while the knees are still sinking.
+      if (stomp) {
+        clock.kick = kick;
+        clock.pump += Math.min(1.6, 0.8 * r.airborneTime);
+      } else r.velocity = add(along, travel, kick);
     } else if (stomp) {
       clock.pump += Math.min(1.6, 0.8 * r.airborneTime);
     }
-    r.lastLanding = { seq: ++clock.landingSeq, impact, airTime: r.airborneTime, stomp, rail, ...r.position };
+    r.lastLanding = {
+      seq: ++clock.landingSeq, impact, airTime: r.airborneTime, stomp, rail,
+      perfect, stompStreak: r.stompStreak, ...r.position,
+    };
     changeMode(r, 'ground');
     r.compression = clamp(impact / 9 + alignment * 0.32, 0.1, 1);
     clock.kneeSpeed += r.compression * KNEE_KICK;
@@ -799,6 +853,7 @@ function megaPop(r: RiderState, s: SurfaceSample, surface: SurfaceSampler) {
 
 /** Fall protection: slide off a trunk or net towards the piste instead of crashing. */
 function glanceOff(r: RiderState, normal: Vec3, centerX: number) {
+  const before = length(r.velocity);
   const into = Math.min(0, dot(r.velocity, normal));
   r.velocity = add(r.velocity, normal, 1.5 - into);
   // Push toward piste centre on edges; for a dead-centre trunk keep sliding consistently past one side.
@@ -806,6 +861,39 @@ function glanceOff(r: RiderState, normal: Vec3, centerX: number) {
     ? Math.sign(centerX - r.position.x)
     : (Math.sign(r.velocity.x) || Math.sign(normal.x) || 1);
   r.velocity.x += 2 * side;
+  // Only the short get-up shield may push the rider clear. Kids assist lasts, so leaning on a trunk must not add speed.
+  if (r.protectTimer <= 0) r.velocity = scale(r.velocity, Math.min(1, Math.max(before, 4) / length(r.velocity)));
+}
+
+/** Northern Boost: lights on demand, or by itself for kids, and burns down only while on the snow. */
+function burnBoost(r: RiderState, held: boolean, clock: RiderClock) {
+  if (r.boostActive) {
+    if (r.mode !== 'air') r.boostTimer = Math.max(0, r.boostTimer - STEP);
+    r.boostActive = r.boostTimer > 0;
+    return;
+  }
+  const auto = r.kidsAssist && r.boostCharge >= BOOST_AUTO_CHARGE && r.mode === 'ground';
+  if (!auto && !(held && r.boostCharge >= BOOST_MIN_CHARGE)) return;
+  r.boostActive = true;
+  r.boostTimer = 1.6 + r.boostCharge * 1.1;
+  r.boostCharge = 0;
+  clock.boostTarget = Math.min(BOOST_SPEED_CAP, r.speed + BOOST_GAIN);
+}
+
+/** Leans the player's steering towards the piste centre: a little under boost, firmly for a child near the edge. */
+function assistSteer(r: RiderState, surface: SurfaceSampler, s: SurfaceSample, steer: number) {
+  const straying = r.kidsAssist && r.distanceToCenter > s.trackHalfWidth * KIDS_LANE;
+  if (!r.boostActive && !straying) return steer;
+  // Judged half a second ahead, which follows the bends and does not weave.
+  const { x, z } = add(r.position, r.velocity, 0.5);
+  const off = clamp((surface.sampleSurface(x, z).centerX - x) / s.trackHalfWidth, -1, 1);
+  if (straying) {
+    const side = Math.sign(s.centerX - r.position.x);
+    // Steering alone does nothing for a child who has nearly stopped in the deep snow.
+    if (side * r.velocity.x < 4) r.velocity.x += side * 5 * STEP;
+    if (side * steer < 0) steer *= 0.4;
+  }
+  return clamp(steer + off * (straying ? 0.9 : 0.35), -1, 1);
 }
 
 function touchFeature(r: RiderState, f: TrackFeature, lateral: number, s: SurfaceSample, clock: RiderClock) {
@@ -846,7 +934,9 @@ function touchFeature(r: RiderState, f: TrackFeature, lateral: number, s: Surfac
       else report(200, 'ПРЫЖОК ЧЕРЕЗ ЛЁД! +200', true);
     } else if (lateral <= f.radius + RADIUS) {
       report(0, snowman ? 'СНЕГОВИК ВДРЕБЕЗГИ!' : null);
-      if (snowman || r.protectTimer > 0) {
+      if (r.boostActive) {
+        r.velocity = scale(r.velocity, 0.95);
+      } else if (snowman || r.protectTimer > 0 || r.kidsAssist) {
         r.velocity = scale(r.velocity, 0.72);
         r.compression = 0.9;
       } else {
@@ -931,6 +1021,7 @@ function rideRail(r: RiderState, surface: SurfaceSampler, clock: RiderClock, ste
     r.lastTrickBonus = Math.round(r.grindDistance * 1.5) * 10 + (clock.jump ? 40 : 100);
     r.lastTrickText = r.grindTrickName + ' +' + r.lastTrickBonus + '!';
     r.trickSeq++;
+    addBoostCharge(r, BOOST_CHARGE.rail);
     r.stompBoost = 0;
     if (clock.jump) r.jumpSeq++;
     clock.jumpBuffer = 0;
@@ -1062,7 +1153,7 @@ function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather
   clock.squat = 0;
   const loop = surface.getLoops?.()[0];
   if (loop && r.mode !== 'wipeout' && r.mode !== 'recover' && rideTown(r, surface, clock, loop)) {
-    clock.jumpBuffer = clock.pump = r.carveFlow = 0;
+    clock.jumpBuffer = clock.pump = clock.kick = r.carveFlow = 0;
     return;
   }
   if (r.mode === 'wipeout') {
@@ -1076,7 +1167,7 @@ function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather
   }
   r.modeTimer += STEP;
   if (r.mode === 'recover' || r.mode === 'wipeout') {
-    clock.jumpBuffer = clock.pump = r.carveFlow = 0;
+    clock.jumpBuffer = clock.pump = clock.kick = r.carveFlow = 0;
     advanceReset(r, surface);
     return;
   }
@@ -1091,8 +1182,19 @@ function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather
     return;
   }
 
+  if (r.kidsAssist) {
+    if (r.distanceToCenter < s.trackHalfWidth * KIDS_LANE || Math.abs(from.z - clock.strayZ) > 2) {
+      clock.strayZ = from.z;
+      clock.strayTime = 0;
+    } else if ((clock.strayTime += STEP) > KIDS_RESCUE) {
+      clock.strayTime = 0;
+      beginRecovery(r, surface, false);
+      return;
+    }
+  }
+  burnBoost(r, input.boost ?? false, clock);
   const gear = GEAR_CONFIG[r.gear];
-  const steer = clamp(input.steer, -1, 1);
+  const steer = assistSteer(r, surface, s, clamp(input.steer, -1, 1));
   r.brake = smooth(r.brake, clamp(input.brake, 0, 1), 0.1);
   r.tuck = smooth(r.tuck, clamp(input.tuck, 0, 1) * (1 - r.brake), 0.18);
   r.edgeAngle = smooth(r.edgeAngle, steer * gear.maxEdge, steer * r.edgeAngle < 0 ? gear.switchTime : gear.edgeTime);
@@ -1115,8 +1217,12 @@ function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather
       groundMotion(r, s, weather.wind, load, steer);
       carve(r, s.snowType, steer, clock);
       const push = Math.min(clock.pump, PUMP_RATE * STEP);
+      const kick = Math.min(clock.kick, PERFECT_KICK_RATE * STEP);
       clock.pump -= push;
-      r.velocity = add(r.velocity, unit(r.velocity, r.heading), push);
+      clock.kick -= kick;
+      const thrust = r.boostActive
+        ? clamp(clock.boostTarget - length(r.velocity), 0, BOOST_RATE * STEP) * (1 - r.brake) : 0;
+      r.velocity = add(r.velocity, unit(r.velocity, r.heading), push + kick + thrust);
       // Dips and landing slopes press the rider into a squat.
       clock.squat = clamp((load / G - 1) * 0.25, 0, 0.4);
     }
@@ -1187,19 +1293,22 @@ function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather
     const snow = surface.sampleSurface(position.x, position.z);
     r.position.y = Math.max(position.y, snow.height);
     updateSurface(r, snow);
-    const shielded = r.protectTimer > 0;
+    // At speed under boost a brush with a trunk only knocks the rider aside, a square hit still counts.
+    const brushed = r.boostActive && -dot(r.velocity, normal) < 0.45 * impactSpeed;
+    const shielded = r.protectTimer > 0 || r.kidsAssist || brushed;
     // A shielded rider may lean on a trunk for many ticks; report only real knocks.
     if (!shielded || dot(r.velocity, normal) < -2) r.lastImpact = {
       seq: ++clock.impactSeq, kind: obs.kind, obstacleId: obs.id, x: obs.x, y: obs.y, z: obs.z,
       dirX, dirZ, speed: impactSpeed,
     };
     if (shielded) {
+      if (r.kidsAssist && dot(r.velocity, normal) < -2) r.velocity = scale(r.velocity, 0.8);
       glanceOff(r, normal, snow.centerX);
     } else {
       r.velocity = scale(normal, Math.min(2.4, impactSpeed * 0.12));
       changeMode(r, 'wipeout');
     }
-  } else if (net && r.protectTimer > 0) {
+  } else if (net && (r.protectTimer > 0 || r.kidsAssist)) {
     if (landing) changeMode(r, 'ground');
     r.fenceStretch = null;
     r.position.x = net.x - net.side * NET_CLEARANCE;
@@ -1236,7 +1345,8 @@ export function stepRiderPhysics(state: RiderState, input: RiderInput, surface: 
     clock = {
       time: 0, jump: false, flip: false, recover: false, impactSeq: state.lastImpact?.seq ?? 0,
       catchTime: 0, peakStretch: 0, coyote: 0, jumpBuffer: 0, flipBuffer: false, getUp: false,
-      kneeSpeed: 0, squat: 0, carveSide: 0, pump: 0, landingSeq: state.lastLanding?.seq ?? 0,
+      kneeSpeed: 0, squat: 0, carveSide: 0, pump: 0, kick: 0, boostTarget: 0, strayZ: 0, strayTime: 0,
+      landingSeq: state.lastLanding?.seq ?? 0,
       featureSeq: state.lastFeature?.seq ?? 0, usedFeatures: new Set(), slalomStreak: 0,
     };
     clocks.set(state, clock);

@@ -3487,6 +3487,50 @@ export class SlopeWorld {
     }
   }
 
+  /** Puts everything a run uses up back in place, so that the next one starts without rebuilding the world. */
+  public resetRun(): void {
+    for (const gift of this.gifts) {
+      gift.collected = false;
+      const visual = this.giftVisuals.get(gift.id);
+      if (!visual) continue;
+      visual.collected = false;
+      visual.popTimer = 0;
+      // A picked up parcel was pulled along with the rider and shrunk.
+      visual.root.position.set(gift.x, visual.baseY, gift.z);
+      visual.root.scale.setScalar(1);
+      visual.root.visible = true;
+    }
+    this.activeFeatureAnims.length = 0;
+    for (const rec of this.featureRecords.values()) {
+      rec.hidden = false;
+      rec.animKind = 0;
+      this.writeFeatureMatrices(rec, null);
+    }
+    this.turboFlash = 0;
+    for (const sh of this.activeTreeShakes) {
+      this.applyTreeShakeMatrix(sh.record, this.treeSpeciesGroups[sh.record.speciesIdx], 0, sh.dirX, sh.dirZ);
+    }
+    this.activeTreeShakes.length = 0;
+    for (const bp of this.burstParticles) this.group.remove(bp.mesh);
+    this.burstParticles.length = 0;
+    this.highlightRail(null);
+
+    if (this.finishArch) this.finishArch.visible = true;
+    this.pendingFireworks.length = this.fireworkRockets.length = 0;
+    for (const spark of this.sparks) spark.age = spark.life;
+    this.particles.count = 0;
+    this.particles.visible = false;
+    for (const halo of this.flashes) halo.visible = false;
+    this.fireworkOnPop = undefined;
+    this.delivery?.reset();
+    this.grinchAmbush?.reset();
+    this.penguinSquad?.reset();
+    // Both are culled around the rider, who has just been at the finish.
+    this.iceReflections?.update(0);
+    const { centerX, height } = this.surface.sampleSurface(0, 0);
+    this.town?.update(0, { x: centerX, y: height, z: 0 });
+  }
+
   /**
    * Launches a festive salvo of colorful bursting Alpine firework rockets
    * (gold, crimson, sky-blue, emerald) behind the sleigh, within the finish camera’s field of view.
