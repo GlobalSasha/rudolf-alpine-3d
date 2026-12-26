@@ -44,7 +44,7 @@ export interface RenderTuning {
 }
 
 export const QUALITY_PROFILES: Record<ResolvedQuality, QualityProfile> = {
-  ultra: { gtao: true, bloom: true, maxPixelRatio: 2.0, shadowMapSize: 4096 },
+  ultra: { gtao: true, bloom: true, maxPixelRatio: 1.5, shadowMapSize: 2048 },
   high: { gtao: true, bloom: true, maxPixelRatio: 1.5, shadowMapSize: 2048 },
   medium: { gtao: false, bloom: false, maxPixelRatio: 1.0, shadowMapSize: 1024 },
   low: { gtao: false, bloom: false, maxPixelRatio: 1.0, shadowMapSize: 0 },
@@ -109,10 +109,10 @@ export function getRenderTuning(preset: ResolvedQuality, coarsePointer: boolean,
     if (preset === 'ultra') {
       return {
         directRender: false,
-        maxPixelRatio: 2.0,
+        maxPixelRatio: 1.5,
         targetFps: 0,
         mobileSnowShader: false,
-        snowParticles: 12000,
+        snowParticles: 9000,
         snowDeformation: true,
         iceReflections: true,
         godRays: true,

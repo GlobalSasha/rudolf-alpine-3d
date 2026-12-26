@@ -674,7 +674,8 @@ export function createSnowMaterial(
         // Procedural world-space macro drift + sastrugi normals (desktop full 3-tap FBM; fast/Windows/mobile relies on 4K photo normals)
         vec3 worldGrad = vec3(0.0);
         #ifndef SNOW_FAST_PATH
-        if (uMobileFast < 0.5) {
+        // Skip expensive 3-tap procedural FBM normal perturbation when 4K photo snow normals are bound
+        if (uMobileFast < 0.5 && uHasSnowPhoto < 0.5) {
           float eps = clamp(length(fwidth(vSnowWorldPos.xz)) * 0.75, 0.025, 0.35);
           float hC = snowHeightField(vSnowWorldPos.xz, pisteMask, iceMask);
           float hX = snowHeightField(vSnowWorldPos.xz + vec2(eps, 0.0), pisteMask, iceMask);

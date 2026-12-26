@@ -716,7 +716,10 @@ export class SlopeWorld {
    * complete with exterior snow-capped cliff ridges, portal arch frames, timber ribs / icicles,
    * and warm glowing interior Alpine lanterns.
    */
+  private static cachedGlacialIceTex: { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } | null = null;
+
   private createGlacialIceTexture(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } | null {
+    if (SlopeWorld.cachedGlacialIceTex) return SlopeWorld.cachedGlacialIceTex;
     if (typeof document === 'undefined') return null;
     const size = 256;
     const colorCanvas = document.createElement('canvas');
@@ -800,8 +803,8 @@ export class SlopeWorld {
     map.colorSpace = THREE.SRGBColorSpace;
     const normalMap = new THREE.CanvasTexture(nCanvas);
     normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping;
-    this.disposableTextures.push(map, normalMap);
-    return { map, normalMap };
+    SlopeWorld.cachedGlacialIceTex = { map, normalMap };
+    return SlopeWorld.cachedGlacialIceTex;
   }
 
   private buildTunnels(): void {

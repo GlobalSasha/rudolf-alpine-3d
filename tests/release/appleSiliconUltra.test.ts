@@ -17,14 +17,14 @@ describe('Apple Silicon Ultra profile & 3D snow deformation', () => {
     expect(QUALITY_PROFILES.ultra).toEqual({
       gtao: true,
       bloom: true,
-      maxPixelRatio: 2.0,
-      shadowMapSize: 4096,
+      maxPixelRatio: 1.5,
+      shadowMapSize: 2048,
     });
 
     const ultraTuning = getRenderTuning('ultra', false);
-    expect(ultraTuning.maxPixelRatio).toBe(2.0);
+    expect(ultraTuning.maxPixelRatio).toBe(1.5);
     expect(ultraTuning.targetFps).toBe(0);
-    expect(ultraTuning.snowParticles).toBe(12000);
+    expect(ultraTuning.snowParticles).toBe(9000);
     expect(ultraTuning.snowDeformation).toBe(true);
     expect(ultraTuning.iceReflections).toBe(true);
     expect(ultraTuning.godRays).toBe(true);

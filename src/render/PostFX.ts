@@ -97,21 +97,21 @@ const ALPINE_GRADE_SHADER = {
 
       // 5. Ultra Volumetric Sun Shafts (screen-space radial scattering toward sun/moon)
       if (uGodRaysStrength > 0.005) {
-        vec2 delta = (vUv - uSunScreenPos) * (0.68 / 8.0);
+        vec2 delta = (vUv - uSunScreenPos) * (0.68 / 6.0);
         vec2 sampleUv = vUv;
         float illumination = 0.0;
         float decay = 1.0;
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 6; i++) {
           sampleUv -= delta;
           vec2 clampedUv = clamp(sampleUv, vec2(0.002), vec2(0.998));
           vec3 sCol = max(texture2D(tDiffuse, clampedUv).rgb, vec3(0.0));
           float sLum = dot(sCol, vec3(0.2126, 0.7152, 0.0722));
           float skyMask = smoothstep(1.1, 2.1, sLum);
           illumination += skyMask * decay;
-          decay *= 0.84;
+          decay *= 0.80;
         }
         float radialFade = 1.0 - smoothstep(0.18, 1.15, length(vUv - uSunScreenPos));
-        col += uGodRaysColor * (illumination * 0.030 * radialFade * uGodRaysStrength);
+        col += uGodRaysColor * (illumination * 0.038 * radialFade * uGodRaysStrength);
       }
 
       // 6. Subtle natural optical vignette (0.14 edge darkening) that frames the alpine vista cleanly
@@ -209,6 +209,8 @@ export class PostFXPipeline {
   private camera: THREE.Camera;
   private maxPixelRatio: number;
   private directRender: boolean;
+  private profileGtao = false;
+  private sceneGtaoEnabled = true;
   private readonly sunProj = new THREE.Vector3();
   private readonly sunWorld = new THREE.Vector3();
   private readonly camForward = new THREE.Vector3();
@@ -253,16 +255,16 @@ export class PostFXPipeline {
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
 
-    // Real-time GTAO ambient occlusion at half resolution (4x less GPU fill on Retina/4K with identical velvety contact shadows)
-    this.gtaoPass = new AlpineGTAOPass(this.scene, this.camera, Math.max(1, width >> 1), Math.max(1, height >> 1));
+    // Real-time GTAO ambient occlusion at quarter resolution for fast 60 FPS Retina contact shadows
+    this.gtaoPass = new AlpineGTAOPass(this.scene, this.camera, Math.max(1, width >> 2), Math.max(1, height >> 2));
     this.gtaoPass.output = GTAOPass.OUTPUT.Default;
-    this.gtaoPass.blendIntensity = 0.62;
+    this.gtaoPass.blendIntensity = 0.58;
     this.gtaoPass.updateGtaoMaterial({
       radius: 0.62,
       distanceExponent: 1.75,
       thickness: 1.1,
       scale: 1.15,
-      samples: 8,
+      samples: 6,
       distanceFallOff: 1.0,
     });
     this.gtaoPass.updatePdMaterial({
@@ -271,8 +273,8 @@ export class PostFXPipeline {
       normalPhi: 3,
       radius: 4,
       radiusExponent: 1,
-      rings: 2,
-      samples: 8,
+      rings: 1,
+      samples: 4,
     });
     this.composer.addPass(this.gtaoPass);
 
@@ -285,7 +287,7 @@ export class PostFXPipeline {
     );
     this.composer.addPass(this.bloomPass);
     // EffectComposer sizes new passes at full device resolution, overriding their constructors.
-    this.gtaoPass.setSize(Math.max(1, width >> 1), Math.max(1, height >> 1));
+    this.gtaoPass.setSize(Math.max(1, width >> 2), Math.max(1, height >> 2));
     this.bloomPass.setSize(Math.max(1, width >> 1), Math.max(1, height >> 1));
 
     this.colorGradePass = new ShaderPass(ALPINE_GRADE_SHADER);
@@ -317,14 +319,22 @@ export class PostFXPipeline {
     this.gtaoPass?.invalidateCache();
   }
 
+  public setGtaoSceneEnabled(enabled: boolean): void {
+    this.sceneGtaoEnabled = enabled;
+    if (this.gtaoPass) {
+      this.gtaoPass.enabled = this.profileGtao && this.sceneGtaoEnabled && !this.directRender;
+    }
+  }
+
   public applyQuality(profile: QualityProfile, overrideMaxPixelRatio?: number): void {
+    this.profileGtao = profile.gtao;
     if (!this.directRender) {
       this.ensureComposer();
     }
     if (this.gtaoPass) {
-      this.gtaoPass.enabled = profile.gtao && !this.directRender;
-      if (profile.gtao && !this.directRender) {
-        this.gtaoPass.updateGtaoMaterial({ samples: profile.shadowMapSize >= 4096 ? 10 : 8 });
+      this.gtaoPass.enabled = this.profileGtao && this.sceneGtaoEnabled && !this.directRender;
+      if (this.profileGtao && !this.directRender) {
+        this.gtaoPass.updateGtaoMaterial({ samples: profile.shadowMapSize >= 2048 ? 6 : 4 });
       }
     }
     if (this.bloomPass) {
@@ -391,7 +401,7 @@ export class PostFXPipeline {
     if (!this.directRender && this.composer && this.gtaoPass && this.bloomPass && this.colorGradePass) {
       this.composer.setPixelRatio(pixelRatio);
       this.composer.setSize(safeW, safeH);
-      this.gtaoPass.setSize(Math.max(1, safeW >> 1), Math.max(1, safeH >> 1));
+      this.gtaoPass.setSize(Math.max(1, safeW >> 2), Math.max(1, safeH >> 2));
       this.bloomPass.setSize(Math.max(1, safeW >> 1), Math.max(1, safeH >> 1));
       const effW = Math.max(1, Math.floor(safeW * pixelRatio));
       const effH = Math.max(1, Math.floor(safeH * pixelRatio));

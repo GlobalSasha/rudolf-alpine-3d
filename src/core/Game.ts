@@ -144,6 +144,7 @@ export class Game {
   private autoQualityFloor: ResolvedQuality | null = null;
   private slowFrameAccum = 0;
   private slowFrameCount = 0;
+  private readonly focusPosTmp = new THREE.Vector3();
   private fastTerrainEnabled = false;
   private godRaysEnabled = false;
   private iceReflectionsEnabled = false;
@@ -572,6 +573,7 @@ export class Game {
     this.paused = false;
     this.ui.setPaused(false);
     this.ui.setMode(next);
+    this.postFX.setGtaoSceneEnabled(next === 'CHALET' || next === 'YARD');
 
     if (next === 'CHALET') {
       this.ui.setChaletLocation('Альпийское шале');
@@ -909,6 +911,7 @@ export class Game {
         this.duelFX = new BoostEffects();
         this.scene.add(this.duelFX.root);
       }
+      this.postFX.setGtaoSceneEnabled(false);
       this.postFX.invalidateSceneCache();
       this.snowDeform.clear();
       this.snowDeform.bindUniforms(this.snowUniforms);
@@ -1097,12 +1100,12 @@ export class Game {
     ) {
       this.slowFrameAccum += elapsedMs;
       this.slowFrameCount++;
-      if (this.slowFrameAccum >= 2200 && this.slowFrameCount >= 18) {
+      if (this.slowFrameAccum >= 2500 && this.slowFrameCount >= 20) {
         const avgMs = this.slowFrameAccum / this.slowFrameCount;
         this.slowFrameAccum = 0;
         this.slowFrameCount = 0;
         const current = this.resolvedQualityAndTuning().preset;
-        if (avgMs > 38 && current !== 'low') {
+        if (avgMs > 25 && current !== 'low') {
           this.autoQualityFloor = stepDownQuality(current);
           this.applySettings();
           this.ui.showToast('Автооптимизация графики для плавного FPS', 2600);
@@ -1179,7 +1182,7 @@ export class Game {
     // Update sky, weather, snow shader uniforms, and audio
     const focusPos =
       this.riderState && !this.chaletWorld.group.visible
-        ? new THREE.Vector3(this.riderState.position.x, this.riderState.position.y, this.riderState.position.z)
+        ? this.focusPosTmp.set(this.riderState.position.x, this.riderState.position.y, this.riderState.position.z)
         : this.walkPos;
 
     this.weather.update(dt, focusPos, this.sky, this.snowUniforms);
