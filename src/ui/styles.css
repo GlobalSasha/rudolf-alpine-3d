@@ -5016,3 +5016,145 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   }
   .compact-hud .alpine-combo-badge.pop { transform: none; }
 }
+
+/* ==================== MULTI-DEVICE RESPONSIVE: 5" COMPACT, FOLDABLES & TABLETS ==================== */
+html[data-form-factor="compact_phone"] .alpine-stick {
+  width: 86px;
+  height: 86px;
+  left: calc(10px + env(safe-area-inset-left));
+  bottom: calc(12px + env(safe-area-inset-bottom));
+}
+html[data-form-factor="compact_phone"] .alpine-stick-knob {
+  width: 40px;
+  height: 40px;
+}
+html[data-form-factor="compact_phone"] .alpine-touch.riding .alpine-touch-buttons {
+  grid-template: '. boost' 48px 'brake jump' 44px / 58px 58px;
+  gap: 6px;
+  right: calc(10px + env(safe-area-inset-right));
+  bottom: calc(12px + env(safe-area-inset-bottom));
+}
+html[data-form-factor="compact_phone"] .riding [data-touch-boost] {
+  width: 48px;
+  font-size: 10px;
+}
+html[data-form-factor="compact_phone"] .riding .alpine-touch-buttons .alpine-touch-btn {
+  font-size: 11px;
+  border-radius: 14px;
+}
+html[data-form-factor="compact_phone"] .compact-hud .alpine-speedo {
+  min-width: 72px;
+  padding: 4px 7px 5px;
+}
+html[data-form-factor="compact_phone"] .compact-hud .alpine-speedo-num {
+  font-size: 19px;
+}
+
+@media (max-height: 390px) and (orientation: landscape) {
+  .compact-hud {
+    --hud-top: calc(6px + env(safe-area-inset-top));
+    --ride-top: var(--hud-top);
+  }
+  .compact-hud .alpine-speedo {
+    top: calc(var(--ride-top) + 42px);
+    min-width: 70px;
+    padding: 3px 7px 4px;
+  }
+  .compact-hud .alpine-speedo-num { font-size: 18px; }
+  .alpine-touch.riding .alpine-touch-buttons {
+    grid-template: '. boost' 48px 'brake jump' 44px / 58px 58px;
+    gap: 5px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+  .riding [data-touch-boost] { width: 48px; }
+  .alpine-stick {
+    width: 86px;
+    height: 86px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+  .alpine-stick-knob { width: 40px; height: 40px; }
+  .compact-hud .alpine-hint,
+  .compact-hud [data-role="ride-hud"]:not(.alpine-hidden) ~ .alpine-hint {
+    bottom: calc(104px + env(safe-area-inset-bottom));
+    max-width: min(230px, 38vw);
+    font-size: 11px;
+  }
+}
+
+/* Responsive Holiday Chess modal across 320px compact phones through 13" tablets */
+.alpine-modal.toy-chess-card {
+  width: min(520px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.chess-board-wrap,
+.chess-board {
+  max-width: min(86vw, 54dvh);
+}
+
+/* 8" Foldables unfolded & 8"–13" Android / iPad / Huawei MatePad Tablets */
+html[data-form-factor="tablet"] .alpine-stick {
+  width: 132px;
+  height: 132px;
+  left: calc(28px + env(safe-area-inset-left));
+  bottom: calc(28px + env(safe-area-inset-bottom));
+}
+html[data-form-factor="tablet"] .alpine-stick-knob {
+  width: 60px;
+  height: 60px;
+}
+html[data-form-factor="tablet"] .alpine-touch.riding .alpine-touch-buttons {
+  grid-template: '. boost' 68px 'brake jump' 64px / 84px 84px;
+  gap: 10px;
+  right: calc(28px + env(safe-area-inset-right));
+  bottom: calc(28px + env(safe-area-inset-bottom));
+}
+html[data-form-factor="tablet"] .riding [data-touch-boost] {
+  width: 68px;
+  font-size: 12px;
+}
+html[data-form-factor="tablet"] .riding .alpine-touch-buttons .alpine-touch-btn {
+  font-size: 14px;
+  border-radius: 20px;
+}
+html[data-form-factor="tablet"] .compact-hud {
+  --hud-top: calc(14px + env(safe-area-inset-top));
+  --hud-left: calc(20px + env(safe-area-inset-left));
+  --hud-right: calc(20px + env(safe-area-inset-right));
+}
+html[data-form-factor="tablet"] .compact-hud .alpine-hud-top .alpine-icon-btn,
+html[data-form-factor="tablet"] .compact-hud .riding :is([data-touch="pause"], [data-touch="recover"]) {
+  width: 46px;
+  height: 46px;
+}
+html.touch-ui[data-form-factor="tablet"] [data-role="ride-hud"] .alpine-top-right {
+  margin-right: 112px;
+}
+html[data-form-factor="tablet"] .riding [data-touch="recover"] {
+  right: calc(var(--hud-right) + 56px);
+}
+html[data-form-factor="tablet"] .compact-hud .alpine-progress-wrap {
+  width: min(38vw, 380px, 100vw - 420px - var(--hud-left) - var(--hud-right));
+}
+html[data-form-factor="tablet"] .compact-hud .alpine-score-card {
+  padding: 6px 14px;
+}
+html[data-form-factor="tablet"] .compact-hud .alpine-metric-value {
+  font-size: 17px;
+  line-height: 21px;
+}
+html[data-form-factor="tablet"] .compact-hud .alpine-speedo {
+  top: calc(var(--ride-top) + 56px);
+  min-width: 96px;
+  padding: 6px 12px 8px;
+}
+html[data-form-factor="tablet"] .compact-hud .alpine-speedo-num {
+  font-size: 24px;
+}
+html[data-form-factor="tablet"] .alpine-modal:not(.gs-modal) {
+  max-width: min(680px, calc(100vw - 48px));
+}
+html[data-form-factor="tablet"] .ny-menu-column {
+  width: min(44vw, 440px);
+}

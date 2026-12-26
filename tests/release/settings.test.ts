@@ -91,9 +91,10 @@ describe('resolveQuality', () => {
     }
   });
 
-  it('picks medium or low for touch devices', () => {
+  it('picks high, medium, or low for touch devices', () => {
     expect(resolveQuality('auto', { coarsePointer: true })).toBe('medium');
-    expect(resolveQuality('auto', { coarsePointer: true, cores: 8, memoryGb: 8 })).toBe('medium');
+    expect(resolveQuality('auto', { coarsePointer: true, cores: 8, memoryGb: 8 })).toBe('high');
+    expect(resolveQuality('auto', { coarsePointer: true, cores: 6, memoryGb: 6 })).toBe('medium');
     expect(resolveQuality('auto', { coarsePointer: true, cores: 4 })).toBe('low');
     expect(resolveQuality('auto', { coarsePointer: true, cores: 8, memoryGb: 4 })).toBe('low');
   });

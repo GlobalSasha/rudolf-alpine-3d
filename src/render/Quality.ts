@@ -64,7 +64,7 @@ export function classifyGpuRenderer(rendererName: string, isMac = false): GpuTie
     return 'discrete';
   }
   // Integrated laptop GPUs (Intel UHD/Iris/HD, AMD Radeon(TM) Graphics / Vega, older GTX/MX)
-  if (/(Intel|UHD|Iris|HD Graphics|Vega|Radeon\(TM\)\s+Graphics|MX\d{3}|Mali|Adreno|PowerVR)/i.test(s)) {
+  if (/(Intel|UHD|Iris|HD Graphics|Vega|Radeon\(TM\)\s+Graphics|MX\d{3}|Mali|Adreno|PowerVR|Maleoon)/i.test(s)) {
     return 'integrated';
   }
   // Unknown Windows WebGL renderer: default conservatively to fast integrated directRender path
@@ -292,5 +292,9 @@ export function resolveQuality(p: QualityPreset, caps: DeviceCaps): ResolvedQual
   }
   const fewCores = caps.cores !== undefined && caps.cores <= 4;
   const lowMemory = caps.memoryGb !== undefined && caps.memoryGb <= 4;
-  return fewCores || lowMemory ? 'low' : 'medium';
+  if (fewCores || lowMemory) return 'low';
+  if (caps.cores !== undefined && caps.cores >= 8 && caps.memoryGb !== undefined && caps.memoryGb >= 8) {
+    return 'high';
+  }
+  return 'medium';
 }

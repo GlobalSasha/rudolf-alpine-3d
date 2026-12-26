@@ -35,14 +35,26 @@ describe('Store-readiness (RuStore & Google Play) Stage 1 invariants', () => {
     expect(html).toMatch(/localStorage/);
   });
 
-  it('declares android:appCategory="game", release version 1.0.0, and ignores keystores in .gitignore', () => {
+  it('declares android:appCategory="game", fullUser large-screen support, GLES3, IndexedDB privacy, and ignores keystores', () => {
     const manifest = readFileSync(resolve(ROOT, 'android/app/src/main/AndroidManifest.xml'), 'utf8');
     expect(manifest).toMatch(/android:appCategory="game"/);
-    expect(manifest).toMatch(/android:screenOrientation="sensorLandscape"/);
+    expect(manifest).toMatch(/android:screenOrientation="fullUser"/);
+    expect(manifest).toMatch(/android:resizeableActivity="true"/);
+    expect(manifest).toMatch(/android:enableOnBackInvokedCallback="true"/);
+    expect(manifest).toMatch(/android:glEsVersion="0x00030000"/);
+    expect(manifest).toMatch(/<supports-screens/);
+
+    const privacy = readFileSync(resolve(ROOT, 'public/privacy.html'), 'utf8');
+    expect(privacy).toMatch(/IndexedDB/);
 
     const gradle = readFileSync(resolve(ROOT, 'android/app/build.gradle'), 'utf8');
     expect(gradle).toMatch(/versionName\s+"1\.0\.0"/);
+    expect(gradle).toMatch(/versionCode\s+3/);
     expect(gradle).toMatch(/signingConfigs/);
+
+    const manifestWeb = readFileSync(resolve(ROOT, 'public/manifest.webmanifest'), 'utf8');
+    expect(manifestWeb).toMatch(/"orientation":\s*"any"/);
+    expect(manifestWeb).toMatch(/icon-512\.png/);
 
     const gitignore = readFileSync(resolve(ROOT, '.gitignore'), 'utf8');
     expect(gitignore).toMatch(/\*\.jks/);

@@ -27,6 +27,8 @@ export function getViewportSize(win: Window = window): { width: number; height: 
   return { width, height };
 }
 
+export type FormFactor = 'compact_phone' | 'phone' | 'tablet' | 'desktop';
+
 /**
  * The one answer to "does this player steer by touch?". Phones report a coarse pointer. A hybrid with a mouse
  * attached may not, so a touchscreen on a phone-sized viewport counts too. Desktop mouse users never match.
@@ -34,8 +36,28 @@ export function getViewportSize(win: Window = window): { width: number; height: 
 export function isTouchDevice(win: Window = window): boolean {
   if (win.matchMedia('(pointer: coarse)').matches) return true;
   if (isIOSDevice(win)) return true;
+  if (
+    win.matchMedia('(any-pointer: coarse)').matches &&
+    !win.matchMedia('(pointer: fine)').matches &&
+    (win.navigator.maxTouchPoints ?? 0) > 0
+  ) {
+    return true;
+  }
   return 'ontouchstart' in win && win.navigator.maxTouchPoints > 0
     && Math.min(win.innerWidth, win.innerHeight) <= MOBILE_SHORT_SIDE;
+}
+
+/**
+ * Classify device form factor across 5"–5.5" compact phones, 5.6"–7" phones,
+ * unfolded 7.8"–8" foldables & 8"–13" tablets, and desktop browsers.
+ */
+export function getDeviceFormFactor(win: Window = window): FormFactor {
+  if (!isTouchDevice(win)) return 'desktop';
+  const { width, height } = getViewportSize(win);
+  const shortSide = Math.min(width, height);
+  if (shortSide >= 600) return 'tablet';
+  if (shortSide <= 375) return 'compact_phone';
+  return 'phone';
 }
 
 /**

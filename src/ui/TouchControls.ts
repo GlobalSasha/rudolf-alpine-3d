@@ -1,5 +1,5 @@
 import type { GameMode, InteractablePrompt } from '../core/Contracts';
-import { isTouchDevice } from '../core/Device';
+import { getDeviceFormFactor, isTouchDevice } from '../core/Device';
 import { stickToAxes, type InputManager, type TouchButton } from '../core/Input';
 
 type TouchInput = Pick<InputManager, 'setTouchAxes' | 'setTouchButton' | 'setTouchBoost' | 'resetTouch'>;
@@ -116,6 +116,7 @@ export class TouchControls {
   private readonly detect = (): void => {
     this.touch = isTouchDevice();
     document.documentElement.classList.toggle('touch-ui', this.touch);
+    document.documentElement.dataset.formFactor = getDeviceFormFactor();
     this.onLayoutChange?.();
     this.render();
   };

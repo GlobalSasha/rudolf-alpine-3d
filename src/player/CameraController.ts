@@ -99,16 +99,18 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-const PORTRAIT_WIDEN = 0.5;
+const PORTRAIT_WIDEN = 0.35;
+const WIDE_REF_ASPECT = 1.5;
 const MAX_PORTRAIT_FOV = 92;
 
 /**
  * Three.js keeps the vertical FOV and crops the sides, so a 58° shot shows only 29° across a 390×844 phone.
- * On portrait screens this trades height for width, 41° across there. Landscape and desktop stay as they are.
+ * Below 3:2 (1.5), this smoothly widens vertical FOV across 4:3 tablets, square foldables, and upright phones
+ * with zero discontinuity (42° across on 390×844, 60° vertical on 4:3 iPad, 65° vertical on 1:1 foldable).
  */
 export function fitFov(fov: number, aspect: number): number {
-  if (aspect >= 1) return fov;
-  const tan = Math.tan(THREE.MathUtils.degToRad(fov / 2)) / aspect ** PORTRAIT_WIDEN;
+  if (aspect >= WIDE_REF_ASPECT) return fov;
+  const tan = Math.tan(THREE.MathUtils.degToRad(fov / 2)) * (WIDE_REF_ASPECT / aspect) ** PORTRAIT_WIDEN;
   return Math.min(MAX_PORTRAIT_FOV, THREE.MathUtils.radToDeg(2 * Math.atan(tan)));
 }
 

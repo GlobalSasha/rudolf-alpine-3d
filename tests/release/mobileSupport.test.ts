@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { LandingEvent, RiderState } from '../../src/core/Contracts';
-import { canGoFullscreen, isIOSBrowserNotStandalone, isIOSDevice, isTouchDevice } from '../../src/core/Device';
+import { canGoFullscreen, getDeviceFormFactor, isIOSBrowserNotStandalone, isIOSDevice, isTouchDevice } from '../../src/core/Device';
 import { TRACKS } from '../../src/data/tracks';
 import { createInitialRiderState } from '../../src/physics/RiderPhysics';
 import { CameraController, fitDistance, fitFov } from '../../src/player/CameraController';
@@ -19,11 +19,14 @@ const across = (fov: number, aspect: number) =>
   2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * aspect));
 
 describe('portrait camera', () => {
-  it('leaves landscape phones, squares and desktops exactly as they were', () => {
-    for (const aspect of [1, 4 / 3, DESKTOP, LANDSCAPE, 21 / 9]) {
+  it('leaves widescreen phones and desktops exactly as they were while gently widening 4:3 tablets and foldables', () => {
+    for (const aspect of [DESKTOP, LANDSCAPE, 21 / 9]) {
       for (const fov of [54, 58, 70]) expect(fitFov(fov, aspect)).toBe(fov);
       expect(fitDistance(aspect)).toBe(1);
     }
+    expect(fitFov(58, 4 / 3)).toBeGreaterThan(58);
+    expect(fitFov(58, 1)).toBeGreaterThan(fitFov(58, 4 / 3));
+    expect(fitDistance(1)).toBe(1);
   });
 
   it('opens an upright phone to at least 40° across instead of 29°', () => {
@@ -256,5 +259,28 @@ describe('touch and fullscreen detection', () => {
     expect(html).toContain('user-scalable=no');
     expect(html).toContain('apple-touch-icon');
     expect(html).toContain('apple-mobile-web-app-title');
+  });
+
+  it('classifies compact 5" phones, standard phones, 8" foldables/tablets, and desktop cleanly, and widens tablet FOV', () => {
+    const mkWin = (w: number, h: number, coarse: boolean) =>
+      ({
+        innerWidth: w,
+        innerHeight: h,
+        visualViewport: { width: w, height: h },
+        navigator: { userAgent: coarse ? 'Android' : 'Macintosh', platform: coarse ? 'Linux' : 'MacIntel', maxTouchPoints: coarse ? 5 : 0 },
+        matchMedia: (q: string) => ({ matches: coarse && q.includes('coarse') }),
+      }) as unknown as Window;
+
+    expect(getDeviceFormFactor(mkWin(360, 640, true))).toBe('compact_phone');
+    expect(getDeviceFormFactor(mkWin(640, 360, true))).toBe('compact_phone');
+    expect(getDeviceFormFactor(mkWin(390, 844, true))).toBe('phone');
+    expect(getDeviceFormFactor(mkWin(768, 840, true))).toBe('tablet');
+    expect(getDeviceFormFactor(mkWin(1180, 820, true))).toBe('tablet');
+    expect(getDeviceFormFactor(mkWin(1440, 900, false))).toBe('desktop');
+
+    // Foldable / 4:3 tablet gets gentle FOV widen while 16:9 stays unchanged
+    expect(fitFov(58, 1.0)).toBeGreaterThan(64);
+    expect(fitFov(58, 1.33)).toBeGreaterThan(58);
+    expect(fitFov(58, 16 / 9)).toBe(58);
   });
 });
