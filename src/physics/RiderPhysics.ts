@@ -1,7 +1,8 @@
 import { sampleLoop, type Loop } from '../world/LoopPath';
 import { APPROACH, railX, railProfile } from './Rail';
 import type {
-  FenceStretchState, FlipKind, GearType, GrabKind, ObstacleCollider, RiderInput, RiderState, SurfaceSample,
+  FenceStretchState, FlipKind, GearType, GrabKind, ObstacleCollider, RiderInput, RiderState,
+  RunModifierId, SurfaceSample,
   SnowType, SurfaceSampler, TrackFeature, TrackFeatureEvent, Vec3, WeatherState,
 } from '../core/Contracts';
 
@@ -41,6 +42,18 @@ const BOOST_CHARGE = { trick: 0.32, stomp: 0.22, rail: 0.24 };
 const PERFECT_AIR_TIME = 0.45;
 const PERFECT_KICK = 3;
 const PERFECT_KICK_RATE = 30;
+/** What the run modifiers multiply */
+const MODIFIER = {
+  bigAirLift: 1.3, bigAirGravity: 0.86,
+  turboCharge: 1.6, turboBurn: 1.25,
+  featherTurn: 1.15, featherPump: 1.12,
+};
+/** Seconds of riding after which the scarf knits a broken shield anew */
+const SCARF_TIME = 25;
+/** Share of the speed kept when the shield breaks instead of the rider */
+const SHIELD_KEEP = 0.65;
+/** Trunks and boulders up to this radius are slipped past at once, bigger things turn the rider along their side */
+const SHIELD_SLIP_RADIUS = 1.6;
 /** Share of the piste half-width where kids assist starts to pull back */
 const KIDS_LANE = 0.72;
 /** Seconds without moving 2 m along the slope before a child stuck out there is put back on the piste */
@@ -282,13 +295,77 @@ export function createInitialRiderState(gear: GearType, surface: SurfaceSampler)
     lastTrickText: null, lastTrickBonus: 0, trickSeq: 0, stompBoost: 0, upcomingHazard: null,
     protectTimer: 0, quickUpSeq: 0, lastFeature: null,
     boostCharge: 0, boostTimer: 0, boostActive: false, stompStreak: 0, lastStompPerfect: false, kidsAssist: false,
+    shieldCharges: 0, shieldBreakSeq: 0, magnetTimer: 0,
     lastImpact: null, fenceStretch: null,
     maxSpeedReached: 0, finished: false,
   };
 }
 
 export function addBoostCharge(r: RiderState, delta: number): void {
+  if (delta > 0 && hasModifier(r, 'turbo_charge')) delta *= MODIFIER.turboCharge;
   r.boostCharge = clamp(r.boostCharge + delta, 0, 1);
+}
+
+const hasModifier = (r: RiderState, id: RunModifierId) => r.activeModifiers?.includes(id) ?? false;
+
+/** Seconds ridden without a shield, for the scarf */
+const scarfTimers = new WeakMap<RiderState, number>();
+
+export function setRunModifiers(r: RiderState, mods: RunModifierId[]): void {
+  r.activeModifiers = [...mods];
+  scarfTimers.delete(r);
+  if (hasModifier(r, 'shield_scarf')) activateShield(r);
+  if (hasModifier(r, 'magnet_bag')) activateMagnet(r, 1);
+}
+
+/** There is only ever one shield, so a second one just keeps the first. */
+export function activateShield(r: RiderState): void {
+  r.shieldCharges = Math.max(r.shieldCharges, 1);
+}
+
+export function activateMagnet(r: RiderState, duration = 8): void {
+  r.magnetTimer = Math.max(r.magnetTimer, duration);
+}
+
+function tickPowerUps(r: RiderState) {
+  r.magnetTimer = Math.max(hasModifier(r, 'magnet_bag') ? 1 : 0, r.magnetTimer - STEP);
+  if (r.shieldCharges > 0 || !hasModifier(r, 'shield_scarf')) {
+    scarfTimers.delete(r);
+  } else if (r.mode === 'ground' || r.mode === 'air') {
+    const time = (scarfTimers.get(r) ?? 0) + STEP;
+    scarfTimers.set(r, time);
+    if (time >= SCARF_TIME) activateShield(r);
+  }
+}
+
+/**
+ * Asked wherever a wipeout is about to start: when a shield is there it breaks instead, and the rider goes on
+ * with at least 65% of `speed` and the same short protection as after a quick get-up.
+ */
+function tryAbsorbWipeout(r: RiderState, speed = r.speed): boolean {
+  if (r.shieldCharges <= 0 || r.kidsAssist) return false;
+  r.shieldCharges--;
+  r.shieldBreakSeq++;
+  r.protectTimer = Math.max(r.protectTimer, PROTECT_TIME);
+  if (length(r.velocity) < speed * SHIELD_KEEP) r.velocity = scale(unit(r.velocity, r.heading), speed * SHIELD_KEEP);
+  return true;
+}
+
+/** Sets a rider whose shield has just taken a trunk beside it, still going the same way. */
+function slipPast(r: RiderState, obs: ObstacleCollider, centerX: number) {
+  const speed = length(r.velocity);
+  const gap = r.position.x - obs.x;
+  const side = Math.sign(Math.abs(gap) > 0.05 ? gap : centerX - obs.x) || 1;
+  if (obs.radius <= SHIELD_SLIP_RADIUS) {
+    r.position.x = obs.x + side * (obs.radius + RADIUS + 0.05);
+    const { x, y, z } = r.velocity;
+    r.velocity = scale(unit({ x: side * Math.max(1.5, side * x), y, z }), speed * 0.85);
+  } else {
+    // Along the wall, downhill if it leads there
+    const wall = unit({ x: obs.z - r.position.z, y: 0, z: r.position.x - obs.x });
+    const way = Math.abs(wall.z) > 0.1 ? Math.sign(wall.z) : Math.sign(wall.x) * side;
+    r.velocity = scale(wall, way * speed * 0.85);
+  }
 }
 
 export function setKidsAssist(r: RiderState, enabled: boolean): void {
@@ -513,6 +590,18 @@ function catchFence(r: RiderState, net: FenceStretchState, clock: RiderClock, su
     const snow = surface.sampleSurface(r.position.x, z);
     r.position.y = Math.max(r.position.y, snow.height);
     updateSurface(r, snow);
+    const entrySpeed = r.lastImpact?.kind === 'fence' ? r.lastImpact.speed : r.speed;
+    if (tryAbsorbWipeout(r, entrySpeed)) {
+      // The net has stopped the rider by now, so it throws them back along the piste.
+      r.velocity = scale(unit(tangent({ x: -side * 0.25, y: 0, z: 1 }, snow.normal)), length(r.velocity));
+      r.heading = unit(r.velocity);
+      r.position.x = x - side * NET_CLEARANCE;
+      const inside = surface.sampleSurface(r.position.x, z);
+      r.position.y = r.mode === 'ground' ? inside.height : Math.max(r.position.y, inside.height);
+      r.fenceStretch = null;
+      updateSurface(r, inside);
+      return;
+    }
     changeMode(r, 'wipeout');
   }
 }
@@ -531,12 +620,17 @@ function lipAhead(r: RiderState, surface: SurfaceSampler, seconds: number) {
   return false;
 }
 
+/** Guided flights over a bridge or an arch are aimed under the usual gravity. */
+const airGravity = (r: RiderState) =>
+  hasModifier(r, 'big_air') && !r.protectedLanding ? G * MODIFIER.bigAirGravity : G;
+
 /** Ballistic look-ahead: will the rider be back on the snow within `seconds`? */
 function landsWithin(r: RiderState, surface: SurfaceSampler, seconds: number) {
+  const g = airGravity(r);
   for (let i = 1; i <= 4; i++) {
     const t = seconds * i / 4;
     const { x, y, z } = add(r.position, r.velocity, t);
-    if (y - 0.5 * G * t * t <= surface.sampleSurface(x, z).height) return true;
+    if (y - 0.5 * g * t * t <= surface.sampleSurface(x, z).height) return true;
   }
   return false;
 }
@@ -573,12 +667,14 @@ function carve(r: RiderState, type: SnowType, steer: number, clock: RiderClock) 
   }
   clock.carveSide = side;
   if (r.carveFlow > 0.3) {
-    r.carveBoost = r.carveFlow * gear.pump * SNOW[type].pump;
+    r.carveBoost = r.carveFlow * gear.pump * SNOW[type].pump * (hasModifier(r, 'feather_turn') ? MODIFIER.featherPump : 1);
     clock.pump += r.carveBoost;
     r.carveSeq++;
   }
   r.carveFlow = 0;
 }
+
+const turnRate = (r: RiderState) => (hasModifier(r, 'feather_turn') ? MODIFIER.featherTurn : 1);
 
 function steerRunners(r: RiderState, s: SurfaceSample, v: Vec3, speed: number) {
   if (r.gear === 'saucer') return;
@@ -597,7 +693,7 @@ function steerRunners(r: RiderState, s: SurfaceSample, v: Vec3, speed: number) {
     ? edge ** 2 * clamp((speed - 12) / 14 + (1 - SNOW[s.snowType].grip), 0, 1)
     : 0;
   const align = gear.slipAlign * (1 - release);
-  const steering = speed * kappa * (1 + 0.6 * release);
+  const steering = speed * kappa * (1 + 0.6 * release) * turnRate(r);
   const yawTarget = yaw + STEP * (steering + align * slip - 1.65 * (1 - Math.abs(edge)) * yaw);
   const nextYaw = clamp(yawTarget, -1.32, 1.32);
   r.yawRate = (nextYaw - yaw) / STEP;
@@ -625,7 +721,7 @@ function groundMotion(r: RiderState, s: SurfaceSample, wind: Vec3, load: number,
   let turn: number;
   if (r.gear === 'saucer') {
     // The rider aims across the slide. Only a dragging foot can redirect momentum.
-    const aim = smooth(angle, steer * 0.96, steer * angle < 0 ? gear.switchTime : gear.edgeTime);
+    const aim = smooth(angle, steer * 0.96, (steer * angle < 0 ? gear.switchTime : gear.edgeTime) / turnRate(r));
     r.heading = rotate(direction, n, aim);
     r.yawRate = (aim - angle) / STEP;
     turn = steer * lateralLimit * STEP / Math.max(freeSpeed, 5);
@@ -731,7 +827,7 @@ function airMotion(
     }
   }
   const air = add(wind, r.velocity, -1);
-  const force = add({ x: 0, y: -G, z: 0 }, air, 0.0026 * length(air));
+  const force = add({ x: 0, y: -airGravity(r), z: 0 }, air, 0.0026 * length(air));
   r.position = add(add(r.position, r.velocity, STEP), force, 0.5 * STEP ** 2);
   r.velocity = add(r.velocity, force, STEP);
   const direction = unit({ ...r.velocity, y: 0 });
@@ -795,7 +891,7 @@ function land(r: RiderState, s: SurfaceSample, clock: RiderClock, rail = false) 
   // Clean landings absorb high vertical impacts cleanly; only extreme flat slams (>= 12 m/s) crash.
   const impactLimit = alignment < 0.55 ? 11.7 : 10.8;
   const failed = badSpin || badFlip || impact > impactLimit || badAngle || (impact > 9.4 && alignment > 1.05);
-  if (failed && !r.protectedLanding && r.protectTimer <= 0 && !r.kidsAssist) {
+  if (failed && !r.protectedLanding && r.protectTimer <= 0 && !r.kidsAssist && !tryAbsorbWipeout(r)) {
     changeMode(r, 'wipeout');
     r.compression = 1;
     return false;
@@ -875,7 +971,7 @@ function burnBoost(r: RiderState, held: boolean, clock: RiderClock) {
   const auto = r.kidsAssist && r.boostCharge >= BOOST_AUTO_CHARGE && r.mode === 'ground';
   if (!auto && !(held && r.boostCharge >= BOOST_MIN_CHARGE)) return;
   r.boostActive = true;
-  r.boostTimer = 1.6 + r.boostCharge * 1.1;
+  r.boostTimer = (1.6 + r.boostCharge * 1.1) * (hasModifier(r, 'turbo_charge') ? MODIFIER.turboBurn : 1);
   r.boostCharge = 0;
   clock.boostTarget = Math.min(BOOST_SPEED_CAP, r.speed + BOOST_GAIN);
 }
@@ -936,7 +1032,7 @@ function touchFeature(r: RiderState, f: TrackFeature, lateral: number, s: Surfac
       report(0, snowman ? 'СНЕГОВИК ВДРЕБЕЗГИ!' : null);
       if (r.boostActive) {
         r.velocity = scale(r.velocity, 0.95);
-      } else if (snowman || r.protectTimer > 0 || r.kidsAssist) {
+      } else if (snowman || r.protectTimer > 0 || r.kidsAssist || tryAbsorbWipeout(r)) {
         r.velocity = scale(r.velocity, 0.72);
         r.compression = 0.9;
       } else {
@@ -1150,6 +1246,7 @@ function rideTown(r: RiderState, surface: SurfaceSampler, clock: RiderClock, loo
 function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather: WeatherState,
   clock: RiderClock) {
   bendKnees(r, clock);
+  tickPowerUps(r);
   clock.squat = 0;
   const loop = surface.getLoops?.()[0];
   if (loop && r.mode !== 'wipeout' && r.mode !== 'recover' && rideTown(r, surface, clock, loop)) {
@@ -1197,17 +1294,19 @@ function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather
   const steer = assistSteer(r, surface, s, clamp(input.steer, -1, 1));
   r.brake = smooth(r.brake, clamp(input.brake, 0, 1), 0.1);
   r.tuck = smooth(r.tuck, clamp(input.tuck, 0, 1) * (1 - r.brake), 0.18);
-  r.edgeAngle = smooth(r.edgeAngle, steer * gear.maxEdge, steer * r.edgeAngle < 0 ? gear.switchTime : gear.edgeTime);
+  const edgeTime = (steer * r.edgeAngle < 0 ? gear.switchTime : gear.edgeTime) / turnRate(r);
+  r.edgeAngle = smooth(r.edgeAngle, steer * gear.maxEdge, edgeTime);
   r.compression = smooth(r.compression, 0, 0.26);
 
   if (rideRail(r, surface, clock, steer)) return;
+  const airLift = hasModifier(r, 'big_air') ? MODIFIER.bigAirLift : 1;
   let tookOffThisTick = false;
   if (r.mode === 'ground') {
     const load = contactLoad(s, r.velocity);
     const jump = clock.jumpBuffer > 0 && (load <= 0 || !lipAhead(r, surface, clock.jumpBuffer));
     if (jump || load <= 0) {
       changeMode(r, 'air');
-      const lift = (jump ? gear.jumpVelocity : 0) + megaPop(r, s, surface);
+      const lift = ((jump ? gear.jumpVelocity : 0) + megaPop(r, s, surface)) * airLift;
       r.velocity = add(tangent(r.velocity, s.normal), s.normal, lift);
       clock.coyote = jump ? 0 : COYOTE_TIME;
       clock.jumpBuffer = 0;
@@ -1231,7 +1330,7 @@ function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather
     const pressed = clock.jump && !tookOffThisTick;
     const latePop = pressed && clock.coyote > 0;
     if (latePop) {
-      r.velocity = add(r.velocity, s.normal, gear.jumpVelocity);
+      r.velocity = add(r.velocity, s.normal, gear.jumpVelocity * airLift);
       clock.coyote = 0;
       r.jumpSeq++;
     }
@@ -1304,6 +1403,11 @@ function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather
     if (shielded) {
       if (r.kidsAssist && dot(r.velocity, normal) < -2) r.velocity = scale(r.velocity, 0.8);
       glanceOff(r, normal, snow.centerX);
+    } else if (tryAbsorbWipeout(r, impactSpeed)) {
+      slipPast(r, obs, snow.centerX);
+      const beside = surface.sampleSurface(r.position.x, r.position.z);
+      r.position.y = r.mode === 'ground' ? beside.height : Math.max(r.position.y, beside.height);
+      updateSurface(r, beside);
     } else {
       r.velocity = scale(normal, Math.min(2.4, impactSpeed * 0.12));
       changeMode(r, 'wipeout');

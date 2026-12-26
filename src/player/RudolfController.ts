@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { GearType, GrabKind, RiderState, Vec3, WeatherState } from '../core/Contracts';
+import type { GearType, GrabKind, HatId, RiderState, Vec3, WeatherState } from '../core/Contracts';
 import { applyHeroRim } from '../render/HeroRim';
 import { applyPBRTexturesToModel } from '../render/PBRTextures';
 
@@ -128,6 +128,8 @@ export class RudolfController {
   private noseMaterial: THREE.MeshStandardMaterial | null = null;
 
   private activeGear: GearType | null = null;
+  private equippedHat: HatId = 'classic';
+  private readonly customHats = new Map<Exclude<HatId, 'classic'>, THREE.Group>();
   private animTime = 0;
   private walkPhase = 0;
   private walkAmount = 0;
@@ -232,6 +234,7 @@ export class RudolfController {
     this.parts = this.bindParts(this.currentModel);
     this.attachAccessories();
     this.setGear(null);
+    this.setHat(this.equippedHat);
 
     // Load Blender-exported GLB asynchronously
     void this.loadModel(assetUrl);
@@ -258,11 +261,153 @@ export class RudolfController {
       this.parts = this.bindParts(this.currentModel);
       this.attachAccessories();
       this.setGear(this.activeGear);
+      this.setHat(this.equippedHat);
       return true;
     } catch {
       // Keep stylized fallback deer silently if GLB is unavailable
       return false;
     }
+  }
+
+  public setHat(hatId: HatId): void {
+    this.equippedHat = hatId;
+    if (this.parts.Hat) this.parts.Hat.visible = hatId === 'classic';
+    if (this.parts.HatTip) this.parts.HatTip.visible = hatId === 'classic';
+
+    if (hatId !== 'classic' && !this.customHats.has(hatId)) {
+      this.customHats.set(hatId, this.buildCustomHat(hatId));
+    }
+    const anchor = this.parts.Head ?? this.modelPivot;
+    // The exported Hat pivot is at eye level (0.255). Its own brim rises to 0.354.
+    // Our pieces start at the brim, just above the eyelids (0.315).
+    const brimY = this.currentModel.name === 'FallbackRudolf' ? 0.19 : 0.335;
+    for (const [id, hat] of this.customHats) {
+      if (hat.parent !== anchor) anchor.add(hat);
+      hat.position.set(0, this.parts.Head ? brimY : 1.82, this.parts.Head ? -0.01 : 0);
+      hat.visible = id === hatId;
+    }
+  }
+
+  public getHat(): HatId {
+    return this.equippedHat;
+  }
+
+  private buildCustomHat(id: Exclude<HatId, 'classic'>): THREE.Group {
+    const hat = new THREE.Group();
+    hat.name = `RudolfHat_${id}`;
+    const mat = (color: number, roughness = 0.75, metalness = 0, emissive = 0x000000) =>
+      new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive, emissiveIntensity: emissive ? 0.65 : 0 });
+    const gold = mat(0xeebd54, 0.27, 0.78);
+    const darkGold = mat(0x9d6723, 0.4, 0.65);
+    const cream = mat(0xffefd7, 0.96);
+    const red = mat(0x8e1728, 0.94);
+    const leather = mat(0x59311f, 0.91);
+    const ruby = mat(0xd32247, 0.15, 0.15, 0x7d0015);
+    const turquoise = mat(0x35d7d0, 0.19, 0.22, 0x0b4d50);
+    const blue = mat(0x7cd9ed, 0.12, 0.12, 0x163c50);
+    blue.transparent = true;
+    blue.opacity = 0.84;
+    blue.depthWrite = false;
+    const night = mat(0x182548, 0.78);
+    const litGold = mat(0xffd66b, 0.32, 0.35, 0xeda92e);
+    const add = (geometry: THREE.BufferGeometry, material: THREE.MeshStandardMaterial,
+      x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      mesh.scale.set(sx, sy, sz);
+      mesh.castShadow = true;
+      hat.add(mesh);
+      return mesh;
+    };
+    const ball = (material: THREE.MeshStandardMaterial, x: number, y: number, z: number,
+      sx: number, sy: number, sz: number) =>
+      add(new THREE.SphereGeometry(1, 16, 10), material, x, y, z, sx, sy, sz);
+    const band = (material: THREE.MeshStandardMaterial, radius: number, tube: number, y: number, z = 0) => {
+      const mesh = add(new THREE.TorusGeometry(radius, tube, 8, 32), material, 0, y, z);
+      mesh.rotation.x = Math.PI / 2;
+      return mesh;
+    };
+    const star = (material: THREE.MeshStandardMaterial, x: number, y: number, z: number, radius: number) => {
+      const shape = new THREE.Shape();
+      for (let i = 0; i < 10; i++) {
+        const angle = Math.PI / 2 + i * Math.PI / 5;
+        const r = i % 2 ? radius * 0.44 : radius;
+        const px = Math.cos(angle) * r;
+        const py = Math.sin(angle) * r;
+        if (i === 0) shape.moveTo(px, py); else shape.lineTo(px, py);
+      }
+      shape.closePath();
+      const mesh = add(new THREE.ExtrudeGeometry(shape, { depth: 0.007, bevelEnabled: true, bevelSize: 0.002, bevelThickness: 0.002, bevelSegments: 1 }), material, x, y, z);
+      return mesh;
+    };
+
+    if (id === 'santa_gold') {
+      // Short, swept velvet cap keeps the silhouette within the antlers.
+      ball(red, 0, 0.075, 0, 0.128, 0.135, 0.123);
+      const tip = add(new THREE.ConeGeometry(0.103, 0.235, 20, 1), red, 0.055, 0.204, -0.02);
+      tip.rotation.z = -0.4;
+      band(gold, 0.13, 0.012, 0.031);
+      band(cream, 0.135, 0.029, -0.004);
+      for (let i = 0; i < 14; i++) {
+        const a = i * Math.PI * 2 / 14;
+        ball(cream, Math.sin(a) * 0.139, -0.005, Math.cos(a) * 0.139, 0.032, 0.031, 0.032);
+      }
+      ball(gold, 0.115, 0.306, -0.044, 0.068, 0.068, 0.068);
+      for (let i = 0; i < 10; i++) {
+        const a = i * Math.PI * 2 / 10;
+        ball(litGold, 0.115 + Math.cos(a) * 0.055, 0.306 + Math.sin(a) * 0.055, -0.044, 0.013, 0.013, 0.013);
+      }
+    } else if (id === 'ushanka') {
+      ball(leather, 0, 0.073, 0, 0.14, 0.124, 0.125);
+      ball(mat(0x9f6534, 0.99), 0, 0.14, -0.01, 0.125, 0.075, 0.115);
+      ball(cream, 0, 0.037, 0.112, 0.121, 0.045, 0.035);
+      for (const side of [-1, 1]) {
+        const flap = ball(leather, side * 0.149, -0.03, 0.079, 0.042, 0.105, 0.072);
+        flap.rotation.z = side * 0.18;
+        ball(cream, side * 0.155, -0.047, 0.124, 0.026, 0.069, 0.025);
+        ball(gold, side * 0.154, -0.097, 0.143, 0.012, 0.012, 0.012);
+      }
+      star(ruby, 0, 0.067, 0.151, 0.044);
+    } else if (id === 'crown') {
+      const shell = add(new THREE.CylinderGeometry(0.126, 0.134, 0.095, 32, 1, true), gold, 0, 0.065, 0);
+      shell.material.side = THREE.DoubleSide;
+      band(darkGold, 0.132, 0.014, 0.014);
+      band(gold, 0.128, 0.012, 0.111);
+      for (let i = 0; i < 5; i++) {
+        const a = -Math.PI * 0.45 + i * Math.PI * 0.225;
+        const x = Math.sin(a) * 0.119;
+        const z = Math.cos(a) * 0.119;
+        add(new THREE.ConeGeometry(0.033, i === 2 ? 0.105 : 0.078, 8), gold, x, i === 2 ? 0.163 : 0.152, z);
+        ball(i % 2 ? turquoise : ruby, x, 0.073, z * 1.12, 0.018, 0.025, 0.011);
+        ball(litGold, x, i === 2 ? 0.218 : 0.191, z, 0.011, 0.011, 0.011);
+      }
+    } else if (id === 'aviator') {
+      ball(leather, 0, 0.067, 0, 0.139, 0.126, 0.13);
+      band(cream, 0.132, 0.021, 0.018);
+      for (const side of [-1, 1]) {
+        ball(leather, side * 0.144, -0.024, 0.078, 0.042, 0.082, 0.069);
+        ball(cream, side * 0.149, -0.026, 0.112, 0.025, 0.063, 0.043);
+        ball(darkGold, side * 0.059, 0.047, 0.133, 0.061, 0.046, 0.014);
+        const lens = ball(blue, side * 0.059, 0.047, 0.148, 0.049, 0.034, 0.009);
+        lens.userData.__excludeAO = true;
+        lens.castShadow = false;
+        ball(cream, side * 0.046, 0.061, 0.159, 0.012, 0.006, 0.003);
+      }
+      ball(darkGold, 0, 0.046, 0.128, 0.017, 0.018, 0.018);
+    } else {
+      // Midnight felt: a tilted crown, with stars on its camera-facing side.
+      ball(night, 0, 0.029, 0, 0.13, 0.052, 0.122);
+      const cone = add(new THREE.ConeGeometry(0.125, 0.36, 24), night, 0.048, 0.203, -0.012);
+      cone.rotation.z = -0.29;
+      band(gold, 0.136, 0.014, 0.016);
+      band(darkGold, 0.133, 0.007, 0.034);
+      for (const [x, y, size] of [[-0.048, 0.09, 0.025], [0.048, 0.14, 0.02], [0.015, 0.23, 0.024], [0.095, 0.065, 0.016]] as const) {
+        star(litGold, x, y, 0.122 - y * 0.18, size);
+      }
+      ball(litGold, 0.105, 0.362, -0.012, 0.02, 0.02, 0.02);
+    }
+    applyHeroRim(hat);
+    return hat;
   }
 
   public setGear(gear: GearType | null): void {
@@ -1671,6 +1816,7 @@ export class RudolfController {
         }
       }
     });
+    this.customHats.clear();
   }
 
   /**

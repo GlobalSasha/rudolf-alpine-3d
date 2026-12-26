@@ -3,11 +3,15 @@ import type {
   GameMode,
   GearType,
   GiftItem,
+  HatId,
   RiderState,
   RunMode,
+  RunModifierId,
+  RunResult,
   SurfaceSampler,
   TrackDefinition,
   TrackId,
+  TrailId,
   Vec3,
   WeatherKind,
 } from './Contracts';
@@ -16,7 +20,16 @@ import { InputManager } from './Input';
 import { AssetProgress, CHALET_ASSET_BYTES } from './AssetProgress';
 import { TRACK_LIST, TRACKS } from '../data/tracks';
 import { TrackSurface } from '../world/Surface';
-import { addBoostCharge, bounceSkater, createInitialRiderState, setKidsAssist, stepRiderPhysics } from '../physics/RiderPhysics';
+import {
+  activateMagnet,
+  activateShield,
+  addBoostCharge,
+  bounceSkater,
+  createInitialRiderState,
+  setKidsAssist,
+  setRunModifiers,
+  stepRiderPhysics,
+} from '../physics/RiderPhysics';
 import { createSnowUniforms, type SnowUniforms } from '../render/SnowMaterial';
 import { SnowDeformationSystem } from '../render/SnowDeformation';
 import { ContactShadow } from '../render/ContactShadow';
@@ -56,7 +69,12 @@ import {
 } from '../gameplay/DuelRival';
 import { BoostEffects } from '../render/BoostEffects';
 import { GhostRivalMesh } from '../world/GhostRivalMesh';
-import { GhostSystem, type GhostPose } from '../gameplay/GhostSystem';
+import { GhostSystem, listFamilyGhosts, type GhostPose } from '../gameplay/GhostSystem';
+import { getAdventCalendarDays, getDailyRunSpec, getTodayKey, MODIFIER_CATALOG, type DailyRunSpec } from '../gameplay/DailyRun';
+import { getMedal, getMedalThresholds } from '../gameplay/Medals';
+import { MAX_PROFILES, ProfileStore } from '../gameplay/ProfileStore';
+import { evaluateRunQuests, getRankInfo, getRunCookies, STAR_COOKIES } from '../gameplay/QuestSystem';
+import { buyOrEquipHat, buyOrEquipTrail, HATS, TRAILS, type WardrobeOutcome } from '../gameplay/Wardrobe';
 import { SessionMetrics } from '../gameplay/SessionMetrics';
 import { ScoreSystem, type FinalizeRunOutcome } from '../gameplay/ScoreSystem';
 import {
@@ -81,6 +99,14 @@ const FIXED_DT = 1 / 120;
 const WALK_SPEED = 3.4;
 /** Charge the Northern Boost gets from the rewards that only the game sees. Physics adds the rest. */
 const BOOST_CHARGE = { nearMiss: 0.18, slalom: 0.16 };
+/** Metres: how close a star or a power-up is picked up, how far the magnet reaches and where it lets a parcel in. */
+const STAR_REACH = 2.5;
+const POWER_UP_REACH = 2.4;
+const MAGNET_RANGE = 10.5;
+const MAGNET_CATCH = 2.2;
+const MAGNET_SECONDS = 8;
+const NEW_STAR_POINTS = 400;
+const OWNED_STAR_POINTS = 150;
 const COUNTDOWN_SECONDS = 2.6;
 /** The gate opens at 0.15, so a restart hands control back on the next frame. */
 const RESTART_COUNTDOWN_SECONDS = 0.15;
@@ -152,6 +178,21 @@ export class Game {
   private duelFX: BoostEffects | null = null;
   private ghostPose: GhostPose | null = null;
   private readonly metrics = new SessionMetrics();
+  private readonly profileStore: ProfileStore;
+  private selectedGhostProfileId: string | 'auto' = 'auto';
+
+  // The run's rules and what it has done for the quests so far
+  private activeModifiers: RunModifierId[] = [];
+  private isDailyRun = false;
+  private dailyDateKey = '';
+  private runBoostUses = 0;
+  private runSlalomGates = 0;
+  private runTricksCount = 0;
+  private runMaxStompStreak = 0;
+  private runNewStars = 0;
+  private lastSeenShieldBreakSeq = 0;
+  /** Parcels in the grip of the magnet: they keep coming even if it runs out on the way */
+  private readonly pulledGifts = new Set<string>();
   private kidsAssist = loadKidsAssist();
 
   // Mode & chalet state
@@ -246,7 +287,9 @@ export class Game {
     this.cameraCtrl = new CameraController(this.camera);
     this.cameraCtrl.setReducedMotion(window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     this.input = new InputManager(this.canvas);
+    this.profileStore = new ProfileStore();
     this.score = new ScoreSystem();
+    this.score.setProfileStore(this.profileStore);
     this.audio = new AudioEngine();
 
     this.savedSession = loadSavedSession();
@@ -339,6 +382,24 @@ export class Game {
       onUiTick: () => this.audio.playUITick(),
       onUiClick: () => this.audio.playUIClick(),
       onStarChime: (starIndex: number) => this.audio.playStarChime(starIndex),
+      onOpenClub: () => this.syncProfileToUI(),
+      onStartDailyRun: () => this.startDailyRun(),
+      onSelectProfile: (id: string) => this.selectProfile(id),
+      onCreateProfile: (name: string, avatar?: string) => {
+        const created = this.profileStore.createProfile(name, avatar);
+        if (created) this.selectProfile(created.id);
+      },
+      onRenameProfile: (id: string, name: string) => void this.profileStore.renameProfile(id, name),
+      onDeleteProfile: (id: string) => {
+        if (!this.canPause() && this.profileStore.deleteProfile(id)) this.applyProfile();
+      },
+      onBuyOrEquipHat: (id: HatId) => this.finishFitting(buyOrEquipHat(this.profileStore, id)),
+      onBuyOrEquipTrail: (id: TrailId) => this.finishFitting(buyOrEquipTrail(this.profileStore, id)),
+      onSelectGhostProfile: (id: string | 'auto') => {
+        this.selectedGhostProfileId = id;
+        this.syncGhostOptions();
+      },
+      onRequestGhostOptions: (trackId: TrackId, gear: GearType) => this.syncGhostOptions(trackId, gear),
     });
     this.applySettings();
     this.ui.setSettings(this.settings);
@@ -346,7 +407,11 @@ export class Game {
     this.ui.attachTouchInput(this.input);
 
     this.ui.setTracks(TRACK_LIST);
-    this.ui.setRecordProvider(this.score);
+    this.applyProfile();
+    this.profileStore.onChange(() => this.syncProfileToUI());
+    void this.profileStore.hydrateFromIndexedDB().then((restored) => {
+      if (restored && !this.disposed) this.applyProfile();
+    });
     this.ui.setSavedSession(this.savedSession);
     this.ui.setMuted(!this.soundEnabled);
     this.ui.setWeather('snow');
@@ -689,9 +754,86 @@ export class Game {
     return this.ghostPose;
   }
 
+  /** Brings everything that belongs to a profile in line with the active one. */
+  private applyProfile(): void {
+    this.score.reloadFromProfile();
+    if (!this.profileStore.getProfile(this.selectedGhostProfileId)) this.selectedGhostProfileId = 'auto';
+    this.applyWardrobe();
+    this.activeSlopeWorld?.syncOwnedStars(this.profileStore.getTrackStars(this.activeTrack.id));
+    this.ui.setRecordProvider(this.score);
+    this.syncProfileToUI();
+  }
+
+  private applyWardrobe(): void {
+    const { equippedHat, equippedTrail } = this.profileStore.getActiveProfile();
+    this.rudolf.setHat(equippedHat);
+    this.boostFX?.setTrailStyle(equippedTrail);
+  }
+
+  private finishFitting(outcome: WardrobeOutcome): void {
+    if (outcome.reason === 'not_enough_cookies') this.ui.showToast('Не хватает имбирного печенья');
+    if (!outcome.ok) return;
+    if (outcome.bought) this.audio.playWardrobeBuy();
+    else this.audio.playUIClick();
+    this.applyWardrobe();
+  }
+
+  /** Not in the middle of a run: its stars, score and ghost belong to whoever started it. */
+  private selectProfile(id: string): void {
+    if (this.canPause() || !this.profileStore.setActiveProfile(id)) return;
+    if (this.selectedGhostProfileId === id) this.selectedGhostProfileId = 'auto';
+    this.applyProfile();
+  }
+
+  private syncProfileToUI(): void {
+    const active = this.profileStore.getActiveProfile();
+    const today = getTodayKey();
+    this.ui.setProfileState({
+      active, profiles: this.profileStore.listProfiles(), maxProfiles: MAX_PROFILES,
+      rank: getRankInfo(active.completedQuests), totalStars: this.profileStore.getTotalStars(),
+    });
+    this.ui.setClubData({
+      hats: HATS, trails: TRAILS, quests: active.activeQuests, daily: getDailyRunSpec(today),
+      dailyDone: active.adventStickers.includes(today), modifiers: MODIFIER_CATALOG,
+      calendar: getAdventCalendarDays(active.adventStickers),
+    });
+  }
+
+  private syncGhostOptions(trackId: TrackId = this.activeTrack.id, gear: GearType = this.activeGear): void {
+    this.ui.setFamilyGhostOptions(listFamilyGhosts(this.profileStore, trackId, gear), this.selectedGhostProfileId);
+  }
+
+  private syncRunStarsHud(): void {
+    this.ui.setRunStarsHud((this.activeSlopeWorld?.stars ?? []).map(({ index, collectedThisRun, alreadyOwned }) => (
+      { index, collectedThisRun, alreadyOwned })));
+  }
+
+  private syncPowerUpHud(rider: RiderState): void {
+    this.ui.setPowerUpHud({
+      magnetSeconds: rider.magnetTimer, magnetEndless: this.activeModifiers.includes('magnet_bag'),
+      shield: rider.shieldCharges > 0,
+    });
+  }
+
+  /** The run of the day, from the club or straight from the main menu. */
+  private startDailyRun(): void {
+    if (this.soundEnabled) this.audio.unlock();
+    this.audio.playUIClick();
+    if (!this.hasEntered) {
+      this.hasEntered = true;
+      this.ui.hideMainMenu(true);
+      this.input.setEnabled(true);
+    }
+    const daily = getDailyRunSpec();
+    void this.startSlopeRun(daily.trackId, daily.gear, 'solo', daily);
+  }
+
   private retryRun(): void {
     if (this.slopeReady) this.restartSlopeRunFast();
-    else void this.startSlopeRun(this.activeTrack.id, this.activeGear, this.activeRunMode);
+    else {
+      const daily = this.isDailyRun ? getDailyRunSpec(this.dailyDateKey) : undefined;
+      void this.startSlopeRun(this.activeTrack.id, this.activeGear, this.activeRunMode, daily);
+    }
   }
 
   /** Back to the start gate of the same track, gear and mode in the world that is already built. */
@@ -710,7 +852,12 @@ export class Game {
     this.beginRun(RESTART_COUNTDOWN_SECONDS);
   }
 
-  private async startSlopeRun(trackId: TrackId, gear: GearType, runMode: RunMode = 'solo'): Promise<void> {
+  private async startSlopeRun(
+    trackId: TrackId, gear: GearType, runMode: RunMode = 'solo', daily?: DailyRunSpec,
+  ): Promise<void> {
+    this.isDailyRun = daily !== undefined;
+    this.dailyDateKey = daily?.dateKey ?? '';
+    this.activeModifiers = daily ? [...daily.modifiers] : [];
     this.activeTrack = TRACKS[trackId] ?? TRACKS.sunnegga;
     this.activeGear = gear;
     this.activeRunMode = runMode;
@@ -793,6 +940,16 @@ export class Game {
     // Initialize physics rider state
     this.riderState = createInitialRiderState(this.activeGear, this.physicsSurface);
     setKidsAssist(this.riderState, this.kidsAssist);
+    setRunModifiers(this.riderState, this.activeModifiers);
+    this.runBoostUses = this.runSlalomGates = this.runTricksCount = 0;
+    this.runMaxStompStreak = this.runNewStars = this.lastSeenShieldBreakSeq = 0;
+    this.pulledGifts.clear();
+    this.activeSlopeWorld?.syncOwnedStars(this.profileStore.getTrackStars(this.activeTrack.id));
+    this.applyWardrobe();
+    this.syncRunStarsHud();
+    this.syncPowerUpHud(this.riderState);
+    this.syncGhostOptions();
+    this.ui.setActiveModifiersHud(this.activeModifiers);
     this.prevRiderMode = this.riderState.mode;
     this.wasBoosting = false;
     this.lastSeenTrickSeq = 0;
@@ -834,8 +991,11 @@ export class Game {
 
     // Start score tracking & countdown
     this.score.startRun(this.activeTrack.id, this.activeGear, this.activeGifts.length);
+    this.score.setScoreMultiplier(this.activeModifiers.includes('double_points') ? 2 : 1);
     const best = this.score.getBestRecord(this.activeTrack.id, this.activeGear);
-    this.ghost.startRun(this.activeTrack, this.activeGear, this.activeSurface, best?.bestScore ?? 0);
+    this.ghost.startRun(this.activeTrack, this.activeGear, this.activeSurface, best?.bestScore ?? 0, {
+      profileStore: this.profileStore, rivalProfileId: this.selectedGhostProfileId,
+    });
     this.ghostPose = this.ghostMesh ? this.ghost.sampleAt(0, this.activeSurface) : null;
     this.ghostMesh?.update(0, this.getGhostPose());
 
@@ -1399,7 +1559,10 @@ export class Game {
     this.lastSeenJumpSeq = this.riderState.jumpSeq;
     if (popped || (this.riderState.mode === 'air' && this.prevRiderMode === 'ground')) this.audio.playJump();
 
-    if (this.riderState.boostActive && !this.wasBoosting) this.audio.playTurboBoost();
+    if (this.riderState.boostActive && !this.wasBoosting) {
+      this.runBoostUses++;
+      this.audio.playTurboBoost();
+    }
     this.wasBoosting = this.riderState.boostActive;
 
     // Detect mode transitions for audio & score
@@ -1419,6 +1582,14 @@ export class Game {
         this.setMode('RIDING');
       }
       this.prevRiderMode = this.riderState.mode;
+    }
+
+    // The Snow Shield took a fall for the rider
+    if (this.riderState.shieldBreakSeq !== this.lastSeenShieldBreakSeq) {
+      this.lastSeenShieldBreakSeq = this.riderState.shieldBreakSeq;
+      this.audio.playShieldBreak();
+      this.boostFX?.shatterShield(position);
+      this.ui.showTrickPopup('❄ ЩИТ СПАС!');
     }
 
     // Detect physical tree & B-Net fence impacts for 3D shudder, canopy snowfall & audio
@@ -1443,6 +1614,7 @@ export class Game {
       if (!landing.rail && landing.airTime > 0.18) this.audio.playLanding((landing.impact - 2) / 8);
       if (landing.perfect) {
         const streak = landing.stompStreak ?? this.riderState.stompStreak;
+        this.runMaxStompStreak = Math.max(this.runMaxStompStreak, streak);
         this.audio.playPerfectStomp(streak);
         this.boostFX?.stomp(position, this.riderState.surfaceNormal, streak);
       }
@@ -1468,13 +1640,15 @@ export class Game {
       this.lastSeenTrickSeq = this.riderState.trickSeq;
       if (this.riderState.lastTrickBonus > 0) {
         this.score.addTrickPoints(this.riderState.lastTrickBonus);
+        this.runTricksCount++;
         // A grind also increments trickSeq on exit. Its entry already has a rail marker.
         if (!wasGrinding) this.score.recordEvent(progress, lateral, 'trick');
         if (this.riderState.mode !== 'air') this.audio.playTrickStomp(this.riderState.lastTrickBonus);
       }
       if (!perfect && this.riderState.lastTrickText) {
         const stomp = this.riderState.stompBoost > 0 ? '  ЧИСТЫЙ СТОМП!' : '';
-        this.ui.showTrickPopup(this.riderState.lastTrickText + stomp);
+        const doubled = this.activeModifiers.includes('double_points') ? ' ×2' : '';
+        this.ui.showTrickPopup(this.riderState.lastTrickText + doubled + stomp);
       }
     }
 
@@ -1495,6 +1669,7 @@ export class Game {
       if (feature.kind === 'turbo_gate') {
         this.audio.playTurboBoost();
       } else if (feature.kind === 'slalom_gate') {
+        this.runSlalomGates++;
         addBoostCharge(this.riderState, BOOST_CHARGE.slalom);
         this.audio.playSlalomGate(Math.max(1, Math.round((feature.points - 100) / 50)));
       } else if (feature.kind === 'snowman') {
@@ -1513,12 +1688,17 @@ export class Game {
     const rz = this.riderState.position.z;
     const reach = giftReach(this.riderState);
 
+    const magnetTarget = { x: rx, y: ry, z: rz };
     for (const gift of this.activeGifts) {
       if (gift.collected) continue;
       const dx = gift.x - rx;
       const dy = (gift.y + 0.5) - ry;
       const dz = gift.z - rz;
-      if (dx * dx + dy * dy + dz * dz <= reach * reach) {
+      const distanceSq = dx * dx + dy * dy + dz * dz;
+      if (this.riderState.magnetTimer > 0 && distanceSq <= MAGNET_RANGE * MAGNET_RANGE) this.pulledGifts.add(gift.id);
+      const pulled = this.pulledGifts.has(gift.id) ? this.activeSlopeWorld.pullGiftToward(gift.id, magnetTarget, dt) : null;
+      const caught = pulled && Math.hypot(pulled.x - rx, pulled.y - ry, pulled.z - rz) <= MAGNET_CATCH;
+      if (caught || distanceSq <= reach * reach) {
         const res = this.score.collectGift(gift);
         this.score.recordEvent(progress, lateral, 'gift');
         if (res) {
@@ -1528,6 +1708,8 @@ export class Game {
         }
       }
     }
+
+    this.collectPickups(this.riderState, this.activeSlopeWorld, magnetTarget);
 
     // Update score, visuals, trails, and camera
     const sampleGroundY = (x: number, z: number) => this.activeSurface!.sampleSurface(x, z).height;
@@ -1544,7 +1726,11 @@ export class Game {
       runTime, position, Boolean(this.riderState.mode === 'air' || this.riderState.grinding || this.riderState.inLoop));
     this.ghostPose = this.ghostMesh ? this.ghost.sampleAt(runTime, this.activeSurface) : null;
     this.ghostMesh?.update(dt, this.getGhostPose());
-    this.boostFX?.update(dt, position, this.riderState.boostActive);
+    this.boostFX?.update(dt, position, this.riderState.boostActive, {
+      speed: this.riderState.speed,
+      shieldActive: this.riderState.shieldCharges > 0,
+      magnetActive: this.riderState.magnetTimer > 0,
+    });
     this.activeSlopeWorld.update(dt, this.elapsedTime, weatherState, this.sky.getSunDirection(), this.riderState.position);
     const ambushEv = this.activeSlopeWorld.updateGrinchAmbush(dt, this.elapsedTime, this.riderState);
     if (ambushEv) {
@@ -1621,6 +1807,7 @@ export class Game {
     this.cameraCtrl.updateRiding(dt, this.riderState, this.mode, sampleGroundY);
     const duelSnap = this.duelState ? buildDuelLiveSnapshot(this.duelState, this.riderState) : null;
     this.ui.updateRidingHUD(this.riderState, this.score.getSnapshot(), this.activeTrack.name, this.activeTrack.difficulty, this.activeTrack, duelSnap);
+    this.syncPowerUpHud(this.riderState);
     if (perfect) this.ui.showPerfectStomp(landing.stompStreak ?? this.riderState.stompStreak);
     this.ui.setSpeedLines(speedRush(this.riderState.speed, this.cameraCtrl.getSurge()));
 
@@ -1628,7 +1815,8 @@ export class Game {
     if (this.riderState.finished) {
       const outcome = this.score.finalizeRun();
       outcome.result.runMode = this.activeRunMode;
-      this.ghost.finishRun(outcome.result.score, outcome.isNewRecord);
+      this.ghost.finishRun(outcome.result.score, outcome.isNewRecord, this.profileStore);
+      this.rewardRun(outcome.result);
       this.metrics.recordRunFinish();
       if (this.duelState) {
         outcome.result.duel = finalizeDuelResult(
@@ -1650,6 +1838,70 @@ export class Game {
       this.ghostMesh?.reset();
       this.setMode('FINISH');
     }
+  }
+
+  /** Stars and power-ups within reach of `body`, the middle of the rider. */
+  private collectPickups(rider: RiderState, world: SlopeWorld, body: Vec3): void {
+    const within = (item: Vec3, reach: number) => Math.hypot(item.x - body.x, item.y - body.y, item.z - body.z) <= reach;
+    for (const item of world.powerUps) {
+      if (item.collected || !within(item, POWER_UP_REACH)) continue;
+      world.collectPowerUp(item.id);
+      this.audio.playPowerUp(item.kind);
+      if (item.kind === 'magnet') {
+        activateMagnet(rider, MAGNET_SECONDS);
+        this.ui.showTrickPopup('🧲 МАГНИТ ПОДАРКОВ!');
+      } else {
+        activateShield(rider);
+        this.ui.showTrickPopup('❄ СНЕЖНЫЙ ЩИТ!');
+      }
+    }
+    for (const star of world.stars) {
+      if (star.collectedThisRun || !within(star, STAR_REACH)) continue;
+      world.collectStar(star.id);
+      this.audio.playStarCollect(star.index);
+      if (this.profileStore.markStarCollected(star.trackId, star.index)) {
+        this.runNewStars++;
+        // Paid at once, so that leaving before the finish does not lose it. The finish only counts it in.
+        this.profileStore.addCookies(STAR_COOKIES);
+        this.score.addBonusPoints(NEW_STAR_POINTS);
+        this.ui.showTrickPopup(`★ ЗВЕЗДА ТРАССЫ! +${STAR_COOKIES} 🍪`);
+      } else {
+        this.score.addBonusPoints(OWNED_STAR_POINTS);
+        this.ui.showTrickPopup(`★ ЗВЕЗДА! +${OWNED_STAR_POINTS}`);
+      }
+      this.syncRunStarsHud();
+    }
+  }
+
+  /** Cookies, the advent sticker and quests for a finished run, noted in its result. */
+  private rewardRun(result: RunResult): void {
+    const newSticker = this.isDailyRun && this.profileStore.recordAdventSticker(this.dailyDateKey);
+    const cookies = getRunCookies({
+      gifts: result.giftsCollected, medal: getMedal(result.score, getMedalThresholds(this.activeTrack)),
+      newStars: this.runNewStars, newSticker,
+    });
+    this.profileStore.updateProfile((profile) => {
+      const quests = evaluateRunQuests(profile, {
+        giftsCollected: result.giftsCollected,
+        maxStompStreak: this.runMaxStompStreak,
+        tricksCount: this.runTricksCount,
+        boostUses: this.runBoostUses,
+        slalomGates: this.runSlalomGates,
+        newStars: this.runNewStars,
+        cleanFinish: result.wipeouts === 0,
+        isDailyRun: this.isDailyRun,
+        isDuel: this.activeRunMode === 'duel',
+      });
+      result.cookiesEarned = cookies + quests.bonusCookies;
+      result.completedQuestTitles = quests.completedTitles;
+      result.rankUp = quests.rankUp;
+      profile.cookies += result.cookiesEarned - this.runNewStars * STAR_COOKIES;
+    });
+    result.newStars = this.runNewStars;
+    result.dailyCompleted = this.isDailyRun;
+    result.dailyStickerDate = newSticker ? this.dailyDateKey : null;
+    result.activeModifiers = [...this.activeModifiers];
+    if (result.completedQuestTitles?.length) this.audio.playQuestComplete();
   }
 
   private updateContactShadow(): void {

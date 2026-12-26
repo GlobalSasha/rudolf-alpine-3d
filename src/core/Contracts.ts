@@ -114,6 +114,84 @@ export interface MegaJump extends TrackJump {
   pop: number;
 }
 
+export type HatId = 'classic' | 'santa_gold' | 'crown' | 'ushanka' | 'aviator' | 'star_wizard';
+export type TrailId = 'snow_classic' | 'aurora' | 'gold_stars' | 'candy_cane' | 'frost_crystal' | 'rainbow_comet';
+
+export type PowerUpKind = 'magnet' | 'shield';
+
+export interface PowerUpItem {
+  id: string;
+  kind: PowerUpKind;
+  x: number;
+  y: number;
+  z: number;
+  collected: boolean;
+}
+
+/** One of the three collectible stars of a track. */
+export interface TrackStar {
+  id: string;
+  trackId: TrackId;
+  index: 0 | 1 | 2;
+  x: number;
+  y: number;
+  z: number;
+  collectedThisRun: boolean;
+  /** The active profile picked it up in an earlier run */
+  alreadyOwned: boolean;
+}
+
+export type RunModifierId =
+  | 'big_air'
+  | 'magnet_bag'
+  | 'shield_scarf'
+  | 'double_points'
+  | 'turbo_charge'
+  | 'feather_turn';
+export type RunModifiers = Partial<Record<RunModifierId, boolean>>;
+
+export type QuestKind =
+  | 'gifts_run'
+  | 'gifts_total'
+  | 'stomp_streak'
+  | 'tricks_run'
+  | 'boost_uses'
+  | 'slalom_gates'
+  | 'collect_star'
+  | 'clean_finish'
+  | 'daily_run'
+  | 'duel_finish';
+
+export interface QuestProgress {
+  id: string;
+  kind: QuestKind;
+  title: string;
+  target: number;
+  progress: number;
+  rewardCookies: number;
+  completed: boolean;
+}
+
+/** One member of the family. Records, leaderboard and ghosts are stored next to it by profile id. */
+export interface PlayerProfile {
+  id: string;
+  name: string;
+  avatar: string;
+  createdAt: number;
+  cookies: number;
+  completedQuests: number;
+  unlockedHats: HatId[];
+  equippedHat: HatId;
+  unlockedTrails: TrailId[];
+  equippedTrail: TrailId;
+  stars: Partial<Record<TrackId, [boolean, boolean, boolean]>>;
+  /** Dates of finished daily runs, YYYY-MM-DD */
+  adventStickers: string[];
+  activeQuests: QuestProgress[];
+  /** Quests handed out so far: picks the next one and keeps ids unique */
+  questCounter: number;
+}
+
 export type TrackFeatureKind = 'turbo_gate' | 'slalom_gate' | 'mogul' | 'snowman' | 'ice_block';
 
 /** Arcade object standing on the piste. */
@@ -345,6 +423,13 @@ export interface RiderState {
   /** «Малыш» mode: no wipeouts, a pull towards the piste centre and automatic boosts */
   kidsAssist: boolean;
 
+  /** Snow Shield: 0 or 1, breaks instead of the rider whether it came from a pick-up or the scarf */
+  shieldCharges: number;
+  shieldBreakSeq: number;     // increments each time the shield takes a wipeout
+  /** Seconds of gift magnet left */
+  magnetTimer: number;
+  activeModifiers?: RunModifierId[];
+
   /** Latest gate passed or obstacle hit / cleared */
   lastFeature: TrackFeatureEvent | null;
 
@@ -443,6 +528,16 @@ export interface RunResult {
   maxSpeedKmh: number;
   bestCombo: number;
   wipeouts: number;
+  /** Everything the run paid: finish, medal, new stars, the daily sticker and quests */
+  cookiesEarned?: number;
+  newStars?: number;
+  completedQuestTitles?: string[];
+  rankUp?: { rank: number; title: string } | null;
+  /** This was the daily run, whether or not its sticker is new */
+  dailyCompleted?: boolean;
+  /** Date of the sticker won by this very run, null when that day already had one */
+  dailyStickerDate?: string | null;
+  activeModifiers?: RunModifierId[];
 }
 
 export interface InteractablePrompt {

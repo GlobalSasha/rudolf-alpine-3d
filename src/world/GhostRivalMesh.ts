@@ -88,7 +88,10 @@ function silhouette() {
     opacity: 0.48,
     fog: false,
     vertexColors: true,
-    uniforms: { time: { value: 0 }, opacity: { value: 0.48 } },
+    uniforms: {
+      time: { value: 0 }, opacity: { value: 0.48 }, family: { value: false },
+      pink: { value: new THREE.Color(0xff7ac6) }, violet: { value: new THREE.Color(0xb78bfa) },
+    },
     vertexShader: `
       varying vec3 tint;
       varying float rim, height;
@@ -101,12 +104,20 @@ function silhouette() {
       }`,
     fragmentShader: `
       uniform float time, opacity;
+      uniform bool family;
+      uniform vec3 pink, violet;
       varying vec3 tint;
       varying float rim, height;
       void main(){
         float shine = pow(.5+.5*cos(height*7.-time*3.),12.);
         vec3 edge = mix(vec3(.1,1.,1.),vec3(1.,.8,.22),smoothstep(.6,1.9,height));
-        gl_FragColor = vec4(tint*(.8+.38*shine)+edge*(rim*1.9+.11*shine),opacity+.38*rim);
+        vec3 coat = tint;
+        if (family) {
+          edge = mix(violet, pink, smoothstep(.6,1.9,height));
+          coat = mix(violet, pink, tint.r) * (.15 + .85 * max(tint.r, tint.g));
+          coat = mix(coat, vec3(1.,.79,.93), tint.r*tint.g);
+        }
+        gl_FragColor = vec4(coat*(.8+.38*shine)+edge*(rim*1.9+.11*shine),opacity+.38*rim);
         #include <colorspace_fragment>
       }`,
   });
@@ -128,7 +139,8 @@ export class GhostRivalMesh {
       toneMapped: false,
     }),
   );
-  private label = '';
+  private label: string | null = null;
+  private family = false;
   private emission = 0;
 
   constructor() {
@@ -143,7 +155,12 @@ export class GhostRivalMesh {
     this.reset();
   }
 
-  private paintLabel(label: string): void {
+  private paintLabel(label: string, family: boolean): void {
+    if (family !== this.family) {
+      this.family = family;
+      this.body.material.uniforms.family.value = family;
+      this.stars.setColors(family ? 0xff7ac6 : 0xffbb27, family ? 0xffdc85 : 0x32f6ff);
+    }
     this.label = label;
     const c = this.canvas.getContext('2d')!;
     c.clearRect(0, 0, 384, 96);
@@ -152,13 +169,18 @@ export class GhostRivalMesh {
     c.fillStyle = '#082a40';
     c.fill();
     c.lineWidth = 5;
-    c.strokeStyle = '#ffdc85';
+    if (family) {
+      const border = c.createLinearGradient(0, 0, 384, 0);
+      border.addColorStop(0, '#ff7ac6');
+      border.addColorStop(1, '#b78bfa');
+      c.strokeStyle = border;
+    } else c.strokeStyle = '#ffdc85';
     c.stroke();
     c.textAlign = 'center';
-    c.fillStyle = '#74f6ff';
+    c.fillStyle = family ? '#ff7ac6' : '#74f6ff';
     c.font = 'bold 53px sans-serif';
-    c.fillText('✦', 53, 67);
-    c.fillStyle = '#fff2c3';
+    c.fillText(family ? '◆' : '✦', 53, 67);
+    c.fillStyle = family ? '#ffe4f7' : '#fff2c3';
     c.fillText(label, 215, 66, 270);
     this.map.needsUpdate = true;
   }
@@ -169,7 +191,8 @@ export class GhostRivalMesh {
       return;
     }
     this.root.visible = true;
-    if (pose.label !== this.label) this.paintLabel(pose.label);
+    const family = pose.isFamilyGhost === true;
+    if (pose.label !== this.label || family !== this.family) this.paintLabel(pose.label, family);
     this.body.material.uniforms.time.value += dt;
     this.body.position.copy(pose);
     this.body.rotation.set(pose.inAir ? -0.14 : 0.12, pose.yaw, 0, 'YXZ');

@@ -1,5 +1,6 @@
-import type { GearType, SurfaceSampler, TrackDefinition, Vec3 } from '../core/Contracts';
+import type { GearType, SurfaceSampler, TrackDefinition, TrackId, Vec3 } from '../core/Contracts';
 import { getMedal, getMedalThresholds, nextMedal, type Medal } from './Medals';
+import { DEFAULT_PROFILE_ID, type GhostPayload, type ProfileStore } from './ProfileStore';
 
 type TargetMedal = Exclude<Medal, 'none'>;
 
@@ -19,6 +20,24 @@ export interface GhostPose extends Vec3 {
   label: string;
   /** Medal this pace is worth, null for the personal best */
   targetMedal: TargetMedal | null;
+  /** Rides the line of another family profile */
+  isFamilyGhost?: boolean;
+  rivalProfileName?: string;
+}
+
+/** Another profile's run that can be raced on a track. */
+export interface FamilyGhostOption {
+  profileId: string;
+  profileName: string;
+  avatar: string;
+  gear: GearType;
+  score: number;
+}
+
+export interface GhostRunOptions {
+  profileStore?: ProfileStore;
+  /** `auto` or nothing: the next medal, then the personal best */
+  rivalProfileId?: string | 'auto';
 }
 
 const STORAGE_PREFIX = 'rudolf_alpine_ghost_v1:';
@@ -38,20 +57,36 @@ const usualPace = (track: TrackDefinition) => 13 + 28 * track.verticalDrop / tra
 
 /** Rides ahead of the player: at the pace of the next medal, or along the personal best once gold is won. */
 export class GhostSystem {
-  private key = '';
+  /** `trackId:gear` */
+  private slot = '';
   private path: GhostSample[] = [];
   private label = '';
   private targetMedal: TargetMedal | null = null;
+  private rivalName: string | null = null;
   private recording: GhostSample[] = [];
   /** Latest position between two samples, so that the ghost ends on the finish line and not just before it */
   private tail: GhostSample | null = null;
   private cursor = 0;
 
-  public startRun(track: TrackDefinition, gear: GearType, surface: SurfaceSampler, bestScore: number): void {
-    this.key = `${STORAGE_PREFIX}${track.id}:${gear}`;
+  public startRun(
+    track: TrackDefinition, gear: GearType, surface: SurfaceSampler, bestScore: number, options: GhostRunOptions = {},
+  ): void {
+    const { profileStore: store, rivalProfileId: rivalId } = options;
+    this.slot = `${track.id}:${gear}`;
+    this.rivalName = null;
     this.reset();
+    if (store && rivalId && rivalId !== 'auto') {
+      const rival = store.getProfile(rivalId);
+      const run = rival && findFamilyRun(store, rivalId, track.id, gear);
+      if (run) {
+        this.rivalName = this.label = rival.name;
+        this.targetMedal = null;
+        this.path = run.path;
+        return;
+      }
+    }
     const target = nextMedal(getMedal(bestScore, getMedalThresholds(track)));
-    const record = target ? null : loadGhost(this.key);
+    const record = target ? null : loadGhost(this.slot, store);
     // Gold won before ghosts existed leaves nothing to replay, so the gold pace stands in until the next record.
     this.targetMedal = record ? null : target ?? 'gold';
     this.label = this.targetMedal ? MEDAL_LABELS[this.targetMedal] : RECORD_LABEL;
@@ -73,10 +108,10 @@ export class GhostSystem {
     if (!last || t >= last.t + SAMPLE_SECONDS - 1e-6) this.recording.push(this.tail);
   }
 
-  public finishRun(score: number, isNewBest: boolean): void {
+  public finishRun(score: number, isNewBest: boolean, profileStore?: ProfileStore): void {
     const last = this.recording[this.recording.length - 1];
     if (last && this.tail && this.tail.t > last.t) this.recording.push(this.tail);
-    if (isNewBest && this.recording.length > 1) saveGhost(this.key, score, this.recording);
+    if (isNewBest && this.recording.length > 1) saveGhost(this.slot, score, this.recording, profileStore);
   }
 
   /** Pose at run time `t`. Before the start and past the finish the ghost waits at the end of its line. */
@@ -96,7 +131,12 @@ export class GhostSystem {
     const from = headingAt(path, i);
     const turn = headingAt(path, i + 1) - from;
     const yaw = from + Math.atan2(Math.sin(turn), Math.cos(turn)) * f;
-    return { x, y, z, yaw, inAir, label: this.label, targetMedal: this.targetMedal };
+    const pose: GhostPose = { x, y, z, yaw, inAir, label: this.label, targetMedal: this.targetMedal };
+    if (this.rivalName) {
+      pose.isFamilyGhost = true;
+      pose.rivalProfileName = this.rivalName;
+    }
+    return pose;
   }
 }
 
@@ -144,28 +184,57 @@ function planPace(track: TrackDefinition, surface: SurfaceSampler, pace: number)
   }
 }
 
+/** The other profiles with a run on this track: on the same gear if there is one, else their best on any gear. */
+export function listFamilyGhosts(store: ProfileStore, trackId: TrackId, gear: GearType): FamilyGhostOption[] {
+  const activeId = store.getActiveProfile().id;
+  return store.listProfiles().filter(p => p.id !== activeId).flatMap(({ id, name, avatar }) => {
+    const run = findFamilyRun(store, id, trackId, gear);
+    return run ? [{ profileId: id, profileName: name, avatar, gear: run.gear, score: run.score }] : [];
+  });
+}
+
+function findFamilyRun(store: ProfileStore, profileId: string, trackId: TrackId, gear: GearType) {
+  const runs = store.listGhostKeys(profileId).filter(key => key.startsWith(`${trackId}:`)).flatMap(key => {
+    const saved = store.getGhost(key, profileId);
+    const path = unpack(saved?.d);
+    return path ? [{ gear: key.slice(trackId.length + 1) as GearType, score: Number(saved?.score) || 0, path }] : [];
+  });
+  return runs.find(r => r.gear === gear) ?? runs.sort((a, b) => b.score - a.score)[0] ?? null;
+}
+
+/** The keys from before profiles hold the first profile's runs and must not leak into anyone else's. */
+const usesOldKeys = (store?: ProfileStore) => !store || store.getActiveProfile().id === DEFAULT_PROFILE_ID;
+
 /** Stored as one flat list of integers, `t, z, x, y, air` in hundredths: about 10 KB for a full run. */
-function saveGhost(key: string, score: number, samples: GhostSample[]): void {
+function saveGhost(slot: string, score: number, samples: GhostSample[], store?: ProfileStore): void {
+  const d = samples.flatMap(s => [s.t, s.z, s.x, s.y].map(v => Math.round(v * 100)).concat(s.air));
+  const payload: GhostPayload = { score, d };
+  store?.saveGhost(slot, payload);
+  if (!usesOldKeys(store)) return;
   try {
     if (typeof localStorage === 'undefined') return;
-    const d = samples.flatMap(s => [s.t, s.z, s.x, s.y].map(v => Math.round(v * 100)).concat(s.air));
-    localStorage.setItem(key, JSON.stringify({ score, d }));
+    localStorage.setItem(STORAGE_PREFIX + slot, JSON.stringify(payload));
   } catch {
     // Quota or privacy mode: the run simply is not replayed.
   }
 }
 
-function loadGhost(key: string): GhostSample[] | null {
+function loadGhost(slot: string, store?: ProfileStore): GhostSample[] | null {
+  const own = unpack(store?.getGhost(slot)?.d);
+  if (own || !usesOldKeys(store)) return own;
   try {
     if (typeof localStorage === 'undefined') return null;
-    const d = (JSON.parse(localStorage.getItem(key) ?? 'null') as { d?: unknown } | null)?.d;
-    if (!Array.isArray(d) || d.length < 10 || d.length % 5 || !d.every(Number.isFinite)) return null;
-    const samples: GhostSample[] = [];
-    for (let i = 0; i < d.length; i += 5) {
-      samples.push({ t: d[i] / 100, z: d[i + 1] / 100, x: d[i + 2] / 100, y: d[i + 3] / 100, air: d[i + 4] ? 1 : 0 });
-    }
-    return samples;
+    return unpack((JSON.parse(localStorage.getItem(STORAGE_PREFIX + slot) ?? 'null') as { d?: unknown } | null)?.d);
   } catch {
     return null;
   }
+}
+
+function unpack(d: unknown): GhostSample[] | null {
+  if (!Array.isArray(d) || d.length < 10 || d.length % 5 || !d.every(Number.isFinite)) return null;
+  const samples: GhostSample[] = [];
+  for (let i = 0; i < d.length; i += 5) {
+    samples.push({ t: d[i] / 100, z: d[i + 1] / 100, x: d[i + 2] / 100, y: d[i + 3] / 100, air: d[i + 4] ? 1 : 0 });
+  }
+  return samples;
 }

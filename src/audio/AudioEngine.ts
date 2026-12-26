@@ -367,6 +367,47 @@ export class AudioEngine {
     osc.stop(start + duration);
   }
 
+  /** Rising hum for the magnet, icy shimmer for the shield. */
+  public playPowerUp(kind: 'magnet' | 'shield'): void {
+    if (kind === 'magnet') {
+      this.townNote(196, 587, 0, 0.45, 0.12);
+      this.townNote(294, 880, 0.09, 0.5, 0.09);
+      this.townNote(1175, 1175, 0.24, 0.4, 0.06);
+    } else {
+      [1047, 1568, 2093].forEach((hz, i) => {
+        this.townNote(hz, hz, i * 0.06, 0.7, 0.08);
+        this.townNote(hz * 2.76, hz * 2.76, i * 0.06, 0.25, 0.025);
+      });
+    }
+  }
+
+  /** Ice cracks and its splinters ring down the scale. */
+  public playShieldBreak(): void {
+    this.townNote(220, 70, 0, 0.32, 0.18);
+    [3136, 2637, 2093, 1760, 1319].forEach((hz, i) => this.townNote(hz, hz * 0.94, i * 0.045, 0.3, 0.07));
+  }
+
+  /** Each of the three stars starts a third higher than the one before. */
+  public playStarCollect(index: number): void {
+    const root = [523.25, 659.25, 783.99][clamp(Math.floor(index), 0, 2)];
+    [1, 1.25, 1.5, 2].forEach((ratio, i) => {
+      this.townNote(root * ratio, root * ratio, i * 0.08, 0.9, 0.12);
+      this.townNote(root * ratio * 2.76, root * ratio * 2.76, i * 0.08, 0.3, 0.03);
+    });
+  }
+
+  public playQuestComplete(): void {
+    [392, 523.25, 659.25, 783.99, 1046.5].forEach((hz, i) => this.townNote(hz, hz, i * 0.1, i === 4 ? 1.3 : 0.5, 0.11));
+  }
+
+  /** Two coins and a small bell. */
+  public playWardrobeBuy(): void {
+    this.townNote(1319, 1319, 0, 0.16, 0.09);
+    this.townNote(1760, 1760, 0.08, 0.4, 0.09);
+    this.townNote(1047, 1047, 0.2, 0.8, 0.08);
+    this.townNote(1568, 1568, 0.2, 0.8, 0.05);
+  }
+
   public playClockChime(): void {
     [392, 523.25, 659.25, 784].forEach((hz, i) => {
       this.townNote(hz, hz, i * 0.21, 2.3, 0.16);

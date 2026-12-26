@@ -4,14 +4,20 @@ import type {
   DuelLiveSnapshot,
   GameMode,
   GearType,
+  HatId,
   InteractablePrompt,
+  PlayerProfile,
+  QuestProgress,
   RiderState,
   RunMode,
+  RunModifierId,
   RunResult,
   SnowType,
   TrackDefinition,
   TrackDifficulty,
   TrackId,
+  TrackStar,
+  TrailId,
   WeatherKind,
 } from '../core/Contracts';
 import type { LeaderboardEntry, ScoreSnapshot, TrackBestRecord } from '../gameplay/ScoreSystem';
@@ -23,6 +29,10 @@ import {
   type HintContext,
   type SavedSession,
 } from '../gameplay/GameSave';
+import type { AdventDaySlot, DailyRunSpec, MODIFIER_CATALOG } from '../gameplay/DailyRun';
+import type { FamilyGhostOption } from '../gameplay/GhostSystem';
+import type { RankInfo } from '../gameplay/QuestSystem';
+import type { HATS, TRAILS } from '../gameplay/Wardrobe';
 import { countTrophies, getMedal, getMedalThresholds, type Medal } from '../gameplay/Medals';
 import { CHALET_TRACKS } from '../audio/AudioEngine';
 import type { InputManager } from '../core/Input';
@@ -33,6 +43,19 @@ import { MenuBackdrop } from './MenuBackdrop';
 import { TrackMiniMap, renderRunReplaySvg } from './TrackMiniMap';
 import { GearPreview3D } from './GearPreview3D';
 import { TRACK_LIST } from '../data/tracks';
+
+const CLUB_TITLES = { daily: 'Заезд дня', quests: 'Задания', wardrobe: 'Гардероб', family: 'Семья' };
+type ClubTab = keyof typeof CLUB_TITLES;
+const CLUB_TABS = Object.keys(CLUB_TITLES) as ClubTab[];
+
+// Profile names and avatars can also come from an imported save.
+function escapeUI(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+}
+
+function starRow(stars: readonly boolean[] = []): string {
+  return [0, 1, 2].map(i => stars[i] ? '★' : '☆').join(' ');
+}
 
 export interface UICallbacks {
   onEnterChalet: () => void;
@@ -58,6 +81,59 @@ export interface UICallbacks {
   onUiTick?: () => void;
   onUiClick?: () => void;
   onStarChime?: (starIndex: number) => void;
+  /** The club is about to open: the game answers with fresh `setProfileState` and `setClubData`. */
+  onOpenClub?: () => void;
+  onStartDailyRun?: () => void;
+  onSelectProfile?: (profileId: string) => void;
+  onCreateProfile?: (name: string, avatar?: string) => void;
+  onRenameProfile?: (profileId: string, name: string) => void;
+  onDeleteProfile?: (profileId: string) => void;
+  onBuyOrEquipHat?: (hatId: HatId) => void;
+  onBuyOrEquipTrail?: (trailId: TrailId) => void;
+  onSelectGhostProfile?: (profileId: string | 'auto') => void;
+  /** Another track or gear is picked in the wizard: the game answers with `setFamilyGhostOptions`. */
+  onRequestGhostOptions?: (trackId: TrackId, gear: GearType) => void;
+}
+
+export interface ProfileUIState {
+  active: PlayerProfile;
+  profiles: PlayerProfile[];
+  maxProfiles: number;
+  rank: RankInfo;
+  /** 0..48 */
+  totalStars: number;
+}
+
+export interface ClubUIData {
+  hats: typeof HATS;
+  trails: typeof TRAILS;
+  quests: QuestProgress[];
+  daily: DailyRunSpec;
+  /** Today's sticker is already won */
+  dailyDone: boolean;
+  modifiers: typeof MODIFIER_CATALOG;
+  calendar: AdventDaySlot[];
+}
+
+export interface PowerUpHudState {
+  /** Seconds left, 0 when off */
+  magnetSeconds: number;
+  /** The bag keeps the magnet on for the whole run, so there is nothing to count down */
+  magnetEndless: boolean;
+  shield: boolean;
+}
+
+export type RunStarHud = Pick<TrackStar, 'index' | 'collectedThisRun' | 'alreadyOwned'>;
+
+/** Everything the game has handed over for the club, the ride HUD and the ghost picker. */
+export interface Wave2UIState {
+  profile: ProfileUIState | null;
+  club: ClubUIData | null;
+  powerUps: PowerUpHudState;
+  runStars: RunStarHud[];
+  modifiers: RunModifierId[];
+  familyGhosts: FamilyGhostOption[];
+  selectedGhostId: string | 'auto';
 }
 
 export interface UIBestRecordProvider {
@@ -457,6 +533,10 @@ export class UIManager {
   private savedSession: SavedSession | null = null;
   private settings: GameSettings = { ...DEFAULT_SETTINGS };
   private kidsAssist = false;
+  private readonly wave2: Wave2UIState = {
+    profile: null, club: null, powerUps: { magnetSeconds: 0, magnetEndless: false, shield: false },
+    runStars: [], modifiers: [], familyGhosts: [], selectedGhostId: 'auto',
+  };
   private touchControls: TouchControls | null = null;
   private activePrompt: InteractablePrompt | null = null;
   private shownHint: HintContext | null = null;
@@ -598,7 +678,7 @@ export class UIManager {
   }
 
   private syncTouchControls(): void {
-    this.touchControls?.setContext(this.currentMode, this.started && !this.paused, this.activePrompt);
+    this.touchControls?.setContext(this.currentMode, this.started && !this.paused && !this.clubDialog.open, this.activePrompt);
   }
 
   public setTracks(tracks: TrackDefinition[]): void {
@@ -651,12 +731,274 @@ export class UIManager {
     return this.kidsAssist;
   }
 
+  private clubDialog!: HTMLDialogElement;
+  private clubPanel!: HTMLElement;
+  private clubTab: ClubTab = 'daily';
+  private magnetBadge!: HTMLElement;
+  private shieldBadge!: HTMLElement;
+  private shownMagnet = 0;
+  private shownShield = false;
+
+  private bindClub(): void {
+    this.clubDialog = this.q<HTMLDialogElement>('[data-role="club"]');
+    this.clubPanel = this.q('[data-role="club-panel"]');
+    this.magnetBadge = this.q('[data-role="magnet"]');
+    this.shieldBadge = this.q('[data-role="shield"]');
+    this.root.querySelectorAll('[data-action="open-club"]').forEach(button => {
+      button.addEventListener('click', () => {
+        this.callbacks.onOpenClub?.();
+        this.clubDialog.showModal();
+        this.selectClubTab('daily');
+        this.syncTouchControls();
+      });
+    });
+    this.clubDialog.addEventListener('close', () => this.syncTouchControls());
+    this.clubDialog.addEventListener('keydown', ev => {
+      ev.stopPropagation(); // Typing in a name must never steer Rudolf or change the weather.
+      if (!(ev.target instanceof HTMLElement) || !ev.target.hasAttribute('data-club-tab')) return;
+      const index = CLUB_TABS.indexOf(this.clubTab);
+      const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: CLUB_TABS.length - 1 }[ev.key];
+      if (next === undefined) return;
+      ev.preventDefault();
+      this.selectClubTab(CLUB_TABS[(next + CLUB_TABS.length) % CLUB_TABS.length]);
+    });
+    this.clubDialog.addEventListener('click', ev => {
+      const btn = (ev.target as HTMLElement).closest('button');
+      if (!btn || btn.disabled) return;
+      const d = btn.dataset;
+      if (d.clubTab) this.selectClubTab(d.clubTab as ClubTab);
+      if (d.action === 'close-club') this.clubDialog.close();
+      if (d.action === 'start-daily') {
+        this.clubDialog.close();
+        this.callbacks.onStartDailyRun?.();
+      }
+      if (d.hat) this.callbacks.onBuyOrEquipHat?.(d.hat as HatId);
+      if (d.trail) this.callbacks.onBuyOrEquipTrail?.(d.trail as TrailId);
+      if (this.runInProgress()) return;
+      if (d.profile) this.callbacks.onSelectProfile?.(d.profile);
+      if (d.quickName) {
+        const input = this.q<HTMLInputElement>('[data-role="new-name"]');
+        input.value = d.quickName;
+        input.focus();
+      }
+      if (d.deleteProfile) {
+        const p = this.wave2.profile?.profiles.find(p => p.id === d.deleteProfile);
+        if (p && window.confirm(`Удалить профиль «${p.name}» вместе с рекордами и призраками?`)) {
+          this.callbacks.onDeleteProfile?.(p.id);
+        }
+      }
+    });
+    this.clubDialog.addEventListener('submit', ev => {
+      ev.preventDefault();
+      const form = ev.target as HTMLFormElement;
+      const data = new FormData(form);
+      const name = String(data.get('name') ?? '').trim();
+      if (!name || this.runInProgress()) return;
+      if (form.dataset.rename) this.callbacks.onRenameProfile?.(form.dataset.rename, name);
+      else this.callbacks.onCreateProfile?.(name, String(data.get('avatar')));
+    });
+    this.q<HTMLSelectElement>('[data-role="ghost-select"]').addEventListener('change', ev => {
+      this.callbacks.onSelectGhostProfile?.((ev.target as HTMLSelectElement).value);
+      // The game can answer for the last ridden track first. Refresh for the wizard selection.
+      this.requestGhostOptions();
+    });
+  }
+
+  private runInProgress(): boolean {
+    return this.runLoading || !!this.pausedGearOrigin || ['COUNTDOWN', 'RIDING', 'WIPEOUT', 'RECOVERY'].includes(this.currentMode);
+  }
+
+  private selectClubTab(tab: ClubTab): void {
+    this.clubTab = tab;
+    this.clubDialog.querySelectorAll<HTMLButtonElement>('[data-club-tab]').forEach(button => {
+      const active = button.dataset.clubTab === tab;
+      button.setAttribute('aria-selected', String(active));
+      button.tabIndex = active ? 0 : -1;
+      if (active) button.focus({ preventScroll: true });
+    });
+    this.clubPanel.setAttribute('aria-labelledby', 'club-' + tab);
+    this.clubPanel.scrollTop = 0;
+    this.renderClub();
+  }
+
+  private renderClub(): void {
+    const { profile, club } = this.wave2;
+    if (!this.clubDialog.open || !profile || !club) return;
+    const { active, rank } = profile;
+    const { daily } = club;
+    const focus = document.activeElement;
+    const focusIndex = focus instanceof HTMLElement && this.clubPanel.contains(focus)
+      ? Array.from(this.clubPanel.querySelectorAll<HTMLElement>('button,input')).indexOf(focus)
+      : -1;
+    const scroll = this.clubPanel.scrollTop;
+    let html = '';
+    switch (this.clubTab) {
+      case 'daily':
+        html = `<div class="club-daily">
+          <section class="club-card club-today">
+            <small>Сегодня · ${GEAR_FULL_LABELS[daily.gear]}</small>
+            <h3>${this.trackDefMap.get(daily.trackId)?.name}</h3>
+            ${daily.modifiers.map(id => {
+              const m = club.modifiers.find(m => m.id === id)!;
+              return `<div class="club-mod"><span>${m.icon}</span><div><b>${m.name}</b><p>${m.description}</p></div></div>`;
+            }).join('')}
+            <p>${daily.stickerEmoji} ${club.dailyDone ? 'Наклейка уже в коллекции' : 'Доберись до финиша за наклейкой'}</p>
+            <button class="club-primary" data-action="start-daily" ${this.runInProgress() ? 'disabled' : ''}>Поехали в Заезд дня!</button>
+          </section>
+          <section class="club-card">
+            <h3>Адвент-календарь</h3>
+            <div class="club-calendar">${club.calendar.map(day => `
+              <div class="${day.collected ? 'won' : ''}" ${day.isToday ? 'aria-current="date"' : ''} title="${day.dayLabel}">
+                <span>${day.collected ? day.stickerEmoji : ''}</span>${day.dayLabel}
+              </div>`).join('')}</div>
+            <p>Пропущенные дни остаются пустыми. Все наклейки сохраняются.</p>
+          </section>
+        </div>`;
+        break;
+      case 'quests': {
+        const bar = (value: number, max: number, label: string) =>
+          `<div class="club-meter"><progress value="${value}" max="${max}" aria-label="${escapeUI(label)}"></progress>${value} / ${max}</div>`;
+        html = `<section class="club-card club-rank"><small>Ранг лыжника · ${rank.rank}/10</small>
+          <h3>${rank.title}</h3>${bar(rank.inRankProgress, rank.nextRankNeed, 'Ранг лыжника')}</section>
+          ${club.quests.map(q => `<section class="club-card">
+            <div class="club-row"><b>${escapeUI(q.title)}</b><strong>+${q.rewardCookies} 🍪</strong></div>
+            ${bar(q.progress, q.target, q.title)}</section>`).join('')}`;
+        break;
+      }
+      case 'wardrobe': {
+        const shelf = (title: string, type: 'hat' | 'trail', items: ClubUIData['hats'] | ClubUIData['trails'],
+          unlocked: readonly string[], equipped: string) => `<h3>${title}</h3><div class="club-shelf">${items.map(item => {
+          const wearing = item.id === equipped;
+          const owned = unlocked.includes(item.id);
+          return `<section class="club-card club-item" title="${item.description}">
+            <span style="background:linear-gradient(125deg,${item.colors.join(',')})">${item.icon}</span>
+            <b>${item.name}</b>
+            <button data-${type}="${item.id}" aria-pressed="${wearing}" ${wearing || (!owned && active.cookies < item.price) ? 'disabled' : ''}>
+              ${wearing ? 'Надето' : owned ? 'Надеть' : `Купить · ${item.price} 🍪`}</button></section>`;
+        }).join('')}</div>`;
+        html = `<strong class="club-balance">🍪 ${active.cookies}</strong>` +
+          shelf('Шапки', 'hat', club.hats, active.unlockedHats, active.equippedHat) +
+          shelf('Шлейфы', 'trail', club.trails, active.unlockedTrails, active.equippedTrail);
+        break;
+      }
+      case 'family': {
+        const locked = this.runInProgress();
+        const field = 'name="name" maxlength="16" required pattern=".*\\S.*" autocomplete="off"';
+        html = `<h3>Семья · ${profile.profiles.length} / ${profile.maxProfiles}</h3>
+          ${locked ? '<p>Закончи спуск, чтобы сменить или создать профиль.</p>' : ''}
+          <fieldset ${locked ? 'disabled' : ''}>${profile.profiles.map(p => {
+            const id = escapeUI(p.id), name = escapeUI(p.name);
+            return `<div class="club-card club-member">
+              <button data-profile="${id}" aria-pressed="${p.id === active.id}">${escapeUI(p.avatar)} ${name} ${p.id === active.id ? '✓' : ''}</button>
+              <form data-rename="${id}"><input ${field} value="${name}" aria-label="Новое имя для ${name}"><button>Сохранить</button></form>
+              ${profile.profiles.length > 1 ? `<button data-delete-profile="${id}" aria-label="Удалить профиль ${name}">Удалить</button>` : ''}
+            </div>`;
+          }).join('')}
+          ${profile.profiles.length < profile.maxProfiles ? `<form class="club-card club-new">
+            <h3>Новый профиль</h3>
+            <div class="club-avatars" role="radiogroup" aria-label="Аватар">${['🦌','🐧','🐻','🦊','🦉','⛄'].map((a,i) =>
+              `<label><input type="radio" name="avatar" value="${a}" ${i ? '' : 'checked'}><span>${a}</span></label>`).join('')}</div>
+            <div class="club-names">${['Мама','Папа','Саша'].map(name =>
+              `<button type="button" data-quick-name="${name}">${name}</button>`).join('')}</div>
+            <div class="club-row"><input ${field} data-role="new-name" aria-label="Имя нового профиля" placeholder="Твоё имя">
+            <button class="club-primary">Создать</button></div>
+          </form>` : ''}</fieldset>`;
+      }
+    }
+    this.clubPanel.innerHTML = html;
+    this.clubPanel.scrollTop = scroll;
+    if (focusIndex >= 0) {
+      const next = this.clubPanel.querySelectorAll<HTMLElement>('button,input')[focusIndex];
+      (next && !next.matches(':disabled,[data-delete-profile]') ? next : this.clubPanel).focus({ preventScroll: true });
+    }
+  }
+
+  private requestGhostOptions(): void {
+    this.callbacks.onRequestGhostOptions?.(this.selectedTrackId, this.selectedGear);
+  }
+
+
+  public getWave2State(): Readonly<Wave2UIState> {
+    return this.wave2;
+  }
+
+  public setProfileState(state: ProfileUIState): void {
+    this.wave2.profile = state;
+    const { active, rank, totalStars } = state;
+    const content = `<span class="club-avatar">${escapeUI(active.avatar)}</span>
+      <span class="club-identity"><b>${escapeUI(active.name)}</b><small>Ранг ${rank.rank}</small></span>
+      <span class="club-wallet">🍪 ${active.cookies} <strong>★ ${totalStars}/48</strong></span>`;
+    this.root.querySelectorAll('[data-role="profile"]').forEach(el => { el.innerHTML = content; });
+    this.q('[data-role="total-stars"]').textContent = `★ ${totalStars} / 48`;
+    if (this.isGearSelectOpen()) {
+      this.renderTrackCards();
+      this.requestGhostOptions();
+    }
+    this.renderClub();
+  }
+
+  public setClubData(data: ClubUIData): void {
+    this.wave2.club = data;
+    this.renderClub();
+    if (this.wave2.modifiers.length) this.setActiveModifiersHud(this.wave2.modifiers);
+  }
+
+  /** Called on every frame of a ride. */
+  public setPowerUpHud(state: PowerUpHudState): void {
+    this.wave2.powerUps = state;
+    const seconds = state.magnetEndless ? Infinity : Math.max(0, Math.ceil(state.magnetSeconds));
+    if (seconds !== this.shownMagnet) {
+      if (!!seconds !== !!this.shownMagnet) {
+        this.magnetBadge.classList.toggle('alpine-hidden', !seconds);
+      }
+      this.shownMagnet = seconds;
+      this.magnetBadge.textContent = state.magnetEndless ? '🧲 ∞' : `🧲 ${seconds} с`;
+    }
+    if (state.shield !== this.shownShield) {
+      this.shownShield = state.shield;
+      this.shieldBadge.classList.toggle('alpine-hidden', !state.shield);
+    }
+  }
+
+  public setRunStarsHud(stars: RunStarHud[]): void {
+    this.wave2.runStars = stars;
+    const found = [false, false, false];
+    for (const star of stars) found[star.index] = star.collectedThisRun;
+    const row = this.q('[data-role="run-stars"]');
+    row.textContent = starRow(found);
+    row.setAttribute('aria-label', `Звёзды заезда: ${found.filter(Boolean).length} из 3`);
+  }
+
+  public setActiveModifiersHud(modifiers: RunModifierId[]): void {
+    this.wave2.modifiers = modifiers;
+    const row = this.q('[data-role="run-modifiers"]');
+    row.classList.toggle('alpine-hidden', !modifiers.length);
+    row.innerHTML = modifiers.length ? 'Заезд дня ' + modifiers.map(id => {
+      const m = this.wave2.club?.modifiers.find(item => item.id === id);
+      return m ? `<span title="${m.name}" aria-label="${m.name}">${m.icon}<b>${m.name}</b></span>` : '';
+    }).join('') : '';
+  }
+
+  public setFamilyGhostOptions(options: FamilyGhostOption[], selectedId: string | 'auto'): void {
+    this.wave2.familyGhosts = options;
+    this.wave2.selectedGhostId = selectedId;
+    const picker = this.q<HTMLSelectElement>('[data-role="ghost-select"]');
+    this.q('[data-role="ghost-picker"]').classList.toggle('alpine-hidden', !options.length);
+    picker.replaceChildren(new Option('Авто (Медаль)', 'auto'),
+      ...options.map(p => new Option(`${p.avatar} ${p.profileName}`, p.profileId)));
+    picker.value = options.some(p => p.profileId === selectedId) ? selectedId : 'auto';
+  }
+
   /** The gear wizard can be open over a paused run, which the game itself still sees as paused. */
   public isGearSelectOpen(): boolean {
     return this.currentMode === 'GEAR_SELECT';
   }
 
   public handleBackAction(): boolean {
+    if (this.clubDialog.open) {
+      this.clubDialog.close();
+      return true;
+    }
     if (this.iosGuideOpen) {
       this.closeIosGuide();
       return true;
@@ -733,6 +1075,7 @@ export class UIManager {
       this.clearSliderScrollTimers();
     }
     this.currentMode = mode;
+    this.renderClub();
     if (mode !== 'RIDING') {
       this.paused = false;
     }
@@ -971,6 +1314,16 @@ export class UIManager {
     const track = this.trackDefMap.get(result.trackId) ?? TRACK_LIST[0];
     const th = getMedalThresholds(track);
     const medal = getMedal(result.score, th);
+    const rewards = this.q('[data-role="finish-rewards"]');
+    const items = [
+      result.cookiesEarned && `+${result.cookiesEarned} 🍪`,
+      result.newStars && `+${result.newStars} ★`,
+      ...(result.completedQuestTitles ?? []).map(title => `✓ ${title}`),
+      result.rankUp && `Ранг ${result.rankUp.rank} · ${result.rankUp.title}`,
+      result.dailyStickerDate && `❄ Наклейка Адвента · ${result.dailyStickerDate.split('-').reverse().join('.')}`,
+    ].filter((item): item is string => !!item);
+    rewards.classList.toggle('alpine-hidden', !items.length);
+    rewards.innerHTML = items.map(item => `<span>${escapeUI(item)}</span>`).join('');
     const miss = result.nearMissMedal;
     const banner = this.q('[data-role="near-medal"]');
     banner.classList.toggle('alpine-hidden', !miss);
@@ -1025,11 +1378,11 @@ export class UIManager {
         const lit = idx < starCount;
         const size = idx === 1 ? 82 : 68;
         const cls = `toy-finish-star ${idx === 1 ? 'is-mid' : ''} ${lit ? 'is-lit' : 'is-empty'}`;
-        return `<span class="${cls}" style="--star-delay:${160 + idx * 170}ms">${toyStarSvg(lit, size)}</span>`;
+        return `<span class="${cls}" style="--star-delay:${idx * 60}ms">${toyStarSvg(lit, size)}</span>`;
       })
       .join('');
     for (let i = 0; i < starCount; i++) {
-      this.starChimeTimers.push(window.setTimeout(() => this.callbacks.onStarChime?.(i), 180 + i * 170));
+      this.starChimeTimers.push(window.setTimeout(() => this.callbacks.onStarChime?.(i), 60 + i * 60));
     }
 
     const tricksTotal = (result.breakdown?.tricksCount ?? 0) + (result.breakdown?.railsCount ?? 0);
@@ -1218,6 +1571,7 @@ export class UIManager {
   }
 
   public dispose(): void {
+    this.clubDialog.close();
     cancelAnimationFrame(this.totalFrame);
     for (const id of this.starChimeTimers) window.clearTimeout(id);
     this.starChimeTimers.length = 0;
@@ -1271,6 +1625,9 @@ export class UIManager {
             </header>
 
             <nav class="ny-menu-nav" aria-label="Меню запуска">
+              <button type="button" class="club-entry" data-menu-item="club" data-action="open-club" aria-haspopup="dialog">
+                <span data-role="profile"></span><span class="club-link">Альпийский клуб ›</span>
+              </button>
               <button type="button" class="ny-menu-btn ny-btn-primary" data-action="continue-game" data-menu-item="0">
                 <span class="ny-btn-main">
                   <span class="ny-btn-title">Продолжить</span>
@@ -1307,7 +1664,7 @@ export class UIManager {
               </div>
 
               <details class="ny-settings">
-                <summary class="ny-settings-summary" data-menu-item="3">Настройки</summary>
+                <summary class="ny-settings-summary" data-action="toggle-settings" data-menu-item="3">Настройки</summary>
                 ${renderSettingsPanel()}
               </details>
 
@@ -1365,10 +1722,23 @@ export class UIManager {
         </div>
       </div>
 
+      <dialog class="club-dialog" data-role="club" aria-labelledby="club-title">
+        <header><h2 id="club-title">Альпийский клуб</h2>
+          <button data-action="close-club" aria-label="Закрыть клуб">✕</button>
+        </header>
+        <nav role="tablist" aria-label="Разделы клуба">${CLUB_TABS.map(tab =>
+          `<button role="tab" id="club-${tab}" data-club-tab="${tab}" aria-controls="club-panel">${CLUB_TITLES[tab]}</button>`
+        ).join('')}</nav>
+        <div id="club-panel" role="tabpanel" data-role="club-panel" tabindex="0"></div>
+      </dialog>
+
       <!-- Chalet / Yard HUD -->
       <div class="alpine-hidden" data-role="chalet-hud">
         <div class="alpine-hud-top">
           <div class="alpine-location-block">
+            <button type="button" class="club-entry" data-action="open-club" aria-haspopup="dialog" title="Альпийский клуб">
+              <span data-role="profile"></span>
+            </button>
             <div class="alpine-glass-pill">
               <span class="alpine-dot"></span>
               <span class="alpine-location-name" data-role="location-label">Шале Рудольфа</span>
@@ -1410,6 +1780,12 @@ export class UIManager {
                 <span class="alpine-metric-label">Подарки</span>
                 <span class="alpine-metric-value" data-role="gifts-val">0 / 0</span>
               </div>
+            </div>
+            <div class="club-ride">
+              <span data-role="run-stars" aria-label="Звёзды заезда">☆ ☆ ☆</span>
+              <span class="alpine-hidden" data-role="magnet"></span>
+              <span class="alpine-hidden" data-role="shield">❄ Щит</span>
+              <span class="alpine-hidden" data-role="run-modifiers"></span>
             </div>
             <div class="alpine-combo-badge alpine-hidden" data-role="combo-badge">
               <span class="alpine-combo-text" data-role="combo-text">×1.25</span>
@@ -1580,6 +1956,7 @@ export class UIManager {
                   })
                   .join('')}
               </div>
+              <span class="gs-counter" data-role="total-stars">★ 0 / 48</span>
               <span class="gs-counter" data-role="slide-counter">1 / ${TRACK_LIST.length}</span>
             </div>
             <div class="gs-shell">
@@ -1587,6 +1964,9 @@ export class UIManager {
               <div class="gs-slider gs-track-slider" data-role="track-grid"></div>
               <button type="button" class="gs-btn gs-round gs-arrow next" data-action="track-next" aria-label="Следующая трасса">›</button>
             </div>
+            <label class="club-ghost alpine-hidden" data-role="ghost-picker">Призрак
+              <select data-role="ghost-select" aria-label="Призрак"></select>
+            </label>
             <div class="gs-dots" data-role="slider-dots" role="group" aria-label="Навигация по трассам"></div>
           </section>
 
@@ -1670,6 +2050,7 @@ export class UIManager {
           </div>
           <div class="toy-finish-stats" data-role="finish-stats"></div>
           <div class="toy-duel-compare alpine-hidden" data-role="finish-duel-compare"></div>
+          <div class="club-rewards alpine-hidden" data-role="finish-rewards" aria-label="Награды" tabindex="0"></div>
           <details class="toy-route-peek" data-role="finish-route-details">
             <summary>🗺 Показать маршрут спуска</summary>
             <div class="delivery-map">
@@ -2070,6 +2451,7 @@ export class UIManager {
       });
     });
 
+    this.bindClub();
     this.bindSettingsPanels();
     this.q('[data-action="next-chalet-track"]').addEventListener('click', () => {
       const ids = Object.keys(CHALET_TRACKS) as GameSettings['chaletTrack'][];
@@ -2188,6 +2570,9 @@ export class UIManager {
 
   public setRunLoading(loading: boolean): void {
     this.runLoading = loading;
+    this.root.querySelectorAll<HTMLButtonElement>('[data-action="open-club"]').forEach(button => {
+      button.disabled = loading;
+    });
     this.syncWizardFooter();
   }
 
@@ -2262,6 +2647,23 @@ export class UIManager {
   }
 
   private readonly handleMenuKeydown = (ev: KeyboardEvent): void => {
+    if (this.clubDialog.open) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        this.clubDialog.close();
+      }
+      return;
+    }
+    if (this.started && ev.target instanceof HTMLElement && ev.target.matches('.club-entry') &&
+        (ev.key === 'Enter' || ev.code === 'Space')) {
+      ev.stopPropagation();
+      return;
+    }
+    if (ev.target instanceof HTMLSelectElement && ev.key !== 'Escape') {
+      ev.stopPropagation();
+      return;
+    }
     if (this.iosGuideOpen) {
       if (ev.key === 'Escape' || ev.key === 'Enter' || ev.code === 'Space') {
         ev.preventDefault();
@@ -2447,7 +2849,10 @@ export class UIManager {
     this.wizardEl.classList.toggle('gs-animated', this.wizardInput === 'pointer');
     this.syncGearStepUI();
     if (step === 'gear') this.scrollSelectedGearIntoView('auto');
-    if (step === 'tracks') this.renderTrackCards();
+    if (step === 'tracks') {
+      this.renderTrackCards();
+      this.requestGhostOptions();
+    }
     this.gearPreview3D?.setActive(this.started && this.currentMode === 'GEAR_SELECT' && step === 'gear');
   }
 
@@ -2517,6 +2922,7 @@ export class UIManager {
     const steps = Math.abs(GEAR_ORDER.indexOf(gear) - GEAR_ORDER.indexOf(this.selectedGear));
     this.callbacks.onUiTick?.();
     this.selectedGear = gear;
+    this.requestGhostOptions();
     this.gearPreview3D?.setGear(gear);
     this.syncGearSliderChrome();
     this.mountGearStageIntoSelected();
@@ -2554,6 +2960,7 @@ export class UIManager {
     }
     if (closest && closest !== this.selectedGear) {
       this.selectedGear = closest;
+      this.requestGhostOptions();
       this.gearPreview3D?.setGear(closest);
       this.syncGearSliderChrome();
       this.mountGearStageIntoSelected();
@@ -2603,6 +3010,7 @@ export class UIManager {
     this.visibleTrackIds = visibleTracks.map((t) => t.id);
     if (visibleTracks.length > 0 && !this.visibleTrackIds.includes(this.selectedTrackId)) {
       this.selectedTrackId = visibleTracks[0].id;
+      this.requestGhostOptions();
     }
 
     this.trackGridEl.innerHTML = visibleTracks
@@ -2610,8 +3018,8 @@ export class UIManager {
         const diff = DIFFICULTY_INFO[t.difficulty];
         const def = this.trackDefMap.get(t.id);
         const rec = this.recordProvider?.getBestRecord(t.id, this.selectedGear) ?? null;
-        const medal = def ? getMedal(bestScore(t.id), getMedalThresholds(def)) : 'none';
-        const starCount = medal === 'gold' ? 3 : medal === 'silver' ? 2 : medal === 'bronze' ? 1 : 0;
+        const stars = this.wave2.profile?.active.stars[t.id];
+        const starCount = stars?.filter(Boolean).length ?? 0;
         const gifts = def?.giftCount ?? 0;
         const jumps = def?.jumps.length ?? 0;
         const tunnels = def?.tunnels?.length ?? 0;
@@ -2631,7 +3039,7 @@ export class UIManager {
             <div class="gs-panel">
               <div class="gs-track-head">
                 <span class="gs-diff-pill"><span class="alpine-diff-dot" style="background:${diff.dotColor};color:${diff.dotColor}"></span>${diff.label}</span>
-                <span class="gs-stars">${renderStars(starCount, 3)}</span>
+                <span class="club-track-stars">${starRow(stars)}</span>
               </div>
               <h3 class="gs-title">${t.name}</h3>
               <p class="gs-text">${t.subtitle}</p>
@@ -2668,6 +3076,7 @@ export class UIManager {
     const steps = Math.abs(this.visibleTrackIds.indexOf(id) - this.visibleTrackIds.indexOf(this.selectedTrackId));
     this.callbacks.onUiTick?.();
     this.selectedTrackId = id;
+    this.requestGhostOptions();
     this.syncSliderChrome();
     this.scrollSelectedCardIntoView(glide(steps));
   }
@@ -2705,6 +3114,7 @@ export class UIManager {
     }
     if (closestId && closestId !== this.selectedTrackId) {
       this.selectedTrackId = closestId;
+      this.requestGhostOptions();
       this.syncSliderChrome();
     }
   }

@@ -1,6 +1,7 @@
 import type { GearType, GiftItem, RunResult, RunTelemetryPoint, RunTelemetryEvent, RunTelemetryEventKind, TrackId } from '../core/Contracts';
 import { TRACKS } from '../data/tracks';
 import { getMedalThresholds, getNearMissMedal } from './Medals';
+import type { ProfileStore } from './ProfileStore';
 
 export interface TrackBestRecord {
   bestScore: number;
@@ -53,6 +54,7 @@ const MAX_LEADERBOARD_ENTRIES = 24;
 const COMBO_WINDOW_SECONDS = 4.5;
 const COMBO_STEP = 0.25;
 const COMBO_MAX = 5.0;
+const MAX_SCORE_MULTIPLIER = 4;
 
 export class ScoreSystem {
   private trackId: TrackId = 'sunnegga';
@@ -80,15 +82,36 @@ export class ScoreSystem {
 
   private records: Record<string, TrackBestRecord> = {};
   private leaderboard: LeaderboardEntry[] = [];
+  private profileStore: ProfileStore | null = null;
+  /** Gifts and tricks are worth this many times more, 1 outside of modified runs */
+  private scoreMultiplier = 1;
 
   constructor() {
     this.records = this.loadRecords();
     this.leaderboard = this.loadLeaderboard();
   }
 
+  /** From now on records and the leaderboard belong to the active profile. Null goes back to the shared ones. */
+  public setProfileStore(store: ProfileStore | null): void {
+    this.profileStore = store;
+    this.reloadFromProfile();
+  }
+
+  /** Call after another profile becomes active. */
+  public reloadFromProfile(): void {
+    this.records = this.loadRecords();
+    this.leaderboard = this.loadLeaderboard();
+  }
+
+  /** Lasts until the next `startRun`. */
+  public setScoreMultiplier(mult: number): void {
+    this.scoreMultiplier = Number.isFinite(mult) ? Math.max(1, Math.min(MAX_SCORE_MULTIPLIER, mult)) : 1;
+  }
+
   public startRun(trackId: TrackId, gear: GearType, totalGifts: number): void {
     this.trackId = trackId;
     this.gear = gear;
+    this.scoreMultiplier = 1;
     this.score = 0;
     this.giftsCollected = 0;
     this.totalGifts = Math.max(0, totalGifts);
@@ -129,8 +152,9 @@ export class ScoreSystem {
   }
 
   public addTrickPoints(points: number): void {
-    this.trickPoints += Math.max(0, Math.round(points));
-    this.addBonusPoints(points);
+    const awarded = points * this.scoreMultiplier;
+    this.trickPoints += Math.max(0, Math.round(awarded));
+    this.addBonusPoints(awarded);
   }
 
   /**
@@ -177,7 +201,7 @@ export class ScoreSystem {
     }
 
     const basePoints = gift.points > 0 ? gift.points : gift.golden ? 250 : 100;
-    const awardedPoints = Math.round(basePoints * this.combo);
+    const awardedPoints = Math.round(basePoints * this.combo * this.scoreMultiplier);
     this.score += awardedPoints;
     this.giftPoints += awardedPoints;
     this.giftsCollected += 1;
@@ -338,6 +362,7 @@ export class ScoreSystem {
   }
 
   private loadRecords(): Record<string, TrackBestRecord> {
+    if (this.profileStore) return this.profileStore.getRecords();
     try {
       if (typeof window === 'undefined' || !window.localStorage) return {};
       const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -353,6 +378,10 @@ export class ScoreSystem {
   }
 
   private saveRecords(): void {
+    if (this.profileStore) {
+      this.profileStore.saveRecords(this.records);
+      return;
+    }
     try {
       if (typeof window === 'undefined' || !window.localStorage) return;
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.records));
@@ -362,6 +391,10 @@ export class ScoreSystem {
   }
 
   private loadLeaderboard(): LeaderboardEntry[] {
+    if (this.profileStore) {
+      const saved = this.profileStore.getLeaderboard();
+      return saved.length ? saved : this.seedLeaderboard();
+    }
     try {
       if (typeof window === 'undefined' || !window.localStorage) return [];
       const raw = window.localStorage.getItem(LEADERBOARD_KEY);
@@ -371,35 +404,43 @@ export class ScoreSystem {
           return parsed as LeaderboardEntry[];
         }
       }
-      // Migrate existing track best records into leaderboard on first upgrade
-      const seeded: LeaderboardEntry[] = [];
-      for (const [k, rec] of Object.entries(this.records)) {
-        const [trackId, gear] = k.split(':') as [TrackId, GearType];
-        if (!trackId || !gear) continue;
-        seeded.push({
-          id: `seed-${k}`,
-          trackId,
-          gear,
-          score: rec.bestScore,
-          giftsCollected: rec.giftsCollected,
-          totalGifts: rec.totalGifts,
-          timeSeconds: rec.bestTimeSeconds,
-          maxSpeedKmh: rec.maxSpeedKmh,
-          bestCombo: rec.bestCombo,
-          wipeouts: 0,
-          playedAt: rec.updatedAt,
-        });
-      }
-      seeded.sort((a, b) =>
-        b.score !== a.score ? b.score - a.score : a.timeSeconds - b.timeSeconds,
-      );
-      return seeded;
+      return this.seedLeaderboard();
     } catch {
       return [];
     }
   }
 
+  /** Migrate existing track best records into leaderboard on first upgrade */
+  private seedLeaderboard(): LeaderboardEntry[] {
+    const seeded: LeaderboardEntry[] = [];
+    for (const [k, rec] of Object.entries(this.records)) {
+      const [trackId, gear] = k.split(':') as [TrackId, GearType];
+      if (!trackId || !gear) continue;
+      seeded.push({
+        id: `seed-${k}`,
+        trackId,
+        gear,
+        score: rec.bestScore,
+        giftsCollected: rec.giftsCollected,
+        totalGifts: rec.totalGifts,
+        timeSeconds: rec.bestTimeSeconds,
+        maxSpeedKmh: rec.maxSpeedKmh,
+        bestCombo: rec.bestCombo,
+        wipeouts: 0,
+        playedAt: rec.updatedAt,
+      });
+    }
+    seeded.sort((a, b) =>
+      b.score !== a.score ? b.score - a.score : a.timeSeconds - b.timeSeconds,
+    );
+    return seeded;
+  }
+
   private saveLeaderboard(): void {
+    if (this.profileStore) {
+      this.profileStore.saveLeaderboard(this.leaderboard);
+      return;
+    }
     try {
       if (typeof window === 'undefined' || !window.localStorage) return;
       window.localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(this.leaderboard));

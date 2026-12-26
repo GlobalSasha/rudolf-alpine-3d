@@ -9,12 +9,15 @@ import type {
   GiftItem,
   MegaJump,
   ObstacleCollider,
+  PowerUpItem,
+  PowerUpKind,
   RiderState,
   SlopeRail,
   SurfaceSampler,
   TrackDefinition,
   TrackFeature,
   TrackFeatureEvent,
+  TrackStar,
   Vec3,
   WeatherState,
 } from '../core/Contracts';
@@ -32,6 +35,18 @@ interface GiftVisual {
   golden: boolean;
   root: THREE.Group;
   ring: THREE.Mesh;
+  baseY: number;
+  phase: number;
+  collected: boolean;
+  popTimer: number;
+  /** In the grip of the magnet: flies after the rider instead of bobbing in place */
+  pulled?: boolean;
+}
+
+/** A star or a power-up. `root` is placed and animated here, everything inside it is up to the look. */
+interface PickupVisual {
+  root: THREE.Group;
+  /** Resting height */
   baseY: number;
   phase: number;
   collected: boolean;
@@ -279,6 +294,102 @@ export function planRails(surface: SurfaceSampler, track: TrackDefinition, gifts
   return rails;
 }
 
+/** Pick-ups keep to this share of the piste half-width and this far from the surface of any obstacle. */
+const PICKUP_LANE = 0.72;
+const PICKUP_CLEARANCE = 2.2;
+
+/** Stretches where the rider is carried along a set line or flies past overhead, out of reach of anything on the snow. */
+function isOutOfReach(track: TrackDefinition, z: number): boolean {
+  return (track.loops ?? []).some((l) => z > l.zEntry - 80 && z < l.zEntry + l.radius + 15)
+    || (track.clockTowers ?? []).some((t) => z > t.z - 66 && z < t.z + 50)
+    || track.jumps.some((j) => z > j.zPeak - 2 && z < j.zEnd + 32);
+}
+
+function isClearSpot(surface: SurfaceSampler, features: TrackFeature[], x: number, z: number): boolean {
+  const s = surface.sampleSurface(x, z);
+  return Math.abs(x - s.centerX) <= s.trackHalfWidth * PICKUP_LANE
+    && surface.getObstaclesNear(z, 6).every((o) => Math.hypot(o.x - x, o.z - z) >= o.radius + PICKUP_CLEARANCE)
+    && features.every((f) => (f.kind !== 'snowman' && f.kind !== 'ice_block')
+      || Math.hypot(f.x - x, f.z - z) >= f.radius + PICKUP_CLEARANCE);
+}
+
+/** The nearest free spot from `z` on, uphill or downhill, trying `lane` first and then the rest of the piste. */
+function findClearSpot(
+  surface: SurfaceSampler, track: TrackDefinition, features: TrackFeature[], z: number, lane: number,
+  direction: -1 | 1,
+): { x: number; z: number } {
+  for (let d = 0; d < track.length * 0.05; d += 3) {
+    const at = z + d * direction;
+    if (isOutOfReach(track, at)) continue;
+    const s = surface.sampleSurface(0, at);
+    for (const offset of [lane, -lane, lane / 2, -lane / 2, 0]) {
+      const x = s.centerX + offset * s.trackHalfWidth;
+      if (isClearSpot(surface, features, x, at)) return { x, z: at };
+    }
+  }
+  return { x: surface.sampleSurface(0, z).centerX, z };
+}
+
+/**
+ * Three stars per track, at about 28%, 58% and 82% of the way. Each one crowns the nearest kicker, rail
+ * or gate if there is a free one around, and otherwise waits on the side of the piste.
+ */
+export function planTrackStars(
+  surface: SurfaceSampler,
+  track: TrackDefinition,
+  rails: SlopeRail[],
+  megaJumps: MegaJump[],
+  features: TrackFeature[],
+): TrackStar[] {
+  const centerX = (z: number) => surface.sampleSurface(0, z).centerX;
+  const snow = (x: number, z: number) => surface.sampleSurface(x, z).height;
+  const anchors: Vec3[] = [
+    // Just past the lip, where a jump takes off
+    ...megaJumps.map((j) => {
+      const z = j.zPeak + 2, x = centerX(z) + j.xOffset;
+      return { x, y: snow(x, z) + 2, z };
+    }),
+    ...[
+      ...rails.map((r) => {
+        const z = (r.zStart + r.zEnd) / 2;
+        return { x: railX(r, z), y: railProfile(r, z).y + 1.1, z };
+      }),
+      ...features.filter((f) => f.kind === 'turbo_gate' || f.kind === 'slalom_gate')
+        .map((f) => ({ x: f.x, y: snow(f.x, f.z) + 1.2, z: f.z })),
+    ].filter((a) => !isOutOfReach(track, a.z)),
+  ];
+  return ([0.28, 0.58, 0.82] as const).map((share, i) => {
+    const target = track.length * share;
+    const anchor = anchors
+      .filter((a) => a.z > target - track.length * 0.06 && a.z < target + track.length * 0.02
+        && isClearSpot(surface, features, a.x, a.z))
+      .sort((a, b) => Math.abs(a.z - target) - Math.abs(b.z - target))[0];
+    let spot = anchor;
+    if (!spot) {
+      const { x, z } = findClearSpot(surface, track, features, target, i % 2 ? -0.45 : 0.45, -1);
+      spot = { x, y: snow(x, z) + 1.2, z };
+    }
+    const index = i as 0 | 1 | 2;
+    return { id: `${track.id}-star-${i}`, trackId: track.id, index, ...spot, collectedThisRun: false, alreadyOwned: false };
+  });
+}
+
+/**
+ * Two magnets and two shields in turn, at about 18%, 40%, 64% and 85% of the way. They look for room downhill
+ * and the stars uphill, so that the two never end up in one place.
+ */
+export function planTrackPowerUps(
+  surface: SurfaceSampler, track: TrackDefinition, features: TrackFeature[],
+): PowerUpItem[] {
+  return [0.18, 0.4, 0.64, 0.85].map((share, i) => {
+    const { x, z } = findClearSpot(surface, track, features, track.length * share, i % 2 ? 0.3 : -0.3, 1);
+    return {
+      id: `${track.id}-powerup-${i}`, kind: i % 2 ? 'shield' : 'magnet',
+      x, y: surface.sampleSurface(x, z).height + 1.1, z, collected: false,
+    };
+  });
+}
+
 /** The physics view of a piste with its arcade features and mega-kicker pops attached. */
 export function withArcadeFeatures(
   surface: SurfaceSampler,
@@ -306,6 +417,8 @@ export class SlopeWorld {
   public readonly rails: SlopeRail[];
   public readonly features: TrackFeature[];
   public readonly megaJumps: MegaJump[];
+  public readonly stars: TrackStar[];
+  public readonly powerUps: PowerUpItem[];
 
   private readonly surface: SurfaceSampler;
   private readonly track: TrackDefinition;
@@ -319,6 +432,12 @@ export class SlopeWorld {
   private readonly disposableTextures: THREE.Texture[] = [];
 
   private readonly giftVisuals = new Map<string, GiftVisual>();
+  private readonly starVisuals = new Map<string, PickupVisual & { core: THREE.Mesh; halo: THREE.Sprite; inner: THREE.Mesh; outline: THREE.Mesh }>();
+  private readonly powerUpVisuals = new Map<string, PickupVisual>();
+  private starLooks: {
+    new: { core: THREE.MeshStandardMaterial; halo: THREE.SpriteMaterial; inner: THREE.MeshBasicMaterial; outline: THREE.MeshBasicMaterial };
+    owned: { core: THREE.MeshStandardMaterial; halo: THREE.SpriteMaterial; inner: THREE.MeshBasicMaterial; outline: THREE.MeshBasicMaterial };
+  } | null = null;
   private readonly burstParticles: BurstParticle[] = [];
   private readonly burstGeo: THREE.BufferGeometry;
   private readonly burstGoldMat: THREE.MeshStandardMaterial;
@@ -436,6 +555,8 @@ export class SlopeWorld {
     this.features = planTrackFeatures(surface, track, gifts);
     this.rails = planRails(surface, track, gifts, this.features);
     this.megaJumps = planMegaJumps(track);
+    this.stars = planTrackStars(surface, track, this.rails, this.megaJumps, this.features);
+    this.powerUps = planTrackPowerUps(surface, track, this.features);
 
     this.burstGeo = this.trackGeo(new THREE.OctahedronGeometry(0.11, 0));
     this.burstGoldMat = this.trackMat(
@@ -587,6 +708,7 @@ export class SlopeWorld {
 
     // 5. Animated 3D Gifts with glowing sparkle rings
     this.buildGifts(propsRoot);
+    this.buildPickups();
   }
 
   /**
@@ -2929,6 +3051,249 @@ export class SlopeWorld {
     }
   }
 
+  /** Shared, tracked meshes for the stars and power-ups. Their roots keep the gameplay positions. */
+  private buildPickups(): void {
+    const outline = new THREE.Shape();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 ? 0.3 : 0.68, a = Math.PI / 2 + i * Math.PI / 5;
+      if (i) outline.lineTo(r * Math.cos(a), r * Math.sin(a));
+      else outline.moveTo(r * Math.cos(a), r * Math.sin(a));
+    }
+    const starGeo = this.trackGeo(new THREE.ExtrudeGeometry(outline, {
+      depth: 0.22, bevelEnabled: true, bevelSize: 0.10, bevelThickness: 0.08, bevelSegments: 1,
+    }).translate(0, 0, -0.11));
+    const starInnerGeo = this.trackGeo(new THREE.ShapeGeometry(outline).scale(0.62, 0.62, 1).translate(0, 0, 0.202));
+
+    // A single radial texture makes the halos soft without per-frame work or a DOM canvas.
+    const haloPixels = new Uint8Array(64 * 64 * 4);
+    for (let y = 0; y < 64; y++) {
+      for (let x = 0; x < 64; x++) {
+        const distance = Math.hypot(x - 31.5, y - 31.5) / 31.5;
+        const falloff = Math.max(0, 1 - distance);
+        const offset = (y * 64 + x) * 4;
+        haloPixels[offset] = haloPixels[offset + 1] = haloPixels[offset + 2] = 255;
+        haloPixels[offset + 3] = Math.round(160 * falloff * falloff);
+      }
+    }
+    const haloTexture = new THREE.DataTexture(haloPixels, 64, 64, THREE.RGBAFormat);
+    haloTexture.needsUpdate = true;
+    this.disposableTextures.push(haloTexture);
+    const haloMat = (color: number, opacity: number) => this.trackMat(new THREE.SpriteMaterial({
+      map: haloTexture, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    const innerMat = (color: number, opacity: number) => this.trackMat(new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    }));
+    const outlineMat = (color: number, opacity: number) => this.trackMat(new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity, depthWrite: false, side: THREE.BackSide,
+    }));
+    this.starLooks = {
+      new: {
+        core: this.trackMat(new THREE.MeshStandardMaterial({
+          color: 0xffc526, emissive: 0xff9208, emissiveIntensity: 0.65, roughness: 0.22, metalness: 0.48,
+        })),
+        halo: haloMat(0xffc84d, 0.8), inner: innerMat(0xfff4a8, 0.38), outline: outlineMat(0xffe88a, 0.3),
+      },
+      owned: {
+        core: this.trackMat(new THREE.MeshStandardMaterial({
+          color: 0xb9d9ed, emissive: 0x72b9dd, emissiveIntensity: 0.55, roughness: 0.18, metalness: 0.2,
+          transparent: true, opacity: 0.45, depthWrite: false,
+        })),
+        halo: haloMat(0xa4dbfa, 0.42), inner: innerMat(0xd5f3ff, 0.13), outline: outlineMat(0xc4edff, 0.2),
+      },
+    };
+    const makeHalo = (material: THREE.SpriteMaterial, size: number) => {
+      const halo = new THREE.Sprite(material);
+      halo.scale.set(size, size, 1);
+      halo.userData.__excludeAO = true;
+      return halo;
+    };
+    const place = (item: Vec3 & { id: string }, name: string, phase: number): PickupVisual => {
+      const root = new THREE.Group();
+      root.name = name;
+      root.position.set(item.x, item.y, item.z);
+      this.group.add(root);
+      return { root, baseY: item.y, phase, collected: false, popTimer: 0 };
+    };
+    for (const star of this.stars) {
+      const visual = place(star, `Star_${star.id}`, star.index * 1.7);
+      const look = this.starLooks[star.alreadyOwned ? 'owned' : 'new'];
+      const core = new THREE.Mesh(starGeo, look.core);
+      core.castShadow = !star.alreadyOwned;
+      // GTAO caches its exclusion list before ownership can change on a fast restart.
+      core.userData.__excludeAO = true;
+      const outlineMesh = new THREE.Mesh(starGeo, look.outline);
+      outlineMesh.scale.setScalar(1.09);
+      outlineMesh.userData.__excludeAO = true;
+      const inner = new THREE.Mesh(starInnerGeo, look.inner);
+      inner.userData.__excludeAO = true;
+      const halo = makeHalo(look.halo, 2.7);
+      visual.root.add(halo, outlineMesh, core, inner);
+      this.starVisuals.set(star.id, { ...visual, core, halo, inner, outline: outlineMesh });
+    }
+
+    // Open-top U: a red curved body and straight arms ending in metallic pole shoes.
+    const magnetArcGeo = this.trackGeo(new THREE.TorusGeometry(0.4, 0.105, 8, 24, Math.PI).rotateZ(Math.PI));
+    const magnetArmGeo = this.trackGeo(new THREE.BoxGeometry(0.21, 0.43, 0.22));
+    const magnetCapGeo = this.trackGeo(new THREE.BoxGeometry(0.25, 0.22, 0.27));
+    const sparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.10, 0));
+    const magnetRed = this.trackMat(new THREE.MeshStandardMaterial({
+      color: 0xf12d38, emissive: 0x9c0b16, emissiveIntensity: 0.55, roughness: 0.28, metalness: 0.35,
+    }));
+    const poleSilver = this.trackMat(new THREE.MeshStandardMaterial({
+      color: 0xd5e4eb, emissive: 0x718c9c, emissiveIntensity: 0.32, roughness: 0.21, metalness: 0.58,
+    }));
+    const sparkGold = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xffe778 }));
+    const magnetHalo = haloMat(0xffc259, 0.67);
+
+    const shieldShape = new THREE.Shape();
+    shieldShape.moveTo(0, 0.59);
+    shieldShape.lineTo(0.45, 0.39);
+    shieldShape.lineTo(0.41, -0.16);
+    shieldShape.lineTo(0, -0.65);
+    shieldShape.lineTo(-0.41, -0.16);
+    shieldShape.lineTo(-0.45, 0.39);
+    shieldShape.closePath();
+    const shieldGeo = this.trackGeo(new THREE.ExtrudeGeometry(shieldShape, {
+      depth: 0.14, bevelEnabled: true, bevelSize: 0.055, bevelThickness: 0.055, bevelSegments: 1,
+    }).translate(0, 0, -0.07));
+    const crystalBase = this.trackMat(new THREE.MeshStandardMaterial({
+      color: 0x2ccbd4, emissive: 0x087d9f, emissiveIntensity: 0.72, roughness: 0.2, metalness: 0.28,
+    }));
+    const crystalBevel = this.trackMat(new THREE.MeshStandardMaterial({
+      color: 0xc3faff, emissive: 0x72d9f1, emissiveIntensity: 0.36, roughness: 0.17, metalness: 0.54,
+    }));
+    const rim = [
+      [0, 0.5], [0.35, 0.33], [0.32, -0.12], [0, -0.54], [-0.32, -0.12], [-0.35, 0.33],
+    ];
+    const facetPositions: number[] = [];
+    const facetColors: number[] = [];
+    const shades = [0x9af8f6, 0x47d9e3, 0x24afd0, 0x69e4eb, 0x147fba, 0x57cfeb];
+    for (let i = 0; i < rim.length; i++) {
+      const a = rim[i], b = rim[(i + 1) % rim.length];
+      facetPositions.push(0, 0.03, 0.24, a[0], a[1], 0.13, b[0], b[1], 0.13);
+      const c = new THREE.Color(shades[i]);
+      for (let j = 0; j < 3; j++) facetColors.push(c.r, c.g, c.b);
+    }
+    const facetGeo = this.trackGeo(new THREE.BufferGeometry());
+    facetGeo.setAttribute('position', new THREE.Float32BufferAttribute(facetPositions, 3));
+    facetGeo.setAttribute('color', new THREE.Float32BufferAttribute(facetColors, 3));
+    facetGeo.computeVertexNormals();
+    const facetMat = this.trackMat(new THREE.MeshStandardMaterial({
+      vertexColors: true, emissive: 0x116c94, emissiveIntensity: 0.48, roughness: 0.14, metalness: 0.28,
+      side: THREE.DoubleSide,
+    }));
+    const shieldRingGeo = this.trackGeo(new THREE.TorusGeometry(0.8, 0.035, 6, 40));
+    const shieldRingMat = this.trackMat(new THREE.MeshBasicMaterial({
+      color: 0x98edff, transparent: true, opacity: 0.52, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    const shieldHalo = haloMat(0x79dfff, 0.42);
+
+    this.powerUps.forEach((item, i) => {
+      const visual = place(item, `PowerUp_${item.id}`, i * 1.3);
+      if (item.kind === 'magnet') {
+        visual.root.add(makeHalo(magnetHalo, 2.7), new THREE.Mesh(magnetArcGeo, magnetRed));
+        for (const side of [-1, 1]) {
+          const arm = new THREE.Mesh(magnetArmGeo, magnetRed);
+          arm.position.set(side * 0.4, 0.18, 0);
+          const cap = new THREE.Mesh(magnetCapGeo, poleSilver);
+          cap.position.set(side * 0.4, 0.4, 0);
+          visual.root.add(arm, cap);
+        }
+        for (const [x, y, z, size] of [[-0.16, -0.08, 0.13, 0.75], [0.13, 0.06, 0.16, 1], [0, -0.22, 0.15, 0.55]]) {
+          const spark = new THREE.Mesh(sparkGeo, sparkGold);
+          spark.position.set(x, y, z);
+          spark.scale.setScalar(size);
+          spark.userData.__excludeAO = true;
+          visual.root.add(spark);
+        }
+      } else {
+        const ring = new THREE.Mesh(shieldRingGeo, shieldRingMat);
+        ring.userData.__excludeAO = true;
+        const crystal = new THREE.Mesh(shieldGeo, [crystalBase, crystalBevel]);
+        crystal.castShadow = true;
+        visual.root.add(makeHalo(shieldHalo, 2.5), ring, crystal, new THREE.Mesh(facetGeo, facetMat));
+      }
+      this.powerUpVisuals.set(item.id, visual);
+    });
+  }
+
+  /** Tells the stars the active profile already has from the new ones. Safe to call before `build`. */
+  public syncOwnedStars(owned: [boolean, boolean, boolean]): void {
+    for (const star of this.stars) {
+      star.alreadyOwned = owned[star.index];
+      const visual = this.starVisuals.get(star.id);
+      if (visual && this.starLooks) {
+        const look = this.starLooks[star.alreadyOwned ? 'owned' : 'new'];
+        visual.core.material = look.core;
+        visual.core.castShadow = !star.alreadyOwned;
+        visual.halo.material = look.halo;
+        visual.inner.material = look.inner;
+        visual.outline.material = look.outline;
+      }
+    }
+  }
+
+  public collectStar(id: string): void {
+    const star = this.stars.find((s) => s.id === id);
+    if (!star || star.collectedThisRun) return;
+    star.collectedThisRun = true;
+    this.popPickup(this.starVisuals.get(id), this.burstGoldMat);
+  }
+
+  public collectPowerUp(id: string): void {
+    const item = this.powerUps.find((p) => p.id === id);
+    if (!item || item.collected) return;
+    item.collected = true;
+    this.popPickup(this.powerUpVisuals.get(id), item.kind === 'magnet' ? this.burstRedMat : this.burstGoldMat);
+  }
+
+  private popPickup(visual: PickupVisual | undefined, mat: THREE.Material): void {
+    if (!visual) return;
+    visual.collected = true;
+    visual.popTimer = 0.26;
+    const { x, y, z } = visual.root.position;
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2, speed = 2.8 + Math.random() * 3.4;
+      this.spawnBurst(mat, x, y, z, Math.cos(a) * speed, 2.6 + Math.random() * 3, Math.sin(a) * speed, 0.45 + Math.random() * 0.25);
+    }
+  }
+
+  private updatePickup(visual: PickupVisual, dt: number, elapsedTime: number): void {
+    const { root } = visual;
+    if (!visual.collected) {
+      root.rotation.y = elapsedTime * 1.8 + visual.phase;
+      root.position.y = visual.baseY + Math.sin(elapsedTime * 2.6 + visual.phase) * 0.16;
+    } else if (visual.popTimer > 0) {
+      visual.popTimer = Math.max(0, visual.popTimer - dt);
+      const t = 1 - visual.popTimer / 0.26;
+      root.scale.setScalar(Math.max(0.001, 1 + 0.6 * t - 1.6 * t * t));
+      root.rotation.y += dt * 14;
+      if (visual.popTimer <= 0) root.visible = false;
+    }
+  }
+
+  /**
+   * Draws a parcel towards the rider and returns where it is now, null if it is gone or not built.
+   * Only the visual moves: `GiftItem` keeps its place for the next run.
+   */
+  public pullGiftToward(id: string, targetPos: Vec3, dt: number): { x: number; y: number; z: number } | null {
+    const visual = this.giftVisuals.get(id);
+    if (!visual || visual.collected) return null;
+    visual.pulled = true;
+    visual.root.visible = true;
+    const { position } = visual.root;
+    const dx = targetPos.x - position.x, dy = targetPos.y - position.y, dz = targetPos.z - position.z;
+    const distance = Math.hypot(dx, dy, dz);
+    // A steady 26 m/s plus a share of the distance, so that it catches even a boosting rider.
+    const step = Math.min(distance, 26 * dt + distance * (1 - Math.exp(-12 * dt)));
+    if (distance > 1e-6) {
+      const f = step / distance;
+      position.set(position.x + dx * f, position.y + dy * f, position.z + dz * f);
+    }
+    return { x: position.x, y: position.y, z: position.z };
+  }
+
   private railBatch?: THREE.InstancedMesh;
   private railAccent = new Map<string, number[]>();
   private litRail: string | null = null;
@@ -3493,13 +3858,17 @@ export class SlopeWorld {
       gift.collected = false;
       const visual = this.giftVisuals.get(gift.id);
       if (!visual) continue;
-      visual.collected = false;
+      visual.collected = visual.pulled = false;
       visual.popTimer = 0;
       // A picked up parcel was pulled along with the rider and shrunk.
       visual.root.position.set(gift.x, visual.baseY, gift.z);
       visual.root.scale.setScalar(1);
       visual.root.visible = true;
     }
+    for (const star of this.stars) star.collectedThisRun = false;
+    for (const item of this.powerUps) item.collected = false;
+    for (const visual of this.starVisuals.values()) this.resetPickupVisual(visual);
+    for (const visual of this.powerUpVisuals.values()) this.resetPickupVisual(visual);
     this.activeFeatureAnims.length = 0;
     for (const rec of this.featureRecords.values()) {
       rec.hidden = false;
@@ -3529,6 +3898,14 @@ export class SlopeWorld {
     this.iceReflections?.update(0);
     const { centerX, height } = this.surface.sampleSurface(0, 0);
     this.town?.update(0, { x: centerX, y: height, z: 0 });
+  }
+
+  private resetPickupVisual(visual: PickupVisual): void {
+    visual.collected = false;
+    visual.popTimer = 0;
+    visual.root.position.y = visual.baseY;
+    visual.root.scale.setScalar(1);
+    visual.root.visible = true;
   }
 
   /**
@@ -3924,6 +4301,11 @@ export class SlopeWorld {
         continue;
       }
 
+      if (visual.pulled) {
+        visual.root.rotation.y += safeDt * 9;
+        continue;
+      }
+
       // On a straight boulevard every distant parcel otherwise enters the frustum.
       if (this.town && riderPos) {
         const ahead = visual.root.position.z - riderPos.z;
@@ -3935,6 +4317,15 @@ export class SlopeWorld {
       visual.ring.rotation.z = -elapsedTime * 1.8;
       const pulse = 1.0 + Math.sin(elapsedTime * 4.2 + visual.phase) * 0.09;
       visual.ring.scale.setScalar(pulse);
+    }
+
+    for (let i = 0; i < this.stars.length; i++) {
+      const visual = this.starVisuals.get(this.stars[i].id);
+      if (visual) this.updatePickup(visual, safeDt, elapsedTime);
+    }
+    for (let i = 0; i < this.powerUps.length; i++) {
+      const visual = this.powerUpVisuals.get(this.powerUps[i].id);
+      if (visual) this.updatePickup(visual, safeDt, elapsedTime);
     }
 
     // Update gift-collect sparkle bursts
@@ -4052,6 +4443,8 @@ export class SlopeWorld {
     this.jumpFlagAnims.length = 0;
     this.wildlifeSpectators.length = 0;
     this.giftVisuals.clear();
+    this.starVisuals.clear();
+    this.powerUpVisuals.clear();
     this.treeSpeciesGroups.length = 0;
     this.treeRecords.length = 0;
     this.activeTreeShakes.length = 0;
