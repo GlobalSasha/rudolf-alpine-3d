@@ -29,17 +29,19 @@ export class TouchControls {
   private prompt: InteractablePrompt | null = null;
   private lastKey = '';
 
-  constructor(host: HTMLElement, input: TouchInput) {
+  constructor(host: HTMLElement, input: TouchInput, private readonly onLayoutChange?: () => void) {
     this.input = input;
     this.rootEl = document.createElement('div');
     this.rootEl.className = 'alpine-touch alpine-hidden';
     this.rootEl.innerHTML = `
       <div class="alpine-stick" aria-label="Стик движения"><span class="alpine-stick-knob"></span></div>
+      <button type="button" class="alpine-touch-btn alpine-hidden" data-touch="pause" aria-label="${BUTTON_LABELS.pause}">⏸︎</button>
+      <button type="button" class="alpine-touch-btn alpine-hidden" data-touch="recover" aria-label="${BUTTON_LABELS.recover}">↺</button>
       <div class="alpine-touch-buttons">
         <button type="button" class="alpine-touch-btn alpine-hidden" data-touch-boost aria-label="Турбо">
           <span aria-hidden="true">ϟ</span>Турбо<small>АВТО</small>
         </button>
-        ${(Object.keys(BUTTON_LABELS) as TouchButton[])
+        ${(['interact', 'brake', 'jump'] as const)
           .map(
             (b) =>
               `<button type="button" class="alpine-touch-btn alpine-hidden" data-touch="${b}">${BUTTON_LABELS[b]}</button>`,
@@ -114,6 +116,7 @@ export class TouchControls {
   private readonly detect = (): void => {
     this.touch = isTouchDevice();
     document.documentElement.classList.toggle('touch-ui', this.touch);
+    this.onLayoutChange?.();
     this.render();
   };
 

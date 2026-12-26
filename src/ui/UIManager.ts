@@ -459,7 +459,9 @@ const keyHint = (keys: string) => ` <span class="alpine-key-hint">[${keys}]</spa
 const glide = (steps: number): ScrollBehavior =>
   steps > 2 || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 
+const HAZARD_ICONS = { jump: '▲', turn_left: '↰', turn_right: '↱', ice: '❄' };
 const RIDING_HINT_SECONDS = 8;
+const COMPACT_HINT_SECONDS = 4.5;
 
 const HINT_COPY: Record<HintContext, { keyboard: string; touch: string }> = {
   chalet: {
@@ -472,7 +474,7 @@ const HINT_COPY: Record<HintContext, { keyboard: string; touch: string }> = {
   },
   riding: {
     keyboard: 'A/D — поворот, W — разгон, S — тормоз, Shift — ускорение, Пробел — прыжок, Esc — пауза.',
-    touch: 'Стик — поворот, вверх — разгон. Кнопки — прыжок, тормоз и турбо.',
+    touch: 'Стик — поворот, вверх — разгон.',
   },
 };
 
@@ -506,12 +508,12 @@ const DIFFICULTY_INFO: Record<
   Black: { label: 'Чёрная · Экстрим', shortLabel: 'Экстрим', filterLabel: 'Экстрим', badgeClass: 'alpine-badge-black', dotColor: '#9333ea' },
 };
 
-function formatTime(seconds: number): string {
+function formatTime(seconds: number, compact = false): string {
   const safe = Math.max(0, seconds);
   const mins = Math.floor(safe / 60);
   const secs = Math.floor(safe % 60);
-  const tenths = Math.floor((safe * 10) % 10);
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+  const time = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  return compact ? time : `${time}.${Math.floor((safe * 10) % 10)}`;
 }
 
 export class UIManager {
@@ -539,6 +541,8 @@ export class UIManager {
   };
   private touchControls: TouchControls | null = null;
   private activePrompt: InteractablePrompt | null = null;
+  private readonly narrowHud = window.matchMedia('(max-width: 700px), (max-height: 500px)');
+  private compactHud = false;
   private shownHint: HintContext | null = null;
   private hintEl!: HTMLElement;
   private hintTextEl!: HTMLElement;
@@ -582,6 +586,7 @@ export class UIManager {
   private progressDiffDotEl!: HTMLElement;
   private progressTrackEl!: HTMLElement;
   private progressTimerEl!: HTMLElement;
+  private progressRailEl!: HTMLElement;
   private trackMapWrapEl!: HTMLElement;
   private trackMiniMap!: TrackMiniMap;
   private rideWeatherPillEl!: HTMLElement;
@@ -669,11 +674,14 @@ export class UIManager {
     this.callbacks = callbacks;
     this.recordProvider = recordProvider ?? null;
     this.buildDOM();
+    this.syncHudLayout();
+    this.narrowHud.addEventListener('change', this.syncHudLayout);
+    window.addEventListener('pointerdown', this.handleHintPointer, true);
     this.syncVisibility();
   }
 
   public attachTouchInput(input: InputManager): void {
-    this.touchControls = new TouchControls(this.root, input);
+    this.touchControls = new TouchControls(this.root, input, this.syncHudLayout);
     this.syncTouchControls();
   }
 
@@ -1123,6 +1131,7 @@ export class UIManager {
   public setPaused(paused: boolean): void {
     if (!paused) this.blurSettingsSlider();
     this.paused = paused;
+    this.rideHudEl.dataset.rideMode = paused ? 'PAUSED' : this.currentMode;
     this.pauseModalEl.classList.toggle('alpine-hidden', !paused);
     this.syncTouchControls();
   }
@@ -1178,7 +1187,9 @@ export class UIManager {
     this.surfaceTagEl.className = `alpine-surface-tag ${rider.snowType}`;
 
     this.scoreValEl.textContent = score.score.toLocaleString('ru-RU');
-    this.giftsValEl.textContent = `${score.giftsCollected} / ${score.totalGifts}`;
+    this.giftsValEl.textContent = this.compactHud
+      ? `${score.giftsCollected}/${score.totalGifts}`
+      : `${score.giftsCollected} / ${score.totalGifts}`;
 
     const resolvedTrack =
       activeTrack ??
@@ -1206,7 +1217,8 @@ export class UIManager {
       }
     }
 
-    this.progressTimerEl.textContent = formatTime(score.timeSeconds);
+    const time = formatTime(score.timeSeconds, this.compactHud);
+    if (this.progressTimerEl.textContent !== time) this.progressTimerEl.textContent = time;
     this.lastHudProgressPct = Math.max(0, Math.min(100, Math.round(rider.progress * 100)));
     if (this.pauseMetaEl && resolvedName) {
       this.pauseMetaEl.textContent = `${resolvedName} · ${this.lastHudProgressPct}%`;
@@ -1215,11 +1227,16 @@ export class UIManager {
     if (
       this.shownHint === 'riding' &&
       this.currentMode === 'RIDING' &&
-      score.timeSeconds >= RIDING_HINT_SECONDS
+      score.timeSeconds >= (this.compactHud ? COMPACT_HINT_SECONDS : RIDING_HINT_SECONDS)
     ) {
       this.closeHint();
     }
-    this.trackMiniMap.update(rider, duel?.progress);
+    if (this.compactHud) {
+      const progress = Math.max(0, Math.min(1, rider.progress));
+      this.progressRailEl.style.setProperty('--progress', `${(progress * 100).toFixed(2)}%`);
+    } else {
+      this.trackMiniMap.update(rider, duel?.progress);
+    }
 
     // Live Duel rival indicator pill
     if (duel) {
@@ -1238,6 +1255,11 @@ export class UIManager {
       } else {
         statusText = `⚔ Грумм (${gearShort}) · Ноздря в ноздрю!`;
         leadClass = 'is-even';
+      }
+      if (this.compactHud) {
+        const gap = Math.abs(duel.gapMeters);
+        const lead = gap < 2 ? 'рядом' : `${duel.gapMeters < 0 ? 'впереди' : 'позади'} ${gap} м`;
+        statusText = `Грумм · ${duel.grinchFinished ? 'финиш' : lead}`;
       }
       this.duelPillEl.textContent = statusText;
       this.duelPillEl.className = `alpine-duel-pill ${leadClass}`;
@@ -1285,7 +1307,9 @@ export class UIManager {
           kindClass = 'hazard-ice';
           break;
       }
-      this.hazardPillEl.textContent = label;
+      const symbol = HAZARD_ICONS[rider.upcomingHazard.kind];
+      this.hazardPillEl.textContent = this.compactHud ? `${symbol} ${dist} м` : label;
+      this.hazardPillEl.setAttribute('aria-label', label);
       this.hazardPillEl.className = `alpine-hazard-pill ${kindClass}`;
     } else {
       this.hazardPillEl.className = 'alpine-hazard-pill alpine-hidden';
@@ -1297,7 +1321,7 @@ export class UIManager {
       this.alertBannerEl.classList.remove('alpine-hidden');
     } else if (rider.offPiste) {
       this.alertBannerEl.textContent = isTouchDevice()
-        ? 'Вне трассы — вернитесь на склон или нажмите «На трассу»'
+        ? 'Вне трассы · нажмите ↺'
         : 'Вне трассы — вернитесь на склон или нажмите [R]';
       this.alertBannerEl.classList.remove('alpine-hidden');
     } else {
@@ -1539,6 +1563,7 @@ export class UIManager {
 
   /** Small callout that floats up beside Rudolf, on the side of whatever he has just missed. */
   public showCallout(text: string, side: 'left' | 'right'): void {
+    if (this.compactHud && this.shownHint === 'riding') this.closeHint();
     this.calloutEl.textContent = text;
     this.calloutEl.className = `alpine-callout ${side}`;
     void this.calloutEl.offsetWidth;
@@ -1579,6 +1604,8 @@ export class UIManager {
     window.clearTimeout(this.coverTimer);
     this.touchControls?.dispose();
     this.touchControls = null;
+    this.narrowHud.removeEventListener('change', this.syncHudLayout);
+    window.removeEventListener('pointerdown', this.handleHintPointer, true);
     window.removeEventListener('keydown', this.handleMenuKeydown, true);
     document.removeEventListener('fullscreenchange', this.syncFullscreenButtons);
     this.menuBackdrop?.dispose();
@@ -1784,7 +1811,7 @@ export class UIManager {
             <div class="club-ride">
               <span data-role="run-stars" aria-label="Звёзды заезда">☆ ☆ ☆</span>
               <span class="alpine-hidden" data-role="magnet"></span>
-              <span class="alpine-hidden" data-role="shield">❄ Щит</span>
+              <span class="alpine-hidden" data-role="shield" aria-label="Щит">❄<span> Щит</span></span>
               <span class="alpine-hidden" data-role="run-modifiers"></span>
             </div>
             <div class="alpine-combo-badge alpine-hidden" data-role="combo-badge">
@@ -1811,6 +1838,7 @@ export class UIManager {
               <span class="alpine-diff-dot" data-role="progress-diff-dot" style="background:#34d399;color:#34d399"></span>
               <span class="alpine-progress-track-name" data-role="progress-track">Sunnegga Glacier</span>
             </div>
+            <span class="alpine-progress-rail" aria-hidden="true"></span>
             <span class="alpine-progress-timer" data-role="progress-timer">00:00.0</span>
           </div>
           <div class="alpine-track-map-wrap" data-role="track-map-wrap"></div>
@@ -2104,6 +2132,7 @@ export class UIManager {
     this.duelPillEl = this.q('[data-role="duel-pill"]');
     this.progressDiffDotEl = this.q('[data-role="progress-diff-dot"]');
     this.progressTrackEl = this.q('[data-role="progress-track"]');
+    this.progressRailEl = this.q('.alpine-progress-rail');
     this.progressTimerEl = this.q('[data-role="progress-timer"]');
     this.trackMapWrapEl = this.q('[data-role="track-map-wrap"]');
     this.trackMiniMap = new TrackMiniMap();
@@ -2647,6 +2676,7 @@ export class UIManager {
   }
 
   private readonly handleMenuKeydown = (ev: KeyboardEvent): void => {
+    if (this.compactHud && this.shownHint === 'riding' && !this.paused) this.closeHint();
     if (this.clubDialog.open) {
       if (ev.key === 'Escape') {
         ev.preventDefault();
@@ -3179,6 +3209,7 @@ export class UIManager {
 
     this.chaletHudEl.classList.toggle('alpine-hidden', !isChaletOrYard);
     this.rideHudEl.classList.toggle('alpine-hidden', !isRiding);
+    this.rideHudEl.dataset.rideMode = this.paused ? 'PAUSED' : this.currentMode;
     this.gearModalEl.classList.toggle('alpine-hidden', !showGearModal);
     if (!showGearModal) window.clearTimeout(this.coverTimer);
     this.gearPreview3D?.setActive(showGearModal && this.gearStep === 'gear');
@@ -3200,6 +3231,23 @@ export class UIManager {
     this.syncTouchControls();
   }
 
+  private readonly syncHudLayout = (): void => {
+    this.compactHud = this.narrowHud.matches || document.documentElement.classList.contains('touch-ui');
+    this.root.classList.toggle('compact-hud', this.compactHud);
+    if (this.shownHint) this.updateHintCopy(this.shownHint);
+  };
+
+  private readonly handleHintPointer = (event: PointerEvent): void => {
+    if (!this.compactHud || this.shownHint !== 'riding' || this.paused) return;
+    if (event.target instanceof Element && event.target.closest('#game-canvas, .alpine-stick')) this.closeHint();
+  };
+
+  private updateHintCopy(context: HintContext): void {
+    const copy = HINT_COPY[context];
+    this.hintTextEl.textContent = isTouchDevice() ? copy.touch
+      : this.compactHud && context === 'riding' ? 'A/D — поворот, W — разгон, Пробел — прыжок.' : copy.keyboard;
+  }
+
   private syncHint(isChaletOrYard: boolean, isRiding: boolean): void {
     const context: HintContext | null = isRiding
       ? 'riding'
@@ -3213,8 +3261,7 @@ export class UIManager {
     if (!context || isHintDismissed(context)) return;
 
     this.shownHint = context;
-    const copy = HINT_COPY[context];
-    this.hintTextEl.textContent = isTouchDevice() ? copy.touch : copy.keyboard;
+    this.updateHintCopy(context);
     this.hintEl.classList.remove('alpine-hidden');
   }
 

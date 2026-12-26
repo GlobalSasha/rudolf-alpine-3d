@@ -1790,16 +1790,18 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 .alpine-touch-btn {
   pointer-events: auto;
   touch-action: none;
-  background: var(--alpine-glass);
-  border: 1px solid var(--alpine-glass-border-hi);
+  background: rgba(15, 41, 66, .32);
+  border: 1.5px solid rgba(255, 255, 255, .6);
+  box-shadow: inset 0 1px 5px #fff2, 0 2px 6px #0d243526;
+  text-shadow: 0 1px 3px #092543;
 }
 
 .alpine-stick {
   position: absolute;
   left: calc(18px + env(safe-area-inset-left));
   bottom: calc(18px + env(safe-area-inset-bottom));
-  width: 128px;
-  height: 128px;
+  width: 110px;
+  height: 110px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -1810,7 +1812,8 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   width: 56px;
   height: 56px;
   border-radius: 50%;
-  background: rgba(255, 212, 138, 0.55);
+  background: rgba(255, 234, 187, .48);
+  border: 1px solid #fff9;
   pointer-events: none;
 }
 
@@ -1873,34 +1876,8 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   -webkit-backdrop-filter: none !important;
 }
 
-.touch-ui :is(.alpine-score-card, .alpine-progress-wrap, .alpine-speedo, .alpine-weather-group, .alpine-location-pill) {
-  background: rgba(11, 18, 30, 0.84);
-}
-
-.touch-ui .alpine-speedo {
-  top: calc(68px + env(safe-area-inset-top));
-  bottom: auto;
-  right: calc(20px + env(safe-area-inset-right));
-  min-width: 0;
-  padding: 8px 12px;
-}
-
-.touch-ui .alpine-speedo-num {
-  font-size: 28px;
-}
-
-.touch-ui :is(.alpine-prompt, .alpine-ride-bottom) {
-  bottom: calc(166px + env(safe-area-inset-bottom));
-}
-
 .touch-ui .alpine-prompt {
-  white-space: nowrap;
-}
-
-.touch-ui .alpine-ride-bottom {
-  width: max-content;
-  max-width: calc(100vw - 24px);
-  text-align: center;
+  bottom: calc(156px + env(safe-area-inset-bottom));
 }
 
 /* ==================== FIRST-VISIT HINT ==================== */
@@ -2033,186 +2010,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   .alpine-modal-title { font-size: 16px; }
   .alpine-settings .ny-seg-btn { padding: 7px 2px; font-size: 11px; }
   .ny-lb-empty-icon { display: none; }
-}
-
-@media (max-height: 500px) {
-  .alpine-hint {
-    top: calc(144px + env(safe-area-inset-top));
-    max-width: min(580px, calc(100vw - 32px));
-    padding: 6px 8px 6px 14px;
-  }
-
-  /* Below the progress map and the hazard pill, in the slot the hint has just left */
-  .alpine-trick-popup {
-    top: calc(144px + env(safe-area-inset-top));
-    max-width: 42vw;
-    font-size: 16px;
-    padding: 7px 18px;
-  }
-
-  /* No row left above Rudolf, but the column between the combo and the stick is free */
-  [data-role='ride-hud']:not(.alpine-hidden) ~ .alpine-toast {
-    top: calc(142px + env(safe-area-inset-top));
-    left: calc(20px + env(safe-area-inset-left));
-    max-width: 25vw;
-    border-radius: 14px;
-    text-align: left;
-    transform: none;
-  }
-
-  .touch-ui :is(.alpine-prompt, .alpine-ride-bottom) {
-    bottom: calc(18px + env(safe-area-inset-bottom));
-  }
-}
-
-/* Small phones on their side: the middle belongs to the map, so its neighbours shrink */
-@media (max-width: 660px) and (orientation: landscape) {
-  .alpine-ride-weather,
-  .alpine-speedo-meta {
-    display: none;
-  }
-
-  .alpine-progress-wrap {
-    width: 220px;
-    min-width: 0;
-  }
-}
-
-/* With its toolbars Safari leaves a notched iPhone 325 to 352px: the rows close up so that the hint fits in between */
-@media (max-height: 360px) {
-  .alpine-stick {
-    width: 104px;
-    height: 104px;
-  }
-
-  .alpine-touch-btn {
-    height: 48px;
-  }
-
-  .touch-ui .alpine-speedo {
-    top: calc(62px + env(safe-area-inset-top));
-  }
-
-  .alpine-hazard-pill {
-    top: calc(100px + env(safe-area-inset-top));
-  }
-
-  .alpine-hint {
-    top: calc(134px + env(safe-area-inset-top));
-    padding-block: 2px;
-  }
-}
-
-/* Phone held upright: every HUD block gets its own row, nothing leaves the screen */
-@media (max-width: 560px) and (orientation: portrait) {
-  .alpine-hud-top {
-    top: calc(10px + env(safe-area-inset-top));
-    left: calc(12px + env(safe-area-inset-left));
-    right: calc(12px + env(safe-area-inset-right));
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  /* Chalet: name and buttons share the first row, the weather switch takes the second */
-  [data-role='chalet-hud'] .alpine-hud-top {
-    align-items: center;
-  }
-
-  [data-role='chalet-hud'] .alpine-top-right {
-    display: contents;
-  }
-
-  .alpine-location-block {
-    flex: 1;
-    align-items: flex-start;
-    min-width: 0;
-  }
-
-  .alpine-weather-group {
-    order: 1;
-    flex: 1 1 100%;
-  }
-
-  .alpine-weather-btn {
-    flex: 1;
-    padding-block: 8px;
-  }
-
-  /* Slope: score and buttons / progress map / combo and speed / hazard / hint */
-  .alpine-score-card {
-    gap: 14px;
-    padding: 6px 13px;
-  }
-
-  .alpine-metric-value {
-    font-size: 17px;
-  }
-
-  .alpine-ride-weather {
-    display: none;
-  }
-
-  .alpine-progress-wrap {
-    top: calc(68px + env(safe-area-inset-top));
-    left: calc(12px + env(safe-area-inset-left));
-    right: calc(12px + env(safe-area-inset-right));
-    width: auto;
-    min-width: 0;
-    max-width: none;
-    transform: none;
-    padding: 6px 13px 3px;
-  }
-
-  .alpine-track-map-wrap {
-    height: 40px;
-  }
-
-  .alpine-combo-badge {
-    position: absolute;
-    top: 130px;
-    left: 0;
-  }
-
-  .touch-ui .alpine-speedo {
-    top: calc(140px + env(safe-area-inset-top));
-    right: calc(12px + env(safe-area-inset-right));
-    padding: 6px 12px;
-    gap: 3px;
-  }
-
-  .alpine-hazard-pill {
-    top: calc(212px + env(safe-area-inset-top));
-    white-space: nowrap;
-  }
-
-  .alpine-hint {
-    top: calc(254px + env(safe-area-inset-top));
-    max-width: calc(100vw - 24px);
-  }
-
-  [data-role='chalet-hud']:not(.alpine-hidden) ~ .alpine-hint {
-    top: calc(112px + env(safe-area-inset-top));
-  }
-
-  .alpine-toast {
-    top: calc(196px + env(safe-area-inset-top));
-    border-radius: 16px;
-  }
-
-  [data-role='ride-hud']:not(.alpine-hidden) ~ .alpine-toast {
-    top: calc(338px + env(safe-area-inset-top));
-  }
-
-  .alpine-trick-popup {
-    top: calc(254px + env(safe-area-inset-top));
-    padding: 9px 18px;
-    font-size: 16px;
-  }
-
-  .alpine-callout {
-    font-size: 15px;
-    padding: 5px 11px;
-  }
 }
 
 @media (max-width: 359px) {
@@ -4545,91 +4342,57 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   text-shadow: 0 1px 2px #4e2505, 0 0 12px #ffbb57ba;
 }
 
-/* The right thumb moves between jump, brake and boost. Utility keys stay inboard. */
+/* Only the three thumb actions take part in the bottom grid. */
 .alpine-touch.riding .alpine-touch-buttons {
   display: grid;
   width: auto;
-  grid-template: 'pause recover boost' 66px '. brake jump' 60px / 60px 74px 74px;
+  grid-template: '. boost' 60px 'brake jump' 54px / 70px 70px;
   gap: 8px;
-  align-items: end;
   justify-items: center;
 }
-.riding .alpine-touch-btn { width: 100%; height: 100%; padding: 0; background-color: #0c1a30da; }
+.riding .alpine-touch-btn { width: 100%; height: 100%; padding: 0; }
 .riding [data-touch='jump'] { grid-area: jump; }
 .riding [data-touch='brake'] { grid-area: brake; }
-.riding [data-touch='recover'] { grid-area: recover; }
-.riding [data-touch='pause'] { grid-area: pause; }
-.riding :is([data-touch='pause'],[data-touch='recover']) {
-  font-size: 11px;
-  height: 44px;
-  border-radius: 14px;
+.riding :is([data-touch='pause'], [data-touch='recover']) {
+  position: absolute;
+  top: var(--ride-top);
+  right: var(--hud-right);
+  font: 700 20px/1 system-ui, sans-serif;
 }
+.riding [data-touch='recover'] { right: calc(var(--hud-right) + 46px); font-size: 24px; }
 .riding [data-touch-boost] {
   grid-area: boost;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 66px;
+  width: 60px;
   border-radius: 50%;
   font-size: 12px;
-  color: #bfdbeb;
-  border: 2px solid #a9d8f763;
-  opacity: .68;
-  transition: opacity 150ms ease, transform 110ms var(--ease-out);
+  color: #e7f8ff;
+  transition: background-color 150ms ease, transform 110ms var(--ease-out);
 }
-[data-touch-boost] span { font-size: 24px; }
+[data-touch-boost] span { font-size: 22px; }
 [data-touch-boost] small { font-size: 9px; letter-spacing: .06em; }
 .riding [data-touch-boost]:is(.ready,.burning) {
-  color: #422300;
+  color: #402608;
+  text-shadow: none;
   border-color: #fff7c1;
-  background: radial-gradient(circle at 42% 22%,#fffbcb,#ffcd54 55%,#fc9627);
-  box-shadow: inset 0 -3px 0 #ba6110aa, 0 0 13px #ffe792ab, 0 0 0 3px #79f8ff99;
-  opacity: 1;
+  background: linear-gradient(#ffe69bdd, #ffae44d9);
+  box-shadow: inset 0 1px 3px #fff9, 0 0 9px var(--alpine-amber-glow);
+  animation: none;
 }
-.riding [data-touch-boost]:active { transform: scale(.95); }
-.riding [data-touch]:active { background-color: #825524e0; }
-.touch-ui .boost-gauge { min-width: 106px; padding-block: 1px; }
-.touch-ui .boost-gauge b { font-size: 16px; }
-@media (max-width: 560px), (max-height: 420px) {
-  .touch-ui .alpine-speedo-meta { display: none; }
-}
-.touch-ui .alpine-ride-stats { align-items: flex-start; }
-.touch-ui .alpine-combo-badge { background: #222636de; }
-.touch-ui .alpine-duel-pill {
-  max-width: 28vw;
-  white-space: normal;
-  padding: 4px 9px;
-  font-size: 11px;
-  line-height: 1.25;
-}
-@media (max-width: 560px) and (orientation: portrait) {
-  .touch-ui .alpine-duel-pill {
-    position: absolute;
-    top: 174px;
-    left: 0;
-    max-width: calc(100vw - 172px);
-    border-radius: 12px;
-  }
-  .touch-ui .alpine-hazard-pill { top: calc(234px + env(safe-area-inset-top)); }
-  .touch-ui :is(.alpine-trick-popup,.alpine-hint) { top: calc(275px + env(safe-area-inset-top)); }
-}
-@media (max-width: 389px) {
+.riding [data-touch-boost]:active { transform: scale(.96); }
+.riding [data-touch]:active { background-color: #825524aa; }
+@media (max-width: 359px), (max-height: 420px) {
   .alpine-touch.riding .alpine-touch-buttons {
-    grid-template-columns: 49px 65px 65px;
-    gap: 5px;
-    right: calc(9px + env(safe-area-inset-right));
+    grid-template: '. boost' 56px 'brake jump' 50px / 66px 66px;
+    gap: 6px;
+    right: calc(12px + env(safe-area-inset-right));
   }
-  .riding .alpine-touch-btn { font-size: 11px; }
-  .riding [data-touch='recover'] { font-size: 10px; }
-  .touch-ui .riding .alpine-stick { width: 100px; height: 100px; left: 12px; }
-}
-@media (max-height: 420px) {
-  .alpine-touch.riding .alpine-touch-buttons { grid-template-rows: 60px 52px; }
-  .riding [data-touch-boost] { width: 60px; }
-  .touch-ui .alpine-speedo { padding: 5px 9px; gap: 3px; }
-  .touch-ui [data-role="ride-hud"]:not(.alpine-hidden) ~ .alpine-hint { max-width: 48vw; }
-  .touch-ui .alpine-ride-bottom { max-width: 38vw; }
+  .riding [data-touch-boost] { width: 56px; }
+  .alpine-stick { width: 104px; height: 104px; }
+  .alpine-stick-knob { width: 48px; height: 48px; }
 }
 
 .kids-toggle {
@@ -4912,10 +4675,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   .club-entry { gap: 6px; font-size: 13px; }
 }
 @media (max-width: 560px) and (orientation: portrait) {
-  .alpine-location-block .club-entry { max-width: 100%; padding: 4px 7px; }
-  .alpine-location-block [data-role="profile"] { gap: 5px; }
-  .alpine-location-block .alpine-glass-pill { padding: 4px 9px; }
-  [data-role="chalet-hud"]:not(.alpine-hidden) ~ .alpine-hint { top: calc(156px + env(safe-area-inset-top)); }
   .club-rewards { max-height: 160px; }
   .toy-finish-stars svg { width: 52px; height: 52px; }
   .toy-finish-star.is-mid svg { width: 62px; height: 62px; }
@@ -4924,15 +4683,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   .toy-finish-track-pill { width: max-content; max-width: 94vw; white-space: normal; text-align: center; }
   .toy-finish-plaque.is-duel .toy-duel-compare { gap: 5px; padding-block: 4px; }
   .toy-finish-plaque.is-duel .toy-duel-row { padding-block: 4px; }
-  .club-ride { position: absolute; top: 54px; left: 0; max-width: 100%; gap: 3px; }
-  .club-ride > span { font-size: clamp(10px, 3vw, 12px); padding: 4px 6px; gap: 3px; }
-  .alpine-progress-wrap { top: calc(95px + env(safe-area-inset-top)); }
-  .alpine-combo-badge { top: 160px; }
-  .touch-ui .alpine-speedo { top: calc(170px + env(safe-area-inset-top)); }
-  .touch-ui .alpine-duel-pill { top: 202px; }
-  .touch-ui .alpine-hazard-pill { top: calc(264px + env(safe-area-inset-top)); }
-  .touch-ui :is(.alpine-trick-popup,.alpine-hint) { top: calc(306px + env(safe-area-inset-top)); }
-  [data-role="ride-hud"]:not(.alpine-hidden) ~ .alpine-toast { top: calc(375px + env(safe-area-inset-top)); }
   .gs-counter[data-role="total-stars"] { font-size: 12px; }
 }
 @media (orientation: landscape) and (max-height: 600px) {
@@ -4949,14 +4699,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   .club-today h3 { font-size: 21px; }
   .club-mod { gap: 6px; }
   .club-mod p { margin: 0; }
-  .club-ride > span { font-size: 11px; padding: 3px 6px; }
-  .alpine-ride-stats { gap: 4px; }
-  .club-ride { max-width: 27vw; }
-  .touch-ui [data-role="ride-hud"]:not(.alpine-hidden) ~ .alpine-toast {
-    top: calc(190px + env(safe-area-inset-top));
-    font-size: 12px;
-    padding: 5px 8px;
-  }
   .gs-pane[data-pane="tracks"]:has(.club-ghost:not(.alpine-hidden)) .gs-bar { padding-right: 216px; }
   .gs-pane[data-pane="tracks"] { position: relative; gap: 9px; }
   .club-ghost { position: absolute; top: 0; right: 0; gap: 5px; font-size: 12px; }
@@ -4983,4 +4725,294 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
     border-radius: 18px;
     animation: none;
   }
+}
+
+/* Compact HUD. The top strip gets its own row only on narrow screens. */
+.alpine-progress-rail { display: none; }
+.compact-hud {
+  --hud-top: calc(8px + env(safe-area-inset-top));
+  --hud-left: calc(10px + env(safe-area-inset-left));
+  --hud-right: calc(10px + env(safe-area-inset-right));
+  --ride-top: var(--hud-top);
+  --hud-glass: rgba(12, 32, 54, .54);
+  --hud-edge: 1px solid rgba(241, 250, 255, .33);
+  --hud-shadow: 0 1px 4px #07193155;
+}
+
+.compact-hud .alpine-hud-top {
+  inset: var(--hud-top) var(--hud-right) auto var(--hud-left);
+  gap: 5px;
+}
+.compact-hud [data-role="ride-hud"] .alpine-hud-top { top: var(--ride-top); }
+.compact-hud .alpine-top-right { gap: 8px; }
+.touch-ui [data-role="ride-hud"] .alpine-top-right { margin-right: 92px; }
+.compact-hud .alpine-hud-top .alpine-icon-btn { position: relative; }
+.compact-hud .alpine-hud-top .alpine-icon-btn,
+.compact-hud .riding :is([data-touch="pause"], [data-touch="recover"]) {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  border: var(--hud-edge);
+  background: rgba(12, 32, 54, .39);
+  box-shadow: var(--hud-shadow);
+}
+.compact-hud .alpine-hud-top .alpine-icon-btn::after,
+.compact-hud .riding :is([data-touch="pause"], [data-touch="recover"])::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+.compact-hud .alpine-hud-top .alpine-icon-btn:active,
+.compact-hud .riding [data-touch]:active { background: #624426aa; }
+
+.compact-hud :is(.alpine-track-map-wrap, .alpine-progress-title-group, .alpine-ride-weather,
+  .alpine-speedo-meta, .alpine-metric-label, .alpine-ride-hints, .alpine-controls-hint,
+  [data-role="shield"] span, [data-ride-mode="RIDING"] [data-role="run-modifiers"]) {
+  display: none;
+}
+.compact-hud .alpine-progress-wrap {
+  top: calc(var(--hud-top) + 7px);
+  width: min(34vw, 320px, 100vw - 380px - var(--hud-left) - var(--hud-right));
+  min-width: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.compact-hud .alpine-progress-header { height: 24px; gap: 6px; }
+.compact-hud .alpine-progress-rail {
+  display: block;
+  position: relative;
+  flex: 1;
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--alpine-amber) var(--progress, 0%), #203a56a8 0);
+  box-shadow: 0 0 0 1px #fff9, var(--hud-shadow);
+}
+.alpine-progress-rail::after {
+  content: '';
+  position: absolute;
+  left: var(--progress, 0%);
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--alpine-amber-bright);
+  border: 1.5px solid #fff9da;
+  box-shadow: 0 1px 4px #623900b3;
+}
+.compact-hud .alpine-progress-timer {
+  font-size: 13px;
+  color: white;
+  text-shadow: 0 1px 3px #092345, 0 0 5px #092345;
+}
+.compact-hud .alpine-progress-timer::before { content: '🏁'; margin-right: 4px; }
+
+.compact-hud .alpine-ride-stats { gap: 3px; align-items: flex-start; }
+.compact-hud :is(.alpine-score-card, .alpine-speedo, .alpine-combo-badge, .club-ride > span, .alpine-duel-pill) {
+  border-radius: 16px;
+  border: var(--hud-edge);
+  background: var(--hud-glass);
+  box-shadow: var(--hud-shadow);
+  font-variant-numeric: tabular-nums;
+}
+.compact-hud .alpine-score-card { gap: 6px; padding: 5px 10px; white-space: nowrap; }
+.compact-hud .alpine-metric-value { font-size: 15px; line-height: 19px; }
+.compact-hud [data-role="gifts-val"]::before { content: '·  🎁 '; font-size: 13px; }
+.compact-hud .club-ride { max-width: 150px; gap: 3px; }
+.compact-hud .club-ride > span { font-size: 11px; padding: 2px 5px; gap: 2px; }
+.compact-hud .club-ride [data-role="run-stars"] {
+  padding: 0 3px;
+  border: 0;
+  background: none;
+  font-size: 15px;
+  word-spacing: -3px;
+  text-shadow: 0 1px 2px #40290d, 0 0 4px #533312;
+  box-shadow: none;
+}
+.compact-hud [data-role="run-modifiers"] b { display: none; }
+.compact-hud .alpine-combo-badge { gap: 2px; padding: 3px 9px; }
+.compact-hud .alpine-combo-text { font-size: 12px; }
+.compact-hud .alpine-combo-bar-track { width: 46px; height: 2px; }
+.compact-hud .alpine-duel-pill { font-size: 11px; padding: 3px 7px; }
+.compact-hud .alpine-duel-pill.is-ahead { background: #095d48c9; }
+.compact-hud .alpine-duel-pill.is-behind { background: #873138c9; }
+.compact-hud .alpine-speedo {
+  inset: calc(var(--ride-top) + 44px) var(--hud-right) auto auto;
+  align-items: center;
+  min-width: 84px;
+  gap: 4px;
+  padding: 5px 9px 7px;
+}
+.compact-hud .alpine-speedo-row { gap: 4px; }
+.compact-hud .alpine-speedo-num { font-size: 21px; }
+.compact-hud .alpine-speedo-unit { font-size: 10px; color: var(--alpine-amber-bright); }
+.compact-hud .alpine-speedo .boost-gauge {
+  min-width: 0;
+  padding: 0;
+  background: none;
+  animation: none;
+  box-shadow: none;
+}
+.compact-hud .boost-gauge :is(b, small, kbd) { display: none; }
+.compact-hud .boost-track { height: 4px; background: #d3ecff50; }
+
+/* The radar and temporary feedback stay clear of both the horizon and thumb areas. */
+.compact-hud .alpine-hazard-pill,
+.compact-hud .alpine-trick-popup,
+.compact-hud .alpine-toast,
+.compact-hud .alpine-hint,
+.compact-hud .alpine-prompt,
+.compact-hud .alpine-callout {
+  padding: 5px 10px;
+  font-size: 12px;
+  line-height: 1.3;
+  background: rgba(14, 33, 54, .69);
+  box-shadow: var(--hud-shadow);
+  text-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-radius: 14px;
+}
+.compact-hud .alpine-hazard-pill {
+  top: calc(var(--ride-top) + 35px);
+  animation: none;
+  font-size: 14px;
+  white-space: nowrap;
+  padding: 3px 9px;
+}
+.compact-hud .alpine-trick-popup {
+  top: calc(var(--ride-top) + 68px);
+  max-width: 35vw;
+  letter-spacing: 0;
+  animation: none;
+  transition: opacity 160ms ease-out;
+}
+.compact-hud .alpine-trick-popup.fade-out { transform: translateX(-50%); }
+.compact-hud .alpine-toast { transition: opacity 160ms ease-out; }
+.compact-hud [data-role="ride-hud"]:not(.alpine-hidden) ~ .alpine-toast {
+  inset: calc(var(--ride-top) + 94px) var(--hud-right) auto auto;
+  transform: none;
+  max-width: min(25vw, 240px);
+}
+.compact-hud .alpine-callout {
+  top: auto;
+  bottom: calc(156px + env(safe-area-inset-bottom));
+  font-size: 11px;
+}
+.compact-hud .alpine-callout.left { left: var(--hud-left); right: auto; }
+.compact-hud .alpine-callout.right { right: var(--hud-right); left: auto; }
+.compact-hud .alpine-callout.pop { animation-name: alpineCalloutFade; }
+.compact-hud [data-role="ride-hud"]:has(.alpine-alert-banner:not(.alpine-hidden)) .alpine-callout { display: none; }
+.compact-hud .alpine-hint {
+  top: auto;
+  bottom: calc(156px + env(safe-area-inset-bottom));
+  max-width: min(350px, 100vw - 24px);
+  gap: 8px;
+  padding: 4px 5px 4px 12px;
+  transition: opacity 160ms ease-out, visibility 160ms;
+}
+.compact-hud .alpine-hint.alpine-hidden {
+  /* Keep the box during fade-out. Visibility removes it from focus and hit testing. */
+  display: flex !important;
+  visibility: hidden;
+  pointer-events: none;
+  opacity: 0;
+}
+.compact-hud .alpine-hint-close { position: relative; padding: 5px 9px; font-size: 12px; }
+.compact-hud .alpine-hint-close::after,
+.compact-hud .alpine-weather-btn::after { content: ''; position: absolute; inset: -5px 0; }
+.compact-hud .alpine-ride-bottom { bottom: calc(156px + env(safe-area-inset-bottom)); width: max-content; }
+.compact-hud .alpine-alert-banner { max-width: 90vw; padding: 6px 9px; font-size: 12px; }
+.compact-hud [data-role="chalet-hud"]:has(.alpine-prompt:not(.alpine-hidden)) ~ .alpine-hint,
+.compact-hud [data-role="ride-hud"]:not(.alpine-hidden):has(.alpine-alert-banner:not(.alpine-hidden)) ~ .alpine-hint {
+  visibility: hidden;
+  opacity: 0;
+}
+
+.compact-hud .alpine-location-block { min-width: 0; }
+.compact-hud .alpine-location-block .club-entry {
+  max-width: 100%;
+  min-height: 42px;
+  padding: 3px 9px;
+  background: var(--hud-glass);
+  border: var(--hud-edge);
+  box-shadow: var(--hud-shadow);
+  font-size: 13px;
+}
+.compact-hud .alpine-location-block [data-role="profile"] { gap: 6px; }
+@media (max-width: 700px), (max-height: 500px) {
+  .compact-hud .alpine-location-block .alpine-glass-pill { display: none; }
+}
+.compact-hud .alpine-weather-group {
+  padding: 2px;
+  gap: 1px;
+  background: var(--hud-glass);
+  border: var(--hud-edge);
+}
+.compact-hud .alpine-weather-btn { position: relative; min-height: 34px; min-width: 44px; padding: 4px 8px; color: white; }
+.compact-hud .alpine-weather-btn.active { background: var(--alpine-amber-bright); color: #172436; }
+.compact-hud [data-role="chalet-hud"]:not(.alpine-hidden) ~ .alpine-toast { top: calc(var(--hud-top) + 50px); }
+
+@media (max-width: 600px) {
+  .compact-hud { --ride-top: calc(var(--hud-top) + 26px); }
+  .compact-hud .alpine-progress-wrap { top: var(--hud-top); width: min(68vw, 260px); }
+  .compact-hud .alpine-hazard-pill { top: calc(var(--ride-top) + 42px); }
+  .compact-hud .alpine-trick-popup {
+    inset: calc(var(--ride-top) + 92px) var(--hud-right) auto auto;
+    max-width: 51vw;
+  }
+  .compact-hud .alpine-trick-popup,
+  .compact-hud .alpine-trick-popup.fade-out { transform: none; }
+  .compact-hud [data-role="ride-hud"]:not(.alpine-hidden) ~ .alpine-toast { max-width: 51vw; }
+  .compact-hud [data-role="ride-hud"]:has(.alpine-trick-popup:not(.alpine-hidden)) ~ .alpine-toast {
+    top: calc(var(--ride-top) + 160px);
+  }
+  .compact-hud [data-role="ride-hud"]:not(.alpine-hidden) ~ .alpine-hint {
+    top: calc(var(--ride-top) + 124px);
+    bottom: auto;
+  }
+  .compact-hud [data-role="ride-hud"]:not(.alpine-hidden) ~ .alpine-hint:not(.alpine-hidden) ~ .alpine-toast {
+    top: calc(var(--ride-top) + 192px);
+  }
+  .compact-hud .alpine-weather-group { position: absolute; right: 0; top: 48px; }
+  .compact-hud [data-role="chalet-hud"]:not(.alpine-hidden) ~ .alpine-toast { top: calc(var(--hud-top) + 92px); }
+}
+@media (max-width: 370px) {
+  .compact-hud .alpine-score-card { padding-inline: 5px; gap: 3px; }
+  .compact-hud .alpine-duel-pill { white-space: normal; max-width: 42vw; font-size: 10px; padding: 2px 4px; }
+  .compact-hud .alpine-ride-stats { min-width: 0; gap: 2px; }
+  .compact-hud .alpine-metric-value { font-size: 12px; }
+  .compact-hud .alpine-hazard-pill { left: 56%; }
+  .compact-hud .club-ride { max-width: 125px; }
+  .compact-hud .alpine-trick-popup, .compact-hud .alpine-toast { padding: 4px 7px; font-size: 11px; }
+  .compact-hud .alpine-stick { width: 92px; height: 92px; }
+  .compact-hud .alpine-stick-knob { width: 42px; height: 42px; }
+  .alpine-touch.riding .alpine-touch-buttons { grid-template: '. boost' 50px 'brake jump' 48px / 60px 60px; }
+  .riding [data-touch-boost] { width: 50px; }
+  .riding .alpine-touch-buttons .alpine-touch-btn { font-size: 11px; }
+}
+@media (min-width: 601px) and (max-height: 500px) {
+  .compact-hud :is(.alpine-ride-bottom, .alpine-prompt) {
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    max-width: min(350px, 100vw - 335px - var(--hud-left) - var(--hud-right));
+  }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .compact-hud .alpine-hint,
+  .compact-hud [data-role="ride-hud"]:not(.alpine-hidden) ~ .alpine-hint {
+    inset: auto auto calc(140px + env(safe-area-inset-bottom)) var(--hud-left);
+    transform: none;
+    max-width: min(250px, 42vw);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .compact-hud :is(.alpine-hint, .alpine-toast, .alpine-trick-popup, .alpine-combo-badge, .alpine-combo-bar-fill) {
+    transition: none;
+  }
+  .compact-hud .alpine-combo-badge.pop { transform: none; }
 }
