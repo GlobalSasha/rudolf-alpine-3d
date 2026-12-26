@@ -265,9 +265,6 @@ export class Game {
     this.sky = new AlpineSky(this.scene, this.renderer);
     this.weather = new WeatherSystem(this.scene, 'snow');
     this.postFX = new PostFXPipeline(this.renderer, this.scene, this.camera, {
-      bloomThreshold: 1.48,
-      bloomStrength: 0.22,
-      bloomRadius: 0.34,
       exposure: 1.0,
       maxPixelRatio: initialTuning.maxPixelRatio,
       directRender: initialTuning.directRender,
@@ -502,7 +499,7 @@ export class Game {
     const progress = onProgress && new AssetProgress(CHALET_ASSET_BYTES, onProgress);
     await Promise.all([
       this.chaletWorld.load(this.snowUniforms, progress),
-      this.rudolf.loadModel('./assets/rudolf.glb?v=7'),
+      this.rudolf.loadModel('./assets/rudolf.glb?v=8'),
     ]);
     // Silently warm slope GLB models in background on desktop/Android; on iOS Safari load on demand to stay under Jetsam RAM limits
     if (!this.isIOS) {
@@ -1081,11 +1078,8 @@ export class Game {
 
     // Mobile frame pacing: prevents 90/120 Hz Android screens from burning GPU/CPU unnecessarily
     const elapsedMs = now - this.lastFrameTime;
-    // Keep the mobile quality preset, but let the guided ride run at 60 Hz.
-    const rideFrameMs = this.mode === 'RIDING' && this.activeTrack.theme === 'magic_town'
-      ? Math.min(this.targetFrameMs, 1000 / 60) : this.targetFrameMs;
     const frameMs = this.mode === 'FINISH' && !this.pendingFinishOutcome
-      ? Math.max(this.targetFrameMs, 1000 / 30) : rideFrameMs;
+      ? Math.max(this.targetFrameMs, 1000 / 30) : this.targetFrameMs;
     if (elapsedMs < frameMs - 1.2) {
       return;
     }
@@ -1196,11 +1190,12 @@ export class Game {
     // Keep bright sunny outdoor snow razor-crisp (no washed-out glare), cozy chalet & snow slightly warmer
     const weatherKind = this.weather.getState().kind;
     const isTwilight = !this.chaletWorld.group.visible && this.activeTrack.twilight === true;
+    const goldenHour = !this.chaletWorld.group.visible && this.activeTrack.goldenHour === true;
     this.postFX.updateGodRays(
       this.sky.getSunDirection(),
       this.godRaysEnabled && !isInsideChalet,
-      isTwilight ? 0.52 : weatherKind === 'sun' ? 0.92 : weatherKind === 'snow' ? 0.28 : 0.0,
-      isTwilight ? 0x99d9ff : 0xffe4b0,
+      isTwilight ? 0.30 : weatherKind === 'blizzard' ? 0 : goldenHour ? 0.78 : weatherKind === 'sun' ? 0.62 : 0.16,
+      isTwilight ? 0x99d9ff : goldenHour ? 0xffcc88 : 0xffe4b0,
     );
     const directBoost = this.postFX.isDirectRender() ? 0.04 : 0.0;
     const targetExposure = (!isInsideChalet && weatherKind === 'sun' ? 0.94 : isInsideChalet ? 1.04 : 1.01) + directBoost;

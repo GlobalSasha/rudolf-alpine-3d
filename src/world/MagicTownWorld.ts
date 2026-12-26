@@ -6,6 +6,7 @@ import {
   getLeadedWindowTexture,
   getPBRTextureSet,
 } from '../render/PBRTextures';
+import { LightPools, type LightPool } from '../render/LightPools';
 import { sampleLoop } from './LoopPath';
 
 const TAU = Math.PI * 2;
@@ -86,6 +87,33 @@ interface GlbSubMesh {
   tintable: boolean;
 }
 
+// Static batches bake transforms into positions in metres. Normalized integers would
+// wrap outside [-1, 1], and packed UVs cannot merge with generated Float32 UVs.
+// Expand once per template, leaving the shared GLB and moving instances compressed.
+function staticTemplate(source: THREE.BufferGeometry, needsUv: boolean): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry().setIndex(source.index);
+  for (const key of ['position', 'normal', 'uv']) {
+    if (key === 'uv' && !needsUv) continue;
+    const attr = source.getAttribute(key);
+    if (!attr) continue;
+    if (!attr.normalized || key === 'normal') {
+      geo.setAttribute(key, attr);
+      continue;
+    }
+    const expanded = new THREE.BufferAttribute(new Float32Array(attr.count * attr.itemSize), attr.itemSize);
+    for (let i = 0; i < attr.count; i++) {
+      if (key === 'uv') expanded.setXY(i, attr.getX(i), attr.getY(i));
+      else expanded.setXYZ(i, attr.getX(i), attr.getY(i), attr.getZ(i));
+    }
+    geo.setAttribute(key, expanded);
+  }
+  if (!geo.hasAttribute('normal')) geo.computeVertexNormals();
+  if (needsUv && !geo.hasAttribute('uv')) {
+    geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
+  }
+  return geo;
+}
+
 interface GlbInstanceItem {
   local: THREE.Matrix4;
   tint?: number;
@@ -140,6 +168,8 @@ export class MagicTownWorld {
   private readonly ownedGeos: THREE.BufferGeometry[] = [];
   private readonly ownedMats: THREE.Material[] = [];
   private readonly batches: Batch[] = [];
+  private readonly poolLocations: LightPool[] = [];
+  private readonly lightPools: LightPools;
   private readonly matrix = new THREE.Matrix4();
   private readonly transform = new THREE.Object3D();
   private readonly actors: { pivot: THREE.Object3D; z: number; animate: (time: number) => void }[] = [];
@@ -267,6 +297,9 @@ export class MagicTownWorld {
     this.buildStreetLife();
     this.buildChristmasSquare();
     this.compile();
+    this.lightPools = new LightPools(this.poolLocations);
+    this.root.add(this.lightPools);
+    this.poolLocations.length = 0;
     this.update(0, { x: 0, y: 0, z: 0 });
   }
 
@@ -597,7 +630,7 @@ export class MagicTownWorld {
   }
 
   /** Forged wrought-iron alpine wall lantern sconce with bracket, glass cage, glowing core & snowy hood. */
-  private forgedWallLantern(x: number, y: number, z: number, axis: 'x' | 'z', dir: 1 | -1) {
+  private forgedWallLantern(x: number, y: number, z: number, axis: 'x' | 'z', dir: 1 | -1, deckY?: number) {
     const outX = axis === 'x' ? dir : 0;
     const outZ = axis === 'z' ? dir : 0;
     // Wall backplate & curved wrought-iron arm
@@ -605,6 +638,11 @@ export class MagicTownWorld {
     this.ironBox(x + outX * 0.45, y + 0.25, z + outZ * 0.45, axis === 'x' ? 0.85 : 0.14, 0.14, axis === 'z' ? 0.85 : 0.14);
     const lx = x + outX * 0.82;
     const lz = z + outZ * 0.82;
+    if (deckY === undefined) {
+      this.addSnowPool(lx, lz, 3.25);
+    } else {
+      this.addLowerStreetPool(lx, lz, deckY);
+    }
     // Cage base + glowing warm glass + iron corner mullions + peaked hood + snow cap
     this.ironBox(lx, y - 0.62, lz, 0.56, 0.12, 0.56);
     this.box(GOLD, lx, y - 0.18, lz, 0.48, 0.78, 0.48, true);
@@ -820,24 +858,11 @@ export class MagicTownWorld {
             staticByMat.set(matKey, bucket);
           }
 
+          const template = staticTemplate(sub.geo, needsUv);
           for (const { local, tint } of staticItems) {
-            const g = sub.geo.index ? sub.geo.toNonIndexed() : sub.geo.clone();
+            const g = template.index ? template.toNonIndexed() : template.clone();
             g.applyMatrix4(local);
-            // Keep uniform attribute set so mergeGeometries never fails across different house assets
             const posAttr = g.getAttribute('position');
-            if (!posAttr) {
-              g.dispose();
-              continue;
-            }
-            if (!g.getAttribute('normal')) g.computeVertexNormals();
-            for (const key of Object.keys(g.attributes)) {
-              if (key !== 'position' && key !== 'normal' && !(needsUv && key === 'uv')) {
-                g.deleteAttribute(key);
-              }
-            }
-            if (needsUv && !g.getAttribute('uv')) {
-              g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(posAttr.count * 2), 2));
-            }
             if (sub.tintable) {
               color.setHex(tint ?? 0xf2e8dc);
               const cols = new Float32Array(posAttr.count * 3);
@@ -930,6 +955,7 @@ export class MagicTownWorld {
   }
 
   dispose() {
+    this.lightPools.dispose();
     this.root.removeFromParent();
     this.root.clear();
     for (const { mesh } of this.batches) {
@@ -1114,7 +1140,15 @@ export class MagicTownWorld {
     }
   }
 
+  private addSnowPool(x: number, z: number, radius: number): void {
+    const point = pt(x, 0, z);
+    if (this.frame) point.applyQuaternion(this.frame.q).add(this.frame.origin);
+    const { height, normal } = this.surface.sampleSurface(point.x, point.z);
+    this.poolLocations.push({ x: point.x, y: height + 0.055, z: point.z, normal, radius });
+  }
+
   private lampAt(p: THREE.Vector3, candyCane = false, faceYaw = 0) {
+    this.addSnowPool(p.x, p.z, 3.8);
     if (!candyCane && this.placeGlb('Street_Lamp', p, faceYaw, 1.05)) return;
     this.box(DARK_STONE, p.x, p.y + 0.45, p.z, 0.62, 1.0, 0.62);
     this.box(candyCane ? RED : SLATE, p.x, p.y + 2.4, p.z, 0.24, 4.6, 0.24);
@@ -1258,6 +1292,7 @@ export class MagicTownWorld {
     const gateW = this.halfWidth(gateZ) + 1.4;
 
     this.withFrame(gatePos, gateYaw, () => {
+      this.addSnowPool(0, -2.5, 6.8);
       this.gothicTower(-gateW - 3.2, -2, 0, 4.2, 20, 17);
       this.gothicTower(gateW + 3.2, -2, 0, 4.2, 20, 17);
 
@@ -1686,6 +1721,7 @@ export class MagicTownWorld {
           this.box(SNOW, 0, 2.4, -4.8, 1.55, 0.26, 1.55);
           this.box(SLATE, 0, 1.95, 0, 0.14, 0.14, 9.6);
           if (Math.round(z) % 20 < 10) {
+            this.addSnowPool(-s * 0.85, -4.8, 3.1);
             // Detailed wrought-iron cliffside belvedere lantern with stepped pedestal, collar, cage & snow cap
             this.box(SLATE, 0, 2.55, -4.8, 0.42, 0.34, 0.42);
             this.box(SLATE, 0, 3.18, -4.8, 0.16, 1.25, 0.16);
@@ -1789,6 +1825,12 @@ export class MagicTownWorld {
     }
   }
 
+  // The flat cross-street under the bridge sits above the terrain and has its own local frame.
+  private addLowerStreetPool(x: number, z: number, deckY: number): void {
+    const origin = this.frame!.origin;
+    this.poolLocations.push({ x: origin.x + x, y: origin.y + deckY + 0.018, z: origin.z + z, radius: 3.1 });
+  }
+
   private buildBrokenBridgeJump() {
     const bridge = (this.track.clockTowers ?? []).find((t) => t.kind === 'bridge');
     if (!bridge) return;
@@ -1843,6 +1885,7 @@ export class MagicTownWorld {
       // Detailed wrought-iron curb lanterns lining both edges of the lower street
       for (let lx = -32; lx <= 32; lx += 10.5) {
         for (const lz of [-7.6, 7.6]) {
+          this.addLowerStreetPool(lx, lz, 0.1);
           this.box(DARK_STONE, lx, 0.35, lz, 0.54, 0.70, 0.54);
           this.box(SLATE, lx, 2.05, lz, 0.18, 3.1, 0.18);
           this.box(SLATE, lx, 3.55, lz, 0.54, 0.12, 0.54);
@@ -1866,8 +1909,8 @@ export class MagicTownWorld {
           this.stoneBox(k === 0 ? WARM_STONE : DARK_STONE, ax - s * 2.65, 8.6 - (k * k) * 0.25, k * 1.8, 0.65, 1.35, 1.45, 0, k * 0.14);
         }
         this.box(SNOW, ax, 12.1, 0, 5.8, 0.65, 22.6);
-        this.forgedWallLantern(ax - s * 2.75, 5.8, -5.8, 'x', -s as 1 | -1);
-        this.forgedWallLantern(ax - s * 2.75, 5.8, 5.8, 'x', -s as 1 | -1);
+        this.forgedWallLantern(ax - s * 2.75, 5.8, -5.8, 'x', -s as 1 | -1, 0.1);
+        this.forgedWallLantern(ax - s * 2.75, 5.8, 5.8, 'x', -s as 1 | -1, 0.1);
       }
     });
 
@@ -2649,7 +2692,7 @@ export class MagicTownWorld {
       if (z === 1725) this.streetFestoon(z, 11.5);
     }
 
-    // 4. 48 ANIMATED CELEBRATING TOWNSFOLK & FRIENDLY ЁЛКИНЫ ON THE CHRISTMAS SQUARE!
+    // 4. 48 ANIMATED CELEBRATING TOWNSFOLK & FRIENDLY ГРУММЫ ON THE CHRISTMAS SQUARE!
     for (let i = 0; i < 16; i++) {
       const ringR = 13.5;
       const isElkin = i % 4 === 0;

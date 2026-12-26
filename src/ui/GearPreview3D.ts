@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from '../core/GltfLoader';
 import type { GearType } from '../core/Contracts';
 import { isIOSDevice } from '../core/Device';
 import { applyPBRTexturesToModel } from '../render/PBRTextures';
@@ -46,7 +46,7 @@ export class GearPreview3D {
 
   private readonly resizeObserver: ResizeObserver;
 
-  constructor(host: HTMLElement, assetUrl = './assets/rudolf.glb?v=7') {
+  constructor(host: HTMLElement, assetUrl = './assets/rudolf.glb?v=8') {
     this.host = host;
 
     this.renderer = new THREE.WebGLRenderer({
@@ -243,7 +243,7 @@ export class GearPreview3D {
   }
 
   private async loadFromGlb(url: string): Promise<void> {
-    const loader = new GLTFLoader();
+    const loader = createGltfLoader();
     try {
       const gltf = await loader.loadAsync(url);
       if (this.disposed) return;

@@ -13,14 +13,14 @@ export const WEATHER_PRESETS: Record<WeatherKind, WeatherState> = {
     sparkleStrength: 1.0,
     skyTopHex: 0x093b94,
     skyHorizonHex: 0x8fc8ff,
-    sunColorHex: 0xfff2dc,
-    ambientColorHex: 0x6ea8f0,
+    sunColorHex: 0xffedcd,
+    ambientColorHex: 0x659ffa,
   },
   snow: {
     kind: 'snow',
-    sunIntensity: 0.52,
+    sunIntensity: 0.68,
     snowfall: 0.58,
-    fogDensity: 0.0024,
+    fogDensity: 0.0014,
     wind: { x: 4.5, y: 0, z: 2.2 },
     sparkleStrength: 0.40,
     skyTopHex: 0x45648a,
@@ -32,7 +32,7 @@ export const WEATHER_PRESETS: Record<WeatherKind, WeatherState> = {
     kind: 'blizzard',
     sunIntensity: 0.20,
     snowfall: 1.0,
-    fogDensity: 0.0078,
+    fogDensity: 0.0052,
     wind: { x: 13.5, y: -0.6, z: 6.8 },
     sparkleStrength: 0.12,
     skyTopHex: 0x222f42,
@@ -44,9 +44,10 @@ export const WEATHER_PRESETS: Record<WeatherKind, WeatherState> = {
 
 const SNOW_PARTICLE_COUNT = 12000;
 const SHADOW_MAP_SIZE = 2048;
-const SHADOW_HALF_EXTENT = 58;
+const CHALET_SHADOW_EXTENT = 52;
 const SHADOW_SUN_DISTANCE = 115;
-const SHADOW_FORWARD_BIAS_OUTSIDE = 22;
+const SLOPE_SHADOW_EXTENT = 34;
+const SLOPE_SHADOW_LEAD = 12;
 
 /**
  * Exact chalet exterior shell & covered front porch bounds (matching art/blender/build_chalet.py)
@@ -197,7 +198,7 @@ export class WeatherSystem {
   private twilight = false;
   private goldenHour = false;
   private chaletExclusionEnabled = true;
-  private shadowTexelSize = (SHADOW_HALF_EXTENT * 2) / SHADOW_MAP_SIZE;
+  private shadowTexelSize = 0;
   private elapsedTime = 0;
 
   constructor(scene: THREE.Scene, initialWeather: WeatherKind = 'sun') {
@@ -205,21 +206,15 @@ export class WeatherSystem {
     this.current = cloneWeatherState(WEATHER_PRESETS[initialWeather]);
     this.target = cloneWeatherState(WEATHER_PRESETS[initialWeather]);
 
-    // Directional warm golden Alpine sun with 2048px extended, texel-snapped soft shadows
+    // One directional light keeps the snow shader and all other material hooks intact.
     this.sunLight = new THREE.DirectionalLight(this.current.sunColorHex, this.current.sunIntensity * 2.35);
     this.sunLight.position.copy(this.sunDir).multiplyScalar(SHADOW_SUN_DISTANCE);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 240;
-    this.sunLight.shadow.camera.left = -SHADOW_HALF_EXTENT;
-    this.sunLight.shadow.camera.right = SHADOW_HALF_EXTENT;
-    this.sunLight.shadow.camera.top = SHADOW_HALF_EXTENT;
-    this.sunLight.shadow.camera.bottom = -SHADOW_HALF_EXTENT;
-    this.sunLight.shadow.camera.updateProjectionMatrix();
-    this.sunLight.shadow.bias = -0.00035;
-    this.sunLight.shadow.normalBias = 0.038;
-    this.sunLight.shadow.radius = 2.4;
+    this.sunLight.shadow.bias = -0.00025;
+    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.radius = 2.0;
+    this.setShadowQuality(SHADOW_MAP_SIZE);
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -328,24 +323,27 @@ export class WeatherSystem {
     return this.target.kind;
   }
 
-  /** 0 turns sun shadows off; 4096 uses a tight 48m frustum for razor-sharp Apple Silicon shadows. */
   public setShadowQuality(size: 0 | 1024 | 2048 | 4096): void {
-    this.sunLight.castShadow = size > 0;
-    if (size === 0) return;
-    const halfExtent = size <= 1024 ? 40 : size >= 4096 ? 48 : SHADOW_HALF_EXTENT;
-    this.shadowTexelSize = (halfExtent * 2) / size;
     const shadow = this.sunLight.shadow;
-    if (shadow.camera.right !== halfExtent) {
-      shadow.camera.left = -halfExtent;
-      shadow.camera.right = halfExtent;
-      shadow.camera.top = halfExtent;
-      shadow.camera.bottom = -halfExtent;
-      shadow.camera.updateProjectionMatrix();
+    this.sunLight.castShadow = size > 0;
+    if (size === 0 || shadow.mapSize.x !== size) {
+      shadow.map?.dispose();
+      shadow.map = null;
     }
-    if (shadow.mapSize.x === size) return;
+    if (!size) return;
     shadow.mapSize.set(size, size);
-    shadow.map?.dispose();
-    shadow.map = null;
+    this.updateShadowBounds();
+  }
+
+  private updateShadowBounds(): void {
+    const { camera, mapSize } = this.sunLight.shadow;
+    const halfExtent = mapSize.x <= 1024 ? 40
+      : this.chaletExclusionEnabled ? CHALET_SHADOW_EXTENT : SLOPE_SHADOW_EXTENT;
+    this.shadowTexelSize = (halfExtent * 2) / mapSize.x;
+    if (camera.right === halfExtent) return;
+    camera.left = camera.bottom = -halfExtent;
+    camera.right = camera.top = halfExtent;
+    camera.updateProjectionMatrix();
   }
 
   public setSnowParticleBudget(count: number): void {
@@ -355,6 +353,7 @@ export class WeatherSystem {
 
   public setChaletExclusion(enabled: boolean): void {
     this.chaletExclusionEnabled = enabled;
+    this.updateShadowBounds();
     this.snowMaterial.uniforms.uChaletExclude.value = enabled ? 1.0 : 0.0;
   }
 
@@ -384,7 +383,7 @@ export class WeatherSystem {
     this.current.sunColorHex = this.lerpHex(this.current.sunColorHex, this.target.sunColorHex, alpha);
     this.current.ambientColorHex = this.lerpHex(this.current.ambientColorHex, this.target.ambientColorHex, alpha);
 
-    // Update directional sun light & forward-biased 2048px texel-snapped shadow frustum
+    // Update directional sun light & texel-snapped shadow frustum
     if (sky) {
       sky.setTwilight(this.twilight);
       sky.setGoldenHour(this.goldenHour && !this.twilight);
@@ -393,11 +392,8 @@ export class WeatherSystem {
     this.sunLight.color.setHex(this.current.sunColorHex);
     this.sunLight.intensity = this.current.sunIntensity * 2.35;
 
-    // Inside chalet interior -> 0m bias (symmetric ±58m); outside / on slope -> +22m along +Z (~80m down-slope coverage)
-    const isInsideChalet =
-      this.chaletExclusionEnabled &&
-      isInsideChaletSnowExclusion(focusPos.x, focusPos.y, focusPos.z);
-    const forwardBiasZ = isInsideChalet ? 0 : SHADOW_FORWARD_BIAS_OUTSIDE;
+    // Keep the entire yard around the walker. On the slope, favour the road ahead.
+    const forwardBiasZ = this.chaletExclusionEnabled ? 0 : SLOPE_SHADOW_LEAD;
 
     // Light-space orthonormal basis matching DirectionalLight shadow camera (lookAt with world up)
     this.shadowRight.crossVectors(this.worldUp, this.sunDir);
@@ -478,6 +474,7 @@ export class WeatherSystem {
   }
 
   public dispose(): void {
+    this.sunLight.shadow.dispose();
     this.scene.remove(this.sunLight);
     this.scene.remove(this.sunLight.target);
     this.scene.remove(this.hemiLight);

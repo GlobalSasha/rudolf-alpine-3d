@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { DEFAULT_CHALET_BOUNDS, type ChaletBounds } from '../player/CameraController';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from '../core/GltfLoader';
 import type { AssetProgress } from '../core/AssetProgress';
 import type { InteractablePrompt, Vec3, WeatherState } from '../core/Contracts';
 import { createSnowMaterial, type SnowUniforms } from '../render/SnowMaterial';
+import { LightPools, radialTexture, type LightPool } from '../render/LightPools';
 import { AlpineMountainRange } from '../render/AlpineMountains';
-import { applyPBRTexturesToModel, ensureBoxUVs, getPBRTextureSet } from '../render/PBRTextures';
+import { applyPBRTexturesToModel, ensureModelUVs, getPBRTextureSet } from '../render/PBRTextures';
 import { buildChaletFestiveDecor, type ChaletFestiveHandles } from './ChaletFestiveDecor';
 import { FriendlyGrinchRig } from './FriendlyGrinch';
 import { RUDOLF_SNOWBALL_PILE_POS, YardSnowballFight, type YardSnowballEvent } from '../gameplay/SnowballFight';
@@ -118,7 +119,7 @@ void main() {
 export class ChaletWorld {
   public readonly group: THREE.Group;
 
-  private readonly loader = new GLTFLoader();
+  private readonly loader = createGltfLoader();
   private readonly disposableGeos: THREE.BufferGeometry[] = [];
   private readonly disposableMats: THREE.Material[] = [];
   private readonly disposableTextures: THREE.Texture[] = [];
@@ -302,18 +303,22 @@ export class ChaletWorld {
     this.disposableMats.push(snowMat);
 
     // Load GLBs in parallel, falling back gracefully if any asset is absent
-    const [chaletGltf, propsGltf, spruceGltf, wildlifeGltf, rudolfGltf] = await Promise.all([
-      this.tryLoadGltf('./assets/chalet.glb?v=6', progress),
-      this.tryLoadGltf('./assets/props.glb?v=6', progress),
-      this.tryLoadGltf('./assets/spruce.glb?v=8', progress),
-      this.tryLoadGltf('./assets/wildlife.glb?v=3', progress),
-      this.tryLoadGltf('./assets/rudolf.glb?v=7', progress),
+    const [chaletGltf, propsGltf, spruceGltf, wildlifeGltf, rudolfGltf, floorGI] = await Promise.all([
+      this.tryLoadGltf('./assets/chalet.glb?v=7', progress),
+      this.tryLoadGltf('./assets/props.glb?v=7', progress),
+      this.tryLoadGltf('./assets/spruce.glb?v=9', progress),
+      this.tryLoadGltf('./assets/wildlife.glb?v=4', progress),
+      this.tryLoadGltf('./assets/rudolf.glb?v=8', progress),
+      new THREE.TextureLoader().loadAsync('./assets/textures/chalet_gi_lightmap.webp').catch(() => null),
     ]);
 
     // A cached single-storey asset would put walls across the new walking routes.
-    if (chaletGltf && chaletGltf.scene.getObjectByName('ChaletStairs')) {
-      this.setupLoadedChalet(chaletGltf.scene);
+    const chalet = chaletGltf?.scene.getObjectByName('ChaletStairs') ? chaletGltf.scene : null;
+    if (chalet) {
+      this.setupLoadedChalet(chalet);
+      if (floorGI) this.addFloorGI(floorGI);
     } else {
+      floorGI?.dispose();
       this.buildFallbackChalet();
     }
 
@@ -322,7 +327,7 @@ export class ChaletWorld {
 
     this.buildAnimatedFireplace();
     this.buildCocoaSteam();
-    this.buildContactShadows();
+    this.buildContactShadows(!!floorGI && !!chalet);
     this.buildExteriorChaletLighting();
     this.buildSnowyYard(
       snowMat,
@@ -370,20 +375,20 @@ export class ChaletWorld {
         if (mat.name?.startsWith('Smoked_Oak')) {
           // Keep the dark stain when the shared wood map upgrades to the photographic texture.
           const wood = getPBRTextureSet('woodLog');
-          ensureBoxUVs(obj.geometry, 0.39);
+          ensureModelUVs(obj, 0.39);
           mat.map = wood.map;
           mat.normalMap = wood.normalMap;
           mat.normalScale.set(0.28, 0.28);
           mat.color.multiplyScalar(1.55);
         } else if (mat.name === 'Slate_Monolith' || mat.name === 'Granite_Bench') {
           const rock = getPBRTextureSet('graniteRock');
-          ensureBoxUVs(obj.geometry, 0.68);
+          ensureModelUVs(obj, 0.68);
           mat.normalMap = rock.normalMap;
           mat.roughnessMap = rock.roughnessMap;
           mat.normalScale.setScalar(mat.name === 'Slate_Monolith' ? 0.14 : 0.25);
         } else if (mat.name === 'Plaster_Wall') {
           const plaster = getPBRTextureSet('plasterWall');
-          ensureBoxUVs(obj.geometry, 0.52);
+          ensureModelUVs(obj, 0.52);
           mat.normalMap = plaster.normalMap;
           mat.roughnessMap = plaster.roughnessMap;
           mat.normalScale.setScalar(0.36);
@@ -1324,21 +1329,7 @@ export class ChaletWorld {
     size: number,
     stops: Array<[number, string]>,
   ): THREE.CanvasTexture {
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      const half = size * 0.5;
-      const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
-      for (const [offset, color] of stops) {
-        grad.addColorStop(offset, color);
-      }
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, size, size);
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.needsUpdate = true;
+    const tex = radialTexture(size, stops);
     this.disposableTextures.push(tex);
     return tex;
   }
@@ -1380,7 +1371,44 @@ export class ChaletWorld {
     this.group.add(this.steamPoints);
   }
 
-  private buildContactShadows(): void {
+  private addFloorGI(map: THREE.Texture): void {
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.minFilter = map.magFilter = THREE.LinearFilter;
+    map.generateMipmaps = false;
+    // Plane rotated -90°: u grows with X, v with -Z (Blender Y). Window at +Z is the bottom row.
+    map.flipY = true;
+    this.disposableTextures.push(map);
+    const material = this.trackMat(new THREE.ShaderMaterial({
+      uniforms: { uGI: { value: map }, uStrength: { value: 0.5 } },
+      transparent: true, depthWrite: false, blending: THREE.MultiplyBlending,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+      toneMapped: false,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        varying vec2 vUv;
+        uniform sampler2D uGI;
+        uniform float uStrength;
+        void main() {
+          // Multiply in the active target's color space, with a linear floor of 50%.
+          vec3 gain = mix(vec3(1.0), texture2D(uGI, vUv).rgb, uStrength);
+          gl_FragColor = vec4(gain, 1.0);
+          #include <colorspace_fragment>
+        }`,
+    }));
+    const floor = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(15.2, 13.2)), material);
+    floor.name = 'ChaletFloorGI';
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = 0.008;
+    floor.userData.__excludeAO = true;
+    this.group.add(floor);
+  }
+
+  private buildContactShadows(hasFloorGI: boolean): void {
     const shadowTex = this.createSoftRadialTexture(128, [
       [0.0, 'rgba(22, 11, 5, 0.56)'],
       [0.52, 'rgba(28, 14, 6, 0.28)'],
@@ -1417,6 +1445,8 @@ export class ChaletWorld {
     const aoGroup = new THREE.Group();
     aoGroup.name = 'ChaletContactShadows';
     for (const d of decals) {
+      // The bake already contains the ground-floor contacts. Keep the loft and rug shadows.
+      if (hasFloorGI && d.pos.y < 0.03) continue;
       const mesh = new THREE.Mesh(unitPlane, shadowMat);
       mesh.name = d.name;
       mesh.position.copy(d.pos);
@@ -1773,6 +1803,10 @@ export class ChaletWorld {
     const botFinialGeo = this.trackGeo(new THREE.ConeGeometry(0.022, 0.065, 6));
     botFinialGeo.rotateX(Math.PI);
 
+    const pools: LightPool[] = [
+      { x: 0, y: 0.014, z: -7.52, radius: 2.45, radiusZ: 1.34 },
+      { x: 0, y: 0.085, z: 7.7, radius: 5.5, radiusZ: 1.85 },
+    ];
     const lanternZList = [-9.35, -12.8, -16.25];
     for (const lz of lanternZList) {
       for (const side of [-1, 1]) {
@@ -1842,6 +1876,8 @@ export class ChaletWorld {
 
         // Hanging hexagonal vintage lantern head suspended from the swan-neck tip (x = 0.42)
         const hx = 0.42;
+        const lightX = lx - side * hx;
+        pools.push({ x: lightX, y: Math.max(0.04, groundY + 0.045), z: lz, radius: 2.15 });
         const hy = 1.38;
         const link = new THREE.Mesh(chainLinkGeo, wroughtIronMat);
         link.position.set(hx, 1.60, 0);
@@ -1901,11 +1937,8 @@ export class ChaletWorld {
 
         yard.add(lamp);
       }
-      // One subtle warm point light per pair of lanterns
-      const pathLight = new THREE.PointLight(0xffb454, 2.8, 12, 1.65);
-      pathLight.position.set(0, 1.95, lz);
-      yard.add(pathLight);
     }
+    yard.add(new LightPools(pools));
 
     // SkiRack trailhead at (0, 0, -17.5)
     const skiRackNode = propsScene?.getObjectByName('SkiRack');
@@ -2971,6 +3004,10 @@ export class ChaletWorld {
       this.festiveDecor = null;
     }
     this.group.traverse((obj) => {
+      if (obj instanceof LightPools) {
+        obj.dispose();
+        return;
+      }
       if (obj instanceof THREE.InstancedMesh && obj.name === 'BrassBacklight') obj.dispose();
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
         if (obj.geometry && !this.disposableGeos.includes(obj.geometry)) {

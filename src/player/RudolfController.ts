@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from '../core/GltfLoader';
 import type { GearType, GrabKind, HatId, RiderState, Vec3, WeatherState } from '../core/Contracts';
 import { applyHeroRim } from '../render/HeroRim';
 import { applyPBRTexturesToModel } from '../render/PBRTextures';
@@ -209,7 +209,7 @@ export class RudolfController {
   private readonly rollQuat = new THREE.Quaternion();
   private readonly ikTargetLocal = new THREE.Vector3();
 
-  constructor(assetUrl = './assets/rudolf.glb?v=7') {
+  constructor(assetUrl = './assets/rudolf.glb?v=8') {
     this.root.name = 'RudolfRoot';
     this.modelPivot.name = 'RudolfModelPivot';
     this.root.add(this.modelPivot);
@@ -240,8 +240,8 @@ export class RudolfController {
     void this.loadModel(assetUrl);
   }
 
-  public async loadModel(url = './assets/rudolf.glb?v=7'): Promise<boolean> {
-    const loader = new GLTFLoader();
+  public async loadModel(url = './assets/rudolf.glb?v=8'): Promise<boolean> {
+    const loader = createGltfLoader();
     try {
       const gltf = await loader.loadAsync(url);
       const scene = gltf.scene;

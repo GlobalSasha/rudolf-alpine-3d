@@ -1,10 +1,10 @@
 /** Byte sizes of the startup models in public/assets, used to weight the loading bar. */
 export const CHALET_ASSET_BYTES: Record<string, number> = {
-  chalet: 8914460,
-  rudolf: 4385228,
-  spruce: 3704916,
-  props: 3304680,
-  wildlife: 1723952,
+  chalet: 1846592,
+  rudolf: 1028432,
+  spruce: 907612,
+  props: 631600,
+  wildlife: 503352,
 };
 
 export class AssetProgress {

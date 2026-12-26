@@ -2,7 +2,7 @@ import { MagicTownWorld } from './MagicTownWorld';
 import { DeliveryPlaza } from './DeliveryPlaza';
 import { APPROACH, railX, railProfile } from '../physics/Rail';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from '../core/GltfLoader';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type {
   FenceStretchState,
@@ -426,7 +426,7 @@ export class SlopeWorld {
   private readonly obstacles: ObstacleCollider[];
   private readonly snowUniforms?: SnowUniforms;
 
-  private readonly loader = new GLTFLoader();
+  private readonly loader = createGltfLoader();
   private readonly disposableGeos: THREE.BufferGeometry[] = [];
   private readonly disposableMats: THREE.Material[] = [];
   private readonly disposableTextures: THREE.Texture[] = [];
@@ -489,15 +489,15 @@ export class SlopeWorld {
   private built = false;
 
   // Shared in-memory GLB template cache so tracks never re-fetch or re-parse 20 MB of models
-  private static readonly sharedLoader = new GLTFLoader();
+  private static readonly sharedLoader = createGltfLoader();
   private static readonly glbSceneCache = new Map<string, Promise<THREE.Group | null>>();
 
   public static preloadAssets(): void {
-    void SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=8', 'tree');
-    void SlopeWorld.loadCachedGltf('./assets/props.glb?v=6', 'props');
-    void SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=3');
-    void SlopeWorld.loadCachedGltf('./assets/penguins.glb?v=2');
-    void SlopeWorld.loadCachedGltf('./assets/alpine_chalets.glb?v=2', 'chalets');
+    void SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=9', 'tree');
+    void SlopeWorld.loadCachedGltf('./assets/props.glb?v=7', 'props');
+    void SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=4');
+    void SlopeWorld.loadCachedGltf('./assets/penguins.glb?v=3');
+    void SlopeWorld.loadCachedGltf('./assets/alpine_chalets.glb?v=3', 'chalets');
   }
 
   private static loadCachedGltf(
@@ -661,12 +661,12 @@ export class SlopeWorld {
     // 3. Load optional GLB assets from shared cache (zero repeat fetch/parse on track switches!)
     const town = this.track.theme === 'magic_town';
     const [spruceRoot, propsRoot, wildlifeRoot, penguinsRoot, townGlb, chaletsRoot] = await Promise.all([
-      SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=8', 'tree'),
-      SlopeWorld.loadCachedGltf('./assets/props.glb?v=6', 'props'),
-      town ? null : SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=3'),
-      SlopeWorld.loadCachedGltf('./assets/penguins.glb?v=2'),
-      town ? SlopeWorld.loadCachedGltf('./assets/magic_town.glb?v=3', 'town') : null,
-      town ? null : SlopeWorld.loadCachedGltf('./assets/alpine_chalets.glb?v=2', 'chalets'),
+      SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=9', 'tree'),
+      SlopeWorld.loadCachedGltf('./assets/props.glb?v=7', 'props'),
+      town ? null : SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=4'),
+      SlopeWorld.loadCachedGltf('./assets/penguins.glb?v=3'),
+      town ? SlopeWorld.loadCachedGltf('./assets/magic_town.glb?v=4', 'town') : null,
+      town ? null : SlopeWorld.loadCachedGltf('./assets/alpine_chalets.glb?v=3', 'chalets'),
     ]);
 
     // 4. Instanced forest + rocks + slalom gates + mountain/ice tunnels + wildlife spectators + piste markers + jump kickers + living resort props + finish arch

@@ -778,8 +778,8 @@ export function createSnowMaterial(
         // Sky light alone reaches the shadows, so they turn cobalt while whatever the sun touches stays warm
         float sunShare = clamp(dot(reflectedLight.directDiffuse, vec3(0.3333)) / max(dot(diffuseColor.rgb, vec3(0.1)), 0.001), 0.0, 1.0);
         float clearSky = 1.0 - smoothstep(0.0, 0.9, snowStorm) * 0.7;
-        reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.60, 0.79, 1.10), (1.0 - sunShare) * clearSky);
-        reflectedLight.directDiffuse *= mix(vec3(1.0), vec3(1.045, 1.0, 0.94), clearSky);
+        reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.56, 0.765, 1.11), (1.0 - sunShare) * clearSky);
+        reflectedLight.directDiffuse *= mix(vec3(1.0), vec3(1.055, 0.998, 0.915), clearSky * sunShare);
         `,
       )
       .replace(

@@ -2024,6 +2024,12 @@ function hasDegenerateUVs(uv: THREE.BufferAttribute | THREE.InterleavedBufferAtt
   return true;
 }
 
+/** Meshopt-quantized GLBs carry the original size in the mesh transform. */
+export function ensureModelUVs(mesh: THREE.Mesh, repeatsPerMeter: number): void {
+  const size = mesh.geometry.attributes.position?.normalized ? Math.abs(mesh.scale.x) : 1;
+  ensureBoxUVs(mesh.geometry, repeatsPerMeter * size);
+}
+
 /**
  * Ensures a BufferGeometry has crisp non-stretched UVs by generating box/triplanar
  * projected UVs from vertex positions and normals when UVs are absent, degenerate,
@@ -2392,7 +2398,7 @@ export function applyPBRTexturesToModel(
     if (!isFrondObject && resolvedUvScale !== null && obj.geometry instanceof THREE.BufferGeometry) {
       if (!processedGeometries.has(obj.geometry)) {
         processedGeometries.add(obj.geometry);
-        ensureBoxUVs(obj.geometry, resolvedUvScale);
+        ensureModelUVs(obj, resolvedUvScale);
       }
     }
   });

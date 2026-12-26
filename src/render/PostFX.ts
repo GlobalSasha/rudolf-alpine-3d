@@ -97,21 +97,21 @@ const ALPINE_GRADE_SHADER = {
 
       // 5. Ultra Volumetric Sun Shafts (screen-space radial scattering toward sun/moon)
       if (uGodRaysStrength > 0.005) {
-        vec2 delta = (vUv - uSunScreenPos) * (0.68 / 10.0);
+        vec2 delta = (vUv - uSunScreenPos) * (0.68 / 8.0);
         vec2 sampleUv = vUv;
         float illumination = 0.0;
         float decay = 1.0;
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 8; i++) {
           sampleUv -= delta;
           vec2 clampedUv = clamp(sampleUv, vec2(0.002), vec2(0.998));
           vec3 sCol = max(texture2D(tDiffuse, clampedUv).rgb, vec3(0.0));
           float sLum = dot(sCol, vec3(0.2126, 0.7152, 0.0722));
-          float skyMask = smoothstep(0.95, 2.0, sLum);
+          float skyMask = smoothstep(1.1, 2.1, sLum);
           illumination += skyMask * decay;
           decay *= 0.84;
         }
         float radialFade = 1.0 - smoothstep(0.18, 1.15, length(vUv - uSunScreenPos));
-        col += uGodRaysColor * (illumination * 0.036 * radialFade * uGodRaysStrength);
+        col += uGodRaysColor * (illumination * 0.030 * radialFade * uGodRaysStrength);
       }
 
       // 6. Subtle natural optical vignette (0.14 edge darkening) that frames the alpine vista cleanly
@@ -276,13 +276,17 @@ export class PostFXPipeline {
     });
     this.composer.addPass(this.gtaoPass);
 
+    // Extract HDR highlights before ACES. Keep diffuse daylight snow below the knee.
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, width >> 1), Math.max(1, height >> 1)),
-      this.options.bloomStrength ?? 0.22,
-      this.options.bloomRadius ?? 0.34,
-      this.options.bloomThreshold ?? 1.48,
+      this.options.bloomStrength ?? 0.18,
+      this.options.bloomRadius ?? 0.30,
+      this.options.bloomThreshold ?? 1.35,
     );
     this.composer.addPass(this.bloomPass);
+    // EffectComposer sizes new passes at full device resolution, overriding their constructors.
+    this.gtaoPass.setSize(Math.max(1, width >> 1), Math.max(1, height >> 1));
+    this.bloomPass.setSize(Math.max(1, width >> 1), Math.max(1, height >> 1));
 
     this.colorGradePass = new ShaderPass(ALPINE_GRADE_SHADER);
     const effW = Math.max(1, Math.floor(width * pixelRatio));
@@ -361,7 +365,8 @@ export class PostFXPipeline {
       this.sunProj.y * 0.5 + 0.5,
     );
     const align = THREE.MathUtils.smoothstep(facing, 0.08, 0.65);
-    uniforms.uGodRaysStrength.value = intensity * align;
+    const offscreen = Math.max(Math.abs(this.sunProj.x), Math.abs(this.sunProj.y));
+    uniforms.uGodRaysStrength.value = intensity * align * (1 - THREE.MathUtils.smoothstep(offscreen, 1, 1.35));
     uniforms.uGodRaysColor.value.setHex(colorHex);
   }
 
@@ -387,7 +392,7 @@ export class PostFXPipeline {
       this.composer.setPixelRatio(pixelRatio);
       this.composer.setSize(safeW, safeH);
       this.gtaoPass.setSize(Math.max(1, safeW >> 1), Math.max(1, safeH >> 1));
-      this.bloomPass.resolution.set(Math.max(1, safeW >> 1), Math.max(1, safeH >> 1));
+      this.bloomPass.setSize(Math.max(1, safeW >> 1), Math.max(1, safeH >> 1));
       const effW = Math.max(1, Math.floor(safeW * pixelRatio));
       const effH = Math.max(1, Math.floor(safeH * pixelRatio));
       this.colorGradePass.uniforms.uTexelSize.value.set(1 / effW, 1 / effH);
