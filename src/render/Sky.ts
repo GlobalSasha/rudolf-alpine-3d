@@ -88,52 +88,61 @@ float hgPhase(float cosTheta, float g) {
   return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 0.05), 1.5));
 }
 
-// The same sky program serves both day and night. Star cells are fixed
-// to the viewing direction so the field stays still as the rider moves.
-vec3 twilightSky(vec3 dir) {
-  float elevation = max(0.0, dir.y);
-  // Deep alpine indigo dusk fading into warm peach-gold alpenglow sunset horizon
-  vec3 zenith = uTopColor;
-  vec3 midBlue = mix(uTopColor, uHorizonColor, 0.58);
-  vec3 sky = mix(midBlue, zenith, smoothstep(0.12, 0.62, elevation));
-  float horizonBand = pow(1.0 - elevation, 4.2);
-  float warmGlowAz = pow(max(0.0, dot(normalize(vec3(dir.x, 0.0, dir.z) + vec3(1e-5)), normalize(vec3(0.55, 0.0, 0.83)))), 1.8);
-  vec3 alpenglow = mix(vec3(0.58, 0.52, 0.74), vec3(1.0, 0.68, 0.42), 0.35 + 0.65 * warmGlowAz);
-  sky = mix(sky, alpenglow, horizonBand * (0.58 + 0.34 * warmGlowAz));
-
-  // Soft sunlit twilight clouds catching warm rose-gold horizon light
-  if (elevation > 0.03) {
-    vec2 cloudUv = dir.xz / (elevation + 0.22) * 0.42 + vec2(uCloudTime * 0.008, -uCloudTime * 0.004);
-    float cMask = smoothstep(0.46, 0.78, skyFbm3(cloudUv)) * smoothstep(0.03, 0.16, elevation) * (1.0 - smoothstep(0.48, 0.82, elevation));
-    vec3 cloudCol = mix(vec3(0.24, 0.28, 0.48), vec3(0.98, 0.72, 0.56), 0.28 + 0.72 * warmGlowAz * (1.0 - elevation));
-    sky = mix(sky, cloudCol, cMask * 0.55);
-  }
-
-  float azimuth = atan(dir.x, dir.z);
-  float phase = azimuth * 4.0 + uTime * 0.12;
-  float edge = 0.22 + 0.055 * sin(phase) + 0.025 * sin(phase * 2.0 + uTime * 0.09);
-  float d = elevation - edge;
-  float rays = 0.46 + 0.54 * skyNoise(vec2(azimuth * 90.0 + uTime * 0.48, d * 1.7));
-  float ribbon = smoothstep(-0.035, 0.015, d) * exp(-max(d, 0.0) * 12.0);
-  sky += mix(vec3(0.02, 0.24, 0.22), vec3(0.16, 0.07, 0.30),
-             smoothstep(0.0, 0.15, d)) * ribbon * rays * 0.62;
-  vec2 grid = vec2(azimuth, asin(clamp(dir.y, -1.0, 1.0))) * 65.0;
+// Stereographic cells avoid the seam and polar pinching of a longitude grid.
+float winterStars(vec2 uv, float scale, float cutoff, float radius) {
+  vec2 grid = uv * scale;
   vec2 cell = floor(grid);
   float seed = skyHash(cell);
-  vec2 offset = vec2(skyHash(cell + 17.0), skyHash(cell + 32.0));
-  float r = length(fract(grid) - mix(vec2(0.18), vec2(0.82), offset));
-  float star = (1.0 - smoothstep(0.015, 0.115, r)) * step(0.83, seed);
-  return sky + star * smoothstep(0.08, 0.24, elevation) * (1.15 + 0.45 * sin(uTime + 40.0 * seed));
+  vec2 offset = vec2(fract(seed * 73.1), fract(seed * 137.4));
+  float d = length(fract(grid) - (0.18 + 0.64 * offset));
+  float pulse = 0.86 + 0.14 * sin(uTime * (0.7 + seed) + 52.0 * seed);
+  return step(cutoff, seed) * (1.0 - smoothstep(0.0, radius, d)) * pulse;
+}
+
+vec3 twilightSky(vec3 dir) {
+  float elev = max(0.0, dir.y);
+  vec3 sky = mix(uHorizonColor, uTopColor, smoothstep(0.0, 0.39, elev));
+  vec3 moonDir = normalize(vec3(-0.16, 0.255, 1.0));
+  float separation = length(dir - moonDir);
+  vec3 pearl = vec3(0.69, 0.83, 1.0);
+  vec2 uv = dir.xz / (1.0 + elev);
+  float stars = winterStars(uv, 116.0, 0.87, 0.112) * 0.8
+              + winterStars(uv + 0.31, 48.0, 0.92, 0.085) * 2.3;
+  sky += pearl * stars * smoothstep(0.07, 0.30, elev);
+
+  // The lunar disc, forward scatter and 22-degree ice halo sit behind the cloud deck.
+  float halo = 1.0 - smoothstep(0.0, 0.028, abs(separation - 0.382));
+  float glow = 1.0 / (1.0 + 92.0 * separation * separation);
+  sky += pearl * (glow * 0.43 + halo * 0.046 * smoothstep(0.0, 0.14, elev));
+  if (separation < 0.045) {
+    float maria = skyNoise(dir.xy * 82.0) * 0.32;
+    sky += vec3(1.0, 0.97, 0.88) * (2.1 - maria) * (1.0 - smoothstep(0.037, 0.039, separation));
+  }
+
+  if (elev > 0.012) {
+    vec2 p = dir.xz / (elev + 0.20) * vec2(0.92, 1.42);
+    p += vec2(0.006, -0.003) * uCloudTime;
+    float density = skyFbm4(p);
+    float cover = smoothstep(0.43, 0.69, density + 0.09 * uStormFactor);
+    float rim = 4.0 * cover * (1.0 - cover);
+    float sunset = max(0.0, dir.z * 0.66 + dir.x * 0.74) * (1.0 - smoothstep(0.06, 0.4, elev));
+    vec3 belly = mix(vec3(0.028, 0.041, 0.095), uHorizonColor * 0.74, 1.0 - cover);
+    vec3 lining = mix(pearl, vec3(1.0, 0.47, 0.29), sunset);
+    vec3 cloud = belly + lining * (rim * (0.12 + glow * 0.60) + 0.18 * sunset);
+    sky = mix(sky, cloud, cover * smoothstep(0.012, 0.15, elev) * (0.92 - 0.62 * glow));
+  }
+  return sky;
 }
 
 vec3 daylightSky(vec3 dir) {
   vec3 sunDir = normalize(uSunDir);
 
+  float sunset = 1.0 - smoothstep(0.22, 0.39, sunDir.y);
   // Rich 3-stop Alpine atmospheric gradient: deep cobalt zenith -> cerulean mid -> luminous horizon
   float elev = clamp(dir.y, 0.0, 1.0);
   float midBlend = pow(1.0 - elev, 1.55);
   float horizonBlend = pow(1.0 - elev, 3.6);
-  vec3 midSky = mix(uTopColor, uHorizonColor, 0.42);
+  vec3 midSky = mix(uTopColor, uHorizonColor, 0.42 - 0.22 * sunset);
   vec3 skyCol = mix(uTopColor, midSky, midBlend);
   skyCol = mix(skyCol, uHorizonColor, horizonBlend);
 
@@ -146,7 +155,7 @@ vec3 daylightSky(vec3 dir) {
   // Below horizon crisp snowy alpine bounce
   if (dir.y < 0.0) {
     vec3 groundBounce = mix(uHorizonColor * 0.70, uTopColor * 0.45, 0.22);
-    skyCol = mix(uHorizonColor, groundBounce, clamp(-dir.y * 3.2, 0.0, 1.0));
+    skyCol = mix(skyCol, groundBounce, clamp(-dir.y * 3.2, 0.0, 1.0));
   }
 
   // Sun disc + golden Mie scattering aureole
@@ -183,14 +192,15 @@ vec3 daylightSky(vec3 dir) {
         uSunColor * vec3(1.14, 1.02, 0.88),
         0.34 + pow(sunDot, 4.0) * 0.48
       );
+      cirrusColor = mix(cirrusColor, vec3(1.0, 0.52, 0.32), sunset * (0.52 + 0.42 * sunDot));
       skyCol = mix(skyCol, cirrusColor, cirrusMask);
     }
 
     // Layer 2: Multi-octave volumetric Alpine cumulus (sun) -> soft overcast deck (snow) -> dense storm clouds (blizzard)
     vec2 windDrift = vec2(uCloudTime * 0.0085, uCloudTime * 0.0038);
-    float threshold = mix(0.56, 0.19, uCloudCoverage);
-    float softness = mix(0.28, 0.36, uStormFactor);
-    vec2 mainP = cloudUV * mix(1.08, 0.92, uStormFactor) + windDrift;
+    float threshold = mix(0.475, 0.19, uCloudCoverage);
+    float softness = mix(0.215, 0.36, uStormFactor);
+    vec2 mainP = cloudUV * mix(1.68, 0.98, uStormFactor) + windDrift + vec2(3.2, 1.7);
 
     // Domain-warped FBM shape with slow organic alpine turbulence
     vec2 warp = vec2(
@@ -205,13 +215,12 @@ vec3 daylightSky(vec3 dir) {
     float density = smoothstep(threshold, threshold + softness, eroded);
 
     if (density > 0.002) {
-      // Fast 3-step directional sun march reusing warp field for volumetric self-shadowing
+      // Two directional samples reusing warp field for volumetric self-shadowing
       vec2 sunStepDir = normalize(sunDir.xz + vec2(1e-5)) * (0.11 / (dir.y + 0.32));
       float d1 = sampleCloudCoarse(mainP + sunStepDir * 0.55, warpOffset, threshold, softness);
-      float d2 = sampleCloudCoarse(mainP + sunStepDir * 1.35, warpOffset, threshold, softness);
-      float d3 = sampleCloudCoarse(mainP + sunStepDir * 2.45, warpOffset, threshold, softness);
+      float d2 = sampleCloudCoarse(mainP + sunStepDir * 1.85, warpOffset, threshold, softness);
 
-      float opticalDepth = d1 * 0.55 + d2 * 0.35 + d3 * 0.25;
+      float opticalDepth = d1 * 0.68 + d2 * 0.47;
       float beer = exp(-opticalDepth * mix(1.85, 2.35, uStormFactor));
       // Powder multiple-scattering keeps fluffy cloud edges luminous rather than muddy
       float powder = mix(0.55, 1.0, 1.0 - exp(-density * 2.6));
@@ -221,6 +230,8 @@ vec3 daylightSky(vec3 dir) {
       // Sunlit cumulus palette: warm golden-white tops facing uSunDir + soft cool slate-blue undersides
       vec3 sunlitTop = mix(vec3(0.99, 0.99, 1.0), uSunColor * vec3(1.10, 1.00, 0.88), 0.36);
       vec3 coolSlateBelly = mix(uTopColor * 0.68, vec3(0.47, 0.58, 0.73), 0.56);
+      coolSlateBelly = mix(coolSlateBelly, vec3(0.19, 0.145, 0.265), sunset);
+      sunlitTop = mix(sunlitTop, vec3(1.15, 0.63, 0.34), sunset);
       vec3 sunnyCloud = mix(coolSlateBelly, sunlitTop, smoothstep(0.08, 0.88, topLight));
 
       // Overcast snow deck: luminous silver-white veil with soft alpine slate undersides
@@ -241,7 +252,9 @@ vec3 daylightSky(vec3 dir) {
       float forwardScatter = clamp(hgPhase(sunDot, 0.58) * 1.45, 0.0, 1.25);
       float rimMask = (1.0 - smoothstep(0.25, 0.85, density)) * (0.35 + 0.65 * beer);
       vec3 rimLight = uSunColor * vec3(1.16, 1.02, 0.84) * forwardScatter * (0.24 + rimMask * 0.62) * (1.0 - uStormFactor * 0.76);
-      cloudColor += rimLight;
+      float edge = 4.0 * density * (1.0 - density) * beer;
+      vec3 underside = mix(vec3(0.20, 0.23, 0.26), vec3(0.74, 0.26, 0.12), sunset);
+      cloudColor += rimLight + underside * edge * (0.34 + 0.66 * sunDot) * (1.0 - uStormFactor);
 
       // Graceful aerial perspective blend into horizon haze near mountain ridges
       cloudColor = mix(uHorizonColor * mix(1.0, 0.88, uStormFactor), cloudColor, distanceHaze);

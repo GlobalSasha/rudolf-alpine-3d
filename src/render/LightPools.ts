@@ -59,3 +59,70 @@ export class LightPools extends THREE.InstancedMesh<THREE.PlaneGeometry, THREE.M
     return this;
   }
 }
+
+/** One billboard batch per world. Only the clock changes after construction. */
+export class ChimneySmoke extends THREE.InstancedMesh<THREE.PlaneGeometry, THREE.ShaderMaterial> {
+  constructor(origins: THREE.Vector3[]) {
+    const stacks = Math.min(16, origins.length);
+    const perStack = stacks <= 6 ? 16 : 8;
+    const map = typeof document === 'undefined' ? null : radialTexture(64, [
+      [0, 'rgba(255,255,255,1)'], [0.38, 'rgba(255,255,255,0.64)'],
+      [0.76, 'rgba(255,255,255,0.11)'], [1, 'rgba(255,255,255,0)'],
+    ]);
+    const material = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      uniforms: { uTime: { value: 0 }, uPuff: { value: map } },
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        varying vec2 vUv;
+        varying float vFade;
+        void main() {
+          float id = float(gl_InstanceID);
+          float stack = floor(id / ${perStack}.0);
+          float seed = fract(stack * 0.618);
+          float age = fract(id / ${perStack}.0 + seed + uTime * (0.112 + 0.025 * seed));
+          float turn = age * 6.8 - uTime * 0.68 + seed * 12.0;
+          vec3 center = instanceMatrix[3].xyz;
+          center += age * vec3(3.2 * age + 0.85 * sin(turn), 7.6 + seed, 1.1 + 0.58 * cos(turn));
+          vec4 eye = modelViewMatrix * vec4(center, 1.0);
+          eye.xy += position.xy * (0.96 + 3.5 * age);
+          gl_Position = projectionMatrix * eye;
+          vUv = uv;
+          vFade = smoothstep(0.0, 0.09, age) * (1.0 - smoothstep(0.18, 1.0, age))
+                * (1.0 - smoothstep(140.0, 440.0, -eye.z));
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uPuff;
+        varying vec2 vUv;
+        varying float vFade;
+        void main() {
+          gl_FragColor = vec4(0.64, 0.68, 0.77, texture2D(uPuff, vUv).a * vFade * ${perStack === 8 ? '0.34' : '0.19'});
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+    super(new THREE.PlaneGeometry(), material, stacks * perStack);
+    this.name = 'Smoke_ChimneyWisp';
+    this.userData.__excludeAO = true;
+    this.frustumCulled = false;
+    const transform = new THREE.Matrix4();
+    for (let i = 0; i < stacks; i++) {
+      transform.makeTranslation(origins[Math.floor(i * origins.length / stacks)]);
+      for (let j = 0; j < perStack; j++) this.setMatrixAt(i * perStack + j, transform);
+    }
+  }
+
+  update(time: number): void {
+    this.material.uniforms.uTime.value = time;
+  }
+
+  override dispose(): this {
+    this.material.uniforms.uPuff.value?.dispose();
+    this.material.dispose();
+    this.geometry.dispose();
+    super.dispose();
+    return this;
+  }
+}

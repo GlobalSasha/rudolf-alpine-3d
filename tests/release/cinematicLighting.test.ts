@@ -4,9 +4,10 @@ import * as THREE from 'three';
 import { expect, it, vi } from 'vitest';
 import { createGltfLoader } from '../../src/core/GltfLoader';
 import { TRACKS } from '../../src/data/tracks';
-import { LightPools } from '../../src/render/LightPools';
+import { ChimneySmoke, LightPools } from '../../src/render/LightPools';
 import { ensureModelUVs } from '../../src/render/PBRTextures';
 import { WeatherSystem } from '../../src/render/WeatherSystem';
+import { AlpineResortProps } from '../../src/world/AlpineProps';
 import { MagicTownWorld } from '../../src/world/MagicTownWorld';
 import { TrackSurface } from '../../src/world/Surface';
 
@@ -79,4 +80,38 @@ it('keeps the floorboard grain at the same scale after position quantization', a
     right = Math.max(right, uv.getX(i));
   }
   expect(right - left).toBeCloseTo(15 * 0.39, 1);
+});
+
+it.each(['magic_town', 'alpine_chalets'])('anchors one smoke batch and one pool batch to %s', async (asset) => {
+  const bytes = readFileSync(resolve(__dirname, `../../public/assets/${asset}.glb`));
+  const { scene } = await createGltfLoader().parseAsync(new Uint8Array(bytes).buffer, '');
+  const town = asset === 'magic_town';
+  const building = town ? 'House_00' : 'Chalet_Courchevel';
+  const pane = scene.getObjectByName(`${building}__${town ? 'WindowGold' : 'WindowWarm'}`) as THREE.Mesh;
+  expect(pane.geometry.getAttribute('uv').count).toBe(pane.geometry.getAttribute('position').count);
+  expect(scene.getObjectByName(`${building}__PotClay`)).toBeInstanceOf(THREE.Mesh);
+
+  const track = town ? TRACKS.starspire : TRACKS.sunnegga;
+  const surface = new TrackSurface(track);
+  const world = town ? new MagicTownWorld(track, surface, scene) : new AlpineResortProps(surface, track, scene);
+  if (world instanceof AlpineResortProps) world.build();
+  const group = world instanceof MagicTownWorld ? world.root : world.group;
+  try {
+    expect(group.children.filter(o => o instanceof LightPools)).toHaveLength(1);
+    const smoke = group.children.filter(o => o instanceof ChimneySmoke);
+    expect(smoke).toHaveLength(1);
+    const batch = smoke[0];
+    expect(batch.count).toBeGreaterThan(0);
+    expect(batch.count).toBeLessThanOrEqual(140);
+    expect(batch.material).toMatchObject({ transparent: true, depthWrite: false });
+    expect(group.getObjectByProperty('isPointLight', true)).toBeUndefined();
+    const version = batch.instanceMatrix.version;
+    if (world instanceof MagicTownWorld) world.update(0.25, { x: 0, y: 0, z: 0 });
+    else world.update(0.25, 0.25);
+    expect(batch.material.uniforms.uTime.value).toBeCloseTo(0.25);
+    expect(batch.instanceMatrix.version).toBe(version);
+  } finally {
+    world.dispose();
+  }
+  expect(group.children).toHaveLength(0);
 });

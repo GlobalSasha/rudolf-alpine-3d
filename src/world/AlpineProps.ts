@@ -6,6 +6,7 @@ import type {
   SurfaceSampler,
   TrackDefinition,
 } from '../core/Contracts';
+import { ChimneySmoke, LightPools, type LightPool } from '../render/LightPools';
 import { ensureBoxUVs, getLeadedWindowTexture } from '../render/PBRTextures';
 
 interface FencePostBase {
@@ -20,16 +21,6 @@ interface GondolaInstance {
   loopOffset: number;
   swayPhase: number;
   swayAmp: number;
-}
-
-interface ChimneySmokeInstance {
-  origin: THREE.Vector3;
-  phase: number;
-  speed: number;
-  driftX: number;
-  driftZ: number;
-  maxRise: number;
-  baseScale: number;
 }
 
 interface LiftTowerPoint {
@@ -47,7 +38,6 @@ interface LiftTowerPoint {
 const LIFT_HALF_GAUGE = 2.45;
 const GONDOLA_COUNT = 28;
 const GONDOLA_SPEED = 5.4; // m/s authentic alpine gondola cruise
-const SMOKE_PUFFS_PER_HUT = 10;
 
 function mulberry32(seed: number): () => number {
   let s = seed | 0;
@@ -157,9 +147,9 @@ export class AlpineResortProps {
     speed: number;
   }> = [];
 
-  // Chimney smoke animation state
-  private smokeMesh: THREE.InstancedMesh | null = null;
-  private readonly smokePuffs: ChimneySmokeInstance[] = [];
+  private smokeMesh: ChimneySmoke | null = null;
+  private lightPools: LightPools | null = null;
+  private readonly poolLocations: LightPool[] = [];
 
   // Start gate pulsing LEDs
   private readonly startPulseMats: THREE.MeshStandardMaterial[] = [];
@@ -1402,10 +1392,10 @@ export class AlpineResortProps {
 
     // Materials
     const timberDarkMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x5c381f, roughness: 0.82, metalness: 0.04 }),
+      new THREE.MeshStandardMaterial({ color: 0x45291d, roughness: 0.82, metalness: 0.04 }),
     );
     const timberWarmMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x7c4d2b, roughness: 0.78, metalness: 0.04 }),
+      new THREE.MeshStandardMaterial({ color: 0x68442e, roughness: 0.78, metalness: 0.04 }),
     );
     const snowRoofMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: 0xf0f6ff, roughness: 0.68, metalness: 0.02 }),
@@ -1528,6 +1518,7 @@ export class AlpineResortProps {
       const sCap = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.32, 0.24, 6)), metalDarkMat);
       sCap.position.set(side * (pierX - 0.18), 3.64, -1.78);
       house.add(sArm, sCage, sCap);
+      this.poolAt(house, sCage.position.x, -1.9, 2.2);
 
       // Diagonal timber corbel knee brace supporting upper gantry
       const brace = new THREE.Mesh(
@@ -1773,6 +1764,7 @@ export class AlpineResortProps {
         lantern.add(core);
 
         house.add(lantern);
+        this.poolAt(house, lantern.position.x, dz, 2.35);
       }
     }
   }
@@ -1889,13 +1881,20 @@ export class AlpineResortProps {
   // 4. COZY MOUNTAIN HUTS (BERGHUETTE / ALM) + RISING CHIMNEY SMOKE
   // =========================================================================
 
+  private poolAt(building: THREE.Object3D, localX: number, localZ: number, radius: number): void {
+    building.updateMatrix();
+    const { x, z } = new THREE.Vector3(localX, 0, localZ).applyMatrix4(building.matrix);
+    const { height, normal } = this.surface.sampleSurface(x, z);
+    this.poolLocations.push({ x, y: height + 0.055, z, normal, radius });
+  }
+
   private buildMountainHuts(liftTowers: LiftTowerPoint[], rand: () => number): void {
     // Shared materials across all 3 alpine cabins
     const logWallMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x5d3b22, roughness: 0.85, metalness: 0.03 }),
+      new THREE.MeshStandardMaterial({ color: 0x523323, roughness: 0.85, metalness: 0.03 }),
     );
     const darkTimberMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x3f2615, roughness: 0.86, metalness: 0.04 }),
+      new THREE.MeshStandardMaterial({ color: 0x33201a, roughness: 0.86, metalness: 0.04 }),
     );
     const stoneMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: 0x676f7a, roughness: 0.93, metalness: 0.04 }),
@@ -1975,7 +1974,16 @@ export class AlpineResortProps {
         });
         this.group.add(lodge);
         lodge.updateMatrixWorld(true);
-        chimneyOrigins.push(plan.chimney.clone().applyMatrix4(lodge.matrixWorld));
+        const pots = lodge.getObjectByName(plan.style + '__PotClay');
+        if (pots) {
+          const bounds = new THREE.Box3().setFromObject(pots);
+          const vent = bounds.getCenter(new THREE.Vector3());
+          vent.y = bounds.max.y + 0.24;
+          chimneyOrigins.push(vent);
+        } else {
+          chimneyOrigins.push(plan.chimney.clone().applyMatrix4(lodge.matrixWorld));
+        }
+        for (const sx of [-2.7, 2.7]) this.poolAt(lodge, sx, plan.style === 'Chalet_Savoyard' && sx < 0 ? 6 : 4.85, 3.1);
 
         this.structureColliders.push({
           id: `${this.track.id}-mountain-hut-${hIdx}`,
@@ -2304,73 +2312,15 @@ export class AlpineResortProps {
       hut.updateMatrixWorld(true);
       const worldMouth = new THREE.Vector3(-1.55, 8.15, -0.75).applyMatrix4(hut.matrixWorld);
       chimneyOrigins.push(worldMouth);
+      for (const sx of [-2, 1.5]) this.poolAt(hut, sx, 3.55, 2.85);
     }
 
-    // --- 4G. Instanced Rising Chimney Smoke Wisps (1 draw call for all huts) ---
-    if (chimneyOrigins.length > 0) {
-      const totalPuffs = chimneyOrigins.length * SMOKE_PUFFS_PER_HUT;
-      const smokeGeo = this.trackGeo(new THREE.IcosahedronGeometry(0.42, 1));
-      const smokeMat = this.trackMat(
-        new THREE.MeshStandardMaterial({
-          color: 0xe6edf5,
-          roughness: 1.0,
-          metalness: 0.0,
-          transparent: true,
-          opacity: 0.42,
-          depthWrite: false,
-        }),
-      );
-
-      this.smokeMesh = new THREE.InstancedMesh(smokeGeo, smokeMat, totalPuffs);
-      this.smokeMesh.name = 'Smoke_ChimneyWisp';
-      this.smokeMesh.frustumCulled = false;
-      this.group.add(this.smokeMesh);
-
-      this.smokePuffs.length = 0;
-      for (const origin of chimneyOrigins) {
-        for (let p = 0; p < SMOKE_PUFFS_PER_HUT; p++) {
-          this.smokePuffs.push({
-            origin,
-            phase: p / SMOKE_PUFFS_PER_HUT + rand() * 0.06,
-            speed: 0.14 + rand() * 0.035,
-            driftX: 1.4 + rand() * 0.9,
-            driftZ: 0.6 + rand() * 0.7,
-            maxRise: 7.4 + rand() * 2.2,
-            baseScale: 0.55 + rand() * 0.25,
-          });
-        }
-      }
-      this.updateChimneySmoke(0);
-    }
-  }
-
-  private updateChimneySmoke(elapsedTime: number): void {
-    if (!this.smokeMesh || this.smokePuffs.length === 0) return;
-
-    for (let i = 0; i < this.smokePuffs.length; i++) {
-      const p = this.smokePuffs[i];
-      const life = (elapsedTime * p.speed + p.phase) % 1.0;
-
-      // Smooth upward plume with gentle swirling alpine breeze
-      const rise = life * p.maxRise;
-      const curl = Math.sin(elapsedTime * 1.1 + p.phase * 14 + life * 4.5) * (0.25 + life * 0.85);
-      const x = p.origin.x + p.driftX * life * life + curl;
-      const y = p.origin.y + rise;
-      const z = p.origin.z + p.driftZ * life + Math.cos(elapsedTime * 0.85 + p.phase * 9) * life * 0.5;
-
-      // Grow as smoke rises, then shrink gently out to zero at end of life (no pop!)
-      const growIn = Math.min(1, life / 0.16);
-      const fadeOut = life > 0.72 ? Math.max(0.01, (1 - life) / 0.28) : 1.0;
-      const scale = p.baseScale * (0.55 + life * 2.15) * growIn * fadeOut;
-
-      this.dummy.position.set(x, y, z);
-      this.dummy.rotation.set(life * 1.4, elapsedTime * 0.35 + p.phase * 6.28, life * 0.9);
-      this.dummy.scale.set(scale * 1.12, scale * 0.88, scale);
-      this.dummy.updateMatrix();
-      this.smokeMesh.setMatrixAt(i, this.dummy.matrix);
-    }
-
-    this.smokeMesh.instanceMatrix.needsUpdate = true;
+    this.smokeMesh = new ChimneySmoke(chimneyOrigins);
+    this.lightPools = new LightPools(this.poolLocations);
+    this.poolLocations.length = 0;
+    this.group.add(this.smokeMesh, this.lightPools);
+    // Keep the existing seeded forest layout after moving puff animation to the GPU.
+    for (let i = 0; i < chimneyOrigins.length * 10 * 6; i++) rand();
   }
 
   // =========================================================================
@@ -2923,7 +2873,7 @@ export class AlpineResortProps {
     }
 
     // 2. Animate rising alpine chimney smoke wisps on mountain huts
-    this.updateChimneySmoke(elapsedTime);
+    this.smokeMesh?.update(elapsedTime);
 
     // 3. Subtle rhythmic race-ready pulse on start gate countdown indicator lamps
     for (let i = 0; i < this.startPulseMats.length; i++) {
@@ -2948,6 +2898,9 @@ export class AlpineResortProps {
   }
 
   public dispose(): void {
+    this.smokeMesh?.removeFromParent().dispose();
+    this.lightPools?.removeFromParent().dispose();
+    this.lightPools = null;
     this.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
         if (obj.geometry && !this.disposableGeos.includes(obj.geometry)) {
@@ -2974,7 +2927,6 @@ export class AlpineResortProps {
     this.gondolaMeshes.length = 0;
     this.bullwheels.length = 0;
     this.crossingCabins.length = 0;
-    this.smokePuffs.length = 0;
     this.startPulseMats.length = 0;
     this.cableLoopPoints = [];
     this.cableLoopCumLen = new Float32Array(0);

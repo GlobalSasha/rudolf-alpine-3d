@@ -6,18 +6,18 @@ import {
   getLeadedWindowTexture,
   getPBRTextureSet,
 } from '../render/PBRTextures';
-import { LightPools, type LightPool } from '../render/LightPools';
+import { ChimneySmoke, LightPools, type LightPool } from '../render/LightPools';
 import { sampleLoop } from './LoopPath';
 
 const TAU = Math.PI * 2;
 const SNOW = 0xf0f8ff;
-const TIMBER = 0x52312a;
-const DARK_TIMBER = 0x38201b;
+const TIMBER = 0x44291e;
+const DARK_TIMBER = 0x2d1b19;
 const DARK_STONE = 0x525b78;
 const WARM_STONE = 0x7b7888;
 const COBBLE = 0x67728c;
 const SLATE = 0x2f3b5c;
-const COPPER = 0x2b7e78;
+const COPPER = 0x2b5851;
 const RED = 0xd42c44;
 const BURGUNDY = 0x8e2438;
 const GOLD = 0xffc656;
@@ -29,16 +29,16 @@ const PINE = 0x165f48;
 const LIGHTS = [GOLD, ROSE, MINT, IVORY];
 
 const FACADE_PALETTE = [
-  0xf2cca0, // warm ochre plaster
-  0xe7b698, // storybook peach
-  0xe4d9ce, // alpine cream
-  0xe4a0aa, // fairytale rose
-  0xa4ccd4, // frosty alpine blue
-  0xcfa982, // honey plaster
-  0xc0b0d2, // twilight lavender
+  0xc4b49b, // weathered limestone
+  0xddcfb4, // parchment
+  0xc49563, // ochre
+  0xb08079, // stone rose
+  0x8293a2, // slate wash
+  0xcca875, // honey plaster
+  0xa2a3a2, // pewter
 ];
 
-const ROOF_PALETTE = [0x9e3248, 0x2f4e6d, 0x4f3a60, 0x7d3b2c, 0x245e56];
+const ROOF_PALETTE = [0x364442, 0x403544, 0x713238, 0x27483f, 0x754337];
 const COAT_PALETTE = [0xd42c44, 0x1f7a5c, 0x2d68b8, 0xd88c28, 0x8f3a7a, 0xc75444, 0x3a8c8c];
 const HAT_PALETTE = [RED, GOLD, 0x2c8c68, 0xe85a84, 0x3c78d8];
 
@@ -170,6 +170,9 @@ export class MagicTownWorld {
   private readonly batches: Batch[] = [];
   private readonly poolLocations: LightPool[] = [];
   private readonly lightPools: LightPools;
+  private readonly chimneyOrigins: THREE.Vector3[] = [];
+  private readonly smoke: ChimneySmoke;
+  private readonly flues = new Map<string, THREE.Vector3>();
   private readonly matrix = new THREE.Matrix4();
   private readonly transform = new THREE.Object3D();
   private readonly actors: { pivot: THREE.Object3D; z: number; animate: (time: number) => void }[] = [];
@@ -298,7 +301,9 @@ export class MagicTownWorld {
     this.buildChristmasSquare();
     this.compile();
     this.lightPools = new LightPools(this.poolLocations);
-    this.root.add(this.lightPools);
+    this.smoke = new ChimneySmoke(this.chimneyOrigins);
+    this.root.add(this.lightPools, this.smoke);
+    this.chimneyOrigins.length = 0;
     this.poolLocations.length = 0;
     this.update(0, { x: 0, y: 0, z: 0 });
   }
@@ -316,6 +321,14 @@ export class MagicTownWorld {
         const mat = Array.isArray(child.material) ? child.material[0] : child.material;
         if (!mat) return;
         const local = invNode.clone().multiply(child.matrixWorld);
+        // The clay pots are a single mesh. Undo Meshopt quantization with its node matrix.
+        if (mat.name === 'PotClay') {
+          const bounds = new THREE.Box3().setFromBufferAttribute(child.geometry.attributes.position)
+            .applyMatrix4(local);
+          const vent = bounds.getCenter(new THREE.Vector3());
+          vent.y = bounds.max.y + 0.24;
+          this.flues.set(name, vent);
+        }
         const tintable = mat.name === 'WallTint' || mat.name === 'CoatTint';
         subs.push({ geo: child.geometry, mat, local, tintable });
       });
@@ -928,6 +941,7 @@ export class MagicTownWorld {
 
   update(dt: number, rider: Vec3): boolean {
     this.time += dt;
+    this.smoke.update(this.time);
     this.cooldown = Math.max(0, this.cooldown - dt);
     for (const actor of this.actors) {
       if (actor.z < rider.z - 260 || actor.z > rider.z + 640) continue;
@@ -956,6 +970,7 @@ export class MagicTownWorld {
 
   dispose() {
     this.lightPools.dispose();
+    this.smoke.dispose();
     this.root.removeFromParent();
     this.root.clear();
     for (const { mesh } of this.batches) {
@@ -1424,25 +1439,12 @@ export class MagicTownWorld {
     const scaleY = (tier === 0 ? 1.02 : 0.96) + (idx % 4) * 0.08;
     const scaleZ = 0.98 + ((idx + 1) % 3) * 0.07;
     if (this.placeGlb(houseAsset, pos, faceStreetYaw, pt(scaleX, scaleY, scaleZ), tint)) {
-      // Gentle rising chimney smoke on select street-level Blender townhouses
-      if (tier === 0 && idx % 3 === 0) {
-        const chimWorld = pos.clone().add(pt(0, 15.6 * scaleY, 0));
-        for (let k = 0; k < 2; k++) {
-          this.actor(
-            chimWorld.x,
-            chimWorld.y,
-            chimWorld.z,
-            (p, t) => {
-              const u = (t * 0.22 + k * 0.5 + idx * 0.13) % 1;
-              p.position.set(
-                chimWorld.x + u * u * 3.2,
-                chimWorld.y + u * 6.5,
-                chimWorld.z + u * 1.4,
-              );
-              p.scale.setScalar(0.45 + Math.sin(u * Math.PI) * 0.9);
-            },
-            () => this.add('smoke', SNOW, pt(0, 0, 0), pt(1, 1.2, 1)),
-          );
+      if (tier === 0) {
+        const vent = this.flues.get(houseAsset);
+        if (vent) this.chimneyOrigins.push(vent.clone().applyMatrix4(this.transform.matrix));
+        for (const x of [-3.65, 1.75]) {
+          const front = pt(x, 0, 5.65).applyMatrix4(this.transform.matrix);
+          this.addSnowPool(front.x, front.z, x < 0 ? 2.55 : 3.15);
         }
       }
       return;
@@ -1616,24 +1618,9 @@ export class MagicTownWorld {
       this.box(SNOW, chimX, chimY + 2.2, chimZ, 1.65, 0.3, 1.65);
       if (tier === 0 && idx % 3 === 0) {
         const chimWorld = pt(chimX, chimY + 2.6, chimZ).applyQuaternion(this.frame!.q).add(pos);
-        for (let k = 0; k < 2; k++) {
-          this.actor(
-            chimWorld.x,
-            chimWorld.y,
-            chimWorld.z,
-            (p, t) => {
-              const u = (t * 0.22 + k * 0.5 + idx * 0.13) % 1;
-              p.position.set(
-                chimWorld.x + u * u * 3.4,
-                chimWorld.y + u * 6.8,
-                chimWorld.z + u * 1.5,
-              );
-              p.scale.setScalar(0.45 + Math.sin(u * Math.PI) * 0.95);
-            },
-            () => this.add('smoke', SNOW, pt(0, 0, 0), pt(1, 1.2, 1)),
-          );
-        }
+        this.chimneyOrigins.push(chimWorld);
       }
+      if (tier === 0) this.addSnowPool(frontX - side * 0.9, 0, 3.2);
     });
   }
 
@@ -2166,6 +2153,8 @@ export class MagicTownWorld {
     const q = new THREE.Quaternion().setFromAxisAngle(pt(0, 1, 0), yaw);
     const faceStreetYaw = yaw - side * Math.PI * 0.5;
 
+    const counter = pt(-side * 2.8, 0, 0).applyQuaternion(q).add(p);
+    this.addSnowPool(counter.x, counter.z, 3.4);
     const placedGlbStall = this.placeGlb(
       sellsPretzels ? 'Market_Pretzel' : 'Market_Gluhwein',
       p,

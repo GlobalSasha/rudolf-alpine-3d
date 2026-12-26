@@ -150,8 +150,45 @@ def add_lathe(parent, name, profile_ry, mat, segs=16, offset=(0.0, 0.0, 0.0)):
     return obj
 
 
-def add_curved_gable_roof(parent, name, w, d, base_y, ridge_h, roof_mat, snow_mat, z_center=0.0):
-    """Sculpt a charming concave-eave storybook alpine gable roof + thick pillowy snow blanket."""
+def pane_uvs(mesh):
+    """Fit the painted interior to each pane before the panes are batched."""
+    coords = [v.co for v in mesh.vertices]
+    lo = [min(v[i] for v in coords) for i in range(3)]
+    span = [max(v[i] for v in coords) - lo[i] for i in range(3)]
+    horizontal = 0 if span[0] >= span[1] else 1
+    layer = mesh.uv_layers.active or mesh.uv_layers.new()
+    for loop in mesh.loops:
+        v = coords[loop.vertex_index]
+        u = (v[horizontal] - lo[horizontal]) / max(span[horizontal], 0.001)
+        height = (v.z - lo[2]) / max(span[2], 0.001)
+        # GLTF flips V on export, Three CanvasTexture flips it again at upload.
+        layer.data[loop.index].uv = (u, 1 - height)
+
+
+def chimney_pots(root, x, y, z, stone, iron, clay):
+    """Two battered clay flues with rolled rims and rain hats above the snow cap."""
+    add_box(root, "DripCourse", (x, y - 0.16, z), (1.51, 0.21, 1.48), stone, bevel=0.025)
+    for side in (-1, 1):
+        h = 0.96 + side * 0.12
+        px = x + side * 0.31
+        add_cyl(root, "Pot", (px, y + h / 2, z), 0.235, 0.17, h, clay,
+                rot=(0, 0, -side * 0.115), segs=8)
+        px += side * 0.055
+        add_cyl(root, "PotLip", (px, y + h, z), 0.22, 0.23, 0.14, clay, segs=8)
+        add_cyl(root, "CowlVent", (px, y + h + 0.13, z), 0.135, 0.13, 0.16, iron, segs=6)
+        add_cyl(root, "Cowl", (px, y + h + 0.25, z), 0.27, 0.05, 0.15, iron, segs=8)
+
+
+def add_curved_gable_roof(parent, name, w, d, base_y, ridge_h, roof_mat, snow_mat,
+                          z_center=0.0, x_center=0.0):
+    """Keep the rake, fascia and snow on the same slightly wind-bent profile."""
+    small = w < 4 and d < 4
+    cant = 0 if small else 0.17 * math.sin(base_y * 3 + w)
+    lip = 0.28 if small else 0.85
+
+    def profile(u):
+        return base_y + ridge_h * (1 - abs(u)) ** 1.17
+
     def _build_sheet(suffix, mat, y_off, thick, w_pad, d_pad):
         mesh = bpy.data.meshes.new(f"{name}_{suffix}")
         bm = bmesh.new()
@@ -162,9 +199,9 @@ def add_curved_gable_roof(parent, name, w, d, base_y, ridge_h, roof_mat, snow_ma
         for i in range(steps + 1):
             u = (i / steps) * 2.0 - 1.0  # -1..1
             au = abs(u)
-            x = u * half_w
+            x = x_center + u * half_w + cant * (1 - au)
             # Graceful concave medieval storybook flare near eaves!
-            y = base_y + ridge_h * ((1.0 - au) ** 1.28) + y_off
+            y = profile(u) + y_off
             front_top.append(bm.verts.new(gltf_pos(x, y + thick, z_center + half_d)))
             back_top.append(bm.verts.new(gltf_pos(x, y + thick, z_center - half_d)))
             front_bot.append(bm.verts.new(gltf_pos(x, y, z_center + half_d)))
@@ -186,50 +223,38 @@ def add_curved_gable_roof(parent, name, w, d, base_y, ridge_h, roof_mat, snow_ma
         assign_material(obj, mat)
         return obj
 
-    _build_sheet("Roof", roof_mat, 0.0, 0.34, 0.85, 0.75)
-    _build_sheet("Snow", snow_mat, 0.32, 0.42, 0.96, 0.85)
-    # Carved exposed timber purlin/rafter tails projecting under both front & back eaves
-    half_w = w * 0.5 + 0.35
-    half_d = d * 0.5 + 0.55
-    for k in range(5):
-        u = -0.82 + (k / 4.0) * 1.64
-        rx = u * half_w
-        ry = base_y + ridge_h * ((1.0 - abs(u)) ** 1.28) - 0.14
-        for z_dir in (-1.0, 1.0):
-            add_box(
-                parent,
-                f"{name}_Raf_{k}_{int(z_dir)}",
-                (rx, ry, z_center + z_dir * (half_d + 0.18)),
-                (0.24, 0.28, 0.62),
-                roof_mat,
-                bevel=0.02,
-            )
-    # Subtle crystalline snow/ice icicle spikes hanging cleanly along eaves
-    for z_dir in (-1.0, 1.0):
-        for k in (-0.88, -0.52, 0.52, 0.88):
-            ix = k * half_w
-            iy = base_y + ridge_h * ((1.0 - abs(k)) ** 1.28) - 0.28
-            add_cyl(
-                parent,
-                f"{name}_Ic_{k:.1f}_{int(z_dir)}",
-                (ix, iy, z_center + z_dir * (half_d + 0.22)),
-                0.015,
-                0.075,
-                0.42,
-                snow_mat,
-                segs=5,
-                smooth=False,
-            )
+    _build_sheet("Roof", roof_mat, 0.0, 0.34, lip, 0.55)
+    depth = 0.41 if small else 0.64
+    _build_sheet("Snow", snow_mat, 0.31, depth, lip + 0.13, 0.68)
+    hw, hd = w / 2 + lip, d / 2 + 0.68
+    # Soft rolls along ridge and verges. Vary the scallop without random state.
+    add_oval(parent, "WindCap", (x_center + cant, base_y + ridge_h + depth + 0.18, z_center),
+             (0.48, 0.32, hd + 0.12), snow_mat, segs=10, rings=5)
+    for sign in (-1, 1):
+        for j in range(3):
+            add_oval(parent, "Cornice", (x_center + sign * (hw + 0.04), base_y + 0.48,
+                     z_center + hd * (j - 1) * 0.64),
+                     (0.27, 0.36 + 0.075 * math.sin(j * 4 + w + sign), hd * 0.41),
+                     snow_mat, segs=8, rings=4)
+        for k in range(4 if small else 9):
+            length = 0.22 + 0.54 * math.sin(k * 4.7 + sign + w) ** 2
+            z = z_center + hd * (0.9 - k * (0.54 if small else 0.22))
+            add_cyl(parent, "Ice", (x_center + sign * (hw + 0.09), base_y + 0.24 - length / 2, z),
+                    0.008, 0.064, length, snow_mat, segs=5, smooth=False)
+        for u in (-0.82, -0.41, 0, 0.41, 0.82):
+            x = x_center + u * hw + cant * (1 - abs(u))
+            add_box(parent, "Rafter", (x, profile(u) - 0.09, z_center + sign * (hd - 0.19)),
+                    (0.21, 0.26, 0.65), roof_mat, bevel=0.015)
 
 
-def add_gable_triangle(parent, name, w, base_y, ridge_h, z_front, z_back, mat):
+def add_gable_triangle(parent, name, w, base_y, ridge_h, z_front, z_back, mat, x_center=0.0):
     """Fill the triangular gable wall cleanly underneath a curved roof."""
     mesh = bpy.data.meshes.new(name)
     bm = bmesh.new()
     hw = w * 0.5
     pts = [(-hw, base_y), (hw, base_y), (0.0, base_y + ridge_h)]
-    vf = [bm.verts.new(gltf_pos(x, y, z_front)) for x, y in pts]
-    vb = [bm.verts.new(gltf_pos(x, y, z_back)) for x, y in pts]
+    vf = [bm.verts.new(gltf_pos(x + x_center, y, z_front)) for x, y in pts]
+    vb = [bm.verts.new(gltf_pos(x + x_center, y, z_back)) for x, y in pts]
     bm.faces.new((vf[0], vf[1], vf[2]))
     bm.faces.new((vb[2], vb[1], vb[0]))
     for i in range(3):
@@ -251,12 +276,22 @@ def add_arched_window(parent, prefix, x, y, z, w, h, frame_mat, glow_mat, shutte
     add_box(parent, f"{prefix}_Fr", (x, y, z), (w + 0.28, h + 0.22, 0.26), frame_mat, bevel=0.03)
     add_cyl(parent, f"{prefix}_Ar", (x, y + h * 0.5, z), w * 0.5 + 0.14, w * 0.5 + 0.14, 0.26, frame_mat, rot=(PI * 0.5, 0, 0), segs=12)
     add_box(parent, f"{prefix}_Key", (x, y + h * 0.5 + w * 0.5 + 0.12, z + fz * 0.12), (0.32, 0.34, 0.30), frame_mat, bevel=0.03)
-    # Warm recessed glowing glass + arched fanlight
-    add_box(parent, f"{prefix}_Gl", (x, y, z + fz * 0.08), (w, h, 0.14), glow_mat, bevel=0.01)
-    add_cyl(parent, f"{prefix}_GlA", (x, y + h * 0.5, z + fz * 0.08), w * 0.48, w * 0.48, 0.14, glow_mat, rot=(PI * 0.5, 0, 0), segs=12)
+    # Single uninterrupted glazing surface. Overlapping disc and box caps flicker at distance.
+    glass = bpy.data.meshes.new(f"{prefix}_Glass")
+    bm = bmesh.new()
+    outline = [(-w / 2, -h / 2), (w / 2, -h / 2)]
+    outline += [(w / 2 * math.cos(i * PI / 8), h / 2 + w / 2 * math.sin(i * PI / 8))
+                for i in range(9)]
+    verts = [bm.verts.new(gltf_pos(x + dx, y + dy, z + fz * 0.163)) for dx, dy in outline]
+    bm.faces.new(verts if fz > 0 else verts[::-1])
+    bm.to_mesh(glass)
+    bm.free()
+    pane = bpy.data.objects.new(f"{prefix}_Glass", glass)
+    link_obj(pane, parent)
+    assign_material(pane, glow_mat)
     # Mullion crossbars
-    add_box(parent, f"{prefix}_Mv", (x, y + h * 0.08, z + fz * 0.16), (0.09, h + w * 0.45, 0.08), frame_mat, bevel=0.01)
-    add_box(parent, f"{prefix}_Mh", (x, y + h * 0.05, z + fz * 0.16), (w + 0.04, 0.09, 0.08), frame_mat, bevel=0.01)
+    add_box(parent, f"{prefix}_Mv", (x, y + h * 0.08, z + fz * 0.16), (0.09, h + w * 0.45, 0.08), frame_mat, bevel=0)
+    add_box(parent, f"{prefix}_Mh", (x, y + h * 0.05, z + fz * 0.16), (w + 0.04, 0.09, 0.08), frame_mat, bevel=0)
     # Painted wooden shutters flanking the window
     for s in (-1, 1):
         add_box(parent, f"{prefix}_Sh{s}", (x + s * (w * 0.5 + 0.34), y, z + fz * 0.10), (0.44, h + 0.06, 0.10), shutter_mat, bevel=0.02)
@@ -264,10 +299,10 @@ def add_arched_window(parent, prefix, x, y, z, w, h, frame_mat, glow_mat, shutte
     sill_y = y - h * 0.5 - 0.14
     add_box(parent, f"{prefix}_Sill", (x, sill_y, z + fz * 0.18), (w + 0.46, 0.20, 0.38), frame_mat, bevel=0.03)
     for s in (-1, 1):
-        add_box(parent, f"{prefix}_Br{s}", (x + s * (w * 0.36), sill_y - 0.22, z + fz * 0.14), (0.18, 0.26, 0.28), frame_mat, bevel=0.02)
+        add_box(parent, f"{prefix}_Br{s}", (x + s * (w * 0.36), sill_y - 0.22, z + fz * 0.14), (0.18, 0.26, 0.28), frame_mat, bevel=0)
     add_box(parent, f"{prefix}_FBox", (x, sill_y + 0.14, z + fz * 0.28), (w + 0.08, 0.26, 0.26), frame_mat, bevel=0.02)
-    add_oval(parent, f"{prefix}_FPn", (x, sill_y + 0.29, z + fz * 0.28), (w * 0.46 + 0.04, 0.14, 0.16), shutter_mat, segs=8, rings=5)
-    add_oval(parent, f"{prefix}_Sn", (x, sill_y + 0.36, z + fz * 0.28), (w * 0.50 + 0.10, 0.11, 0.18), snow_mat, segs=10, rings=6)
+    add_oval(parent, f"{prefix}_FPn", (x, sill_y + 0.29, z + fz * 0.28), (w * 0.46 + 0.04, 0.14, 0.16), shutter_mat, segs=7, rings=4)
+    add_oval(parent, f"{prefix}_Sn", (x, sill_y + 0.36, z + fz * 0.28), (w * 0.50 + 0.10, 0.11, 0.18), snow_mat, segs=8, rings=5)
 
 
 def merge_children_by_material(root_empty: bpy.types.Object) -> None:
@@ -301,6 +336,8 @@ def merge_children_by_material(root_empty: bpy.types.Object) -> None:
                 continue
             rel_mat = inv_root @ obj.matrix_world
             tmp_mesh.transform(rel_mat)
+            if mat.name in ('WindowGold', 'WindowIvory'):
+                pane_uvs(tmp_mesh)
             bm.from_mesh(tmp_mesh)
             ev.to_mesh_clear()
 
@@ -335,18 +372,19 @@ def make_materials():
         'coat_tint': make_material("CoatTint", srgb(0.94, 0.94, 0.94), roughness=0.68),
         'stone_base': make_material("StoneBase", srgb(0.46, 0.45, 0.50), roughness=0.88),
         'stone_dark': make_material("StoneDark", srgb(0.28, 0.30, 0.38), roughness=0.90),
-        'timber': make_material("Timber", srgb(0.36, 0.21, 0.14), roughness=0.76),
+        'timber': make_material("Timber", srgb(0.30, 0.18, 0.12), roughness=0.76),
         'timber_dark': make_material("TimberDark", srgb(0.22, 0.13, 0.09), roughness=0.78),
-        'roof_slate': make_material("RoofSlate", srgb(0.22, 0.27, 0.40), roughness=0.62, coat=0.12),
-        'roof_red': make_material("RoofRed", srgb(0.66, 0.20, 0.26), roughness=0.58, coat=0.15),
-        'roof_plum': make_material("RoofPlum", srgb(0.38, 0.24, 0.46), roughness=0.58, coat=0.15),
-        'copper': make_material("Copper", srgb(0.18, 0.54, 0.50), roughness=0.38, metallic=0.55),
+        'roof_slate': make_material("RoofSlate", srgb(0.22, 0.27, 0.28), roughness=0.62, coat=0.12),
+        'roof_red': make_material("RoofRed", srgb(0.43, 0.195, 0.22), roughness=0.58, coat=0.15),
+        'roof_plum': make_material("RoofPlum", srgb(0.29, 0.23, 0.30), roughness=0.58, coat=0.15),
+        'clay': make_material("PotClay", srgb(0.52, 0.255, 0.16), roughness=0.85),
+        'copper': make_material("Copper", srgb(0.16, 0.37, 0.33), roughness=0.38, metallic=0.55),
         'iron': make_material("Iron", srgb(0.14, 0.16, 0.22), roughness=0.35, metallic=0.75),
         'snow': make_material("Snow", srgb(0.93, 0.96, 1.00), roughness=0.68, coat=0.15),
         'shutter_pine': make_material("ShutterPine", srgb(0.12, 0.42, 0.30), roughness=0.62),
         'shutter_red': make_material("ShutterRed", srgb(0.68, 0.16, 0.24), roughness=0.62),
-        'awning_red': make_material("AwningRed", srgb(0.84, 0.16, 0.24), roughness=0.66),
-        'awning_pine': make_material("AwningPine", srgb(0.12, 0.48, 0.32), roughness=0.66),
+        'awning_red': make_material("AwningRed", srgb(0.56, 0.17, 0.21), roughness=0.66),
+        'awning_pine': make_material("AwningPine", srgb(0.13, 0.32, 0.26), roughness=0.66),
         'awning_cream': make_material("AwningCream", srgb(0.96, 0.93, 0.86), roughness=0.70),
         'window_gold': make_material("WindowGold", srgb(1.00, 0.82, 0.42), roughness=0.18, emission=srgb(1.00, 0.76, 0.32), emission_strength=1.55),
         'window_ivory': make_material("WindowIvory", srgb(1.00, 0.93, 0.72), roughness=0.18, emission=srgb(1.00, 0.88, 0.58), emission_strength=1.45),
@@ -435,6 +473,7 @@ def build_house_fachwerk(M):
     add_box(root, "Chimney", (2.6, 14.2, -1.6), (1.35, 3.8, 1.35), M['stone_base'], bevel=0.05)
     add_oval(root, "ChimSnow", (2.6, 16.2, -1.6), (0.88, 0.34, 0.88), M['snow'], segs=12, rings=6)
 
+    chimney_pots(root, 2.6, 16.2, -1.6, M['stone_dark'], M['iron'], M['clay'])
     merge_children_by_material(root)
     return root
 
@@ -554,6 +593,9 @@ def build_house_bay_mansard(M):
     add_lathe(root, "Mansard", [(6.8, 10.0), (5.5, 12.8), (4.2, 13.8), (0.6, 14.5)], M['roof_slate'], segs=4, offset=(0, 0, 0))
     # Rotate square mansard 45 deg so flats align with X/Z
     bpy.data.objects["Mansard"].rotation_euler = (0, 0, PI * 0.25)
+    add_lathe(root, "MansardDrift", [(6.33, 11.6), (5.82, 12.95), (4.42, 14.06), (0.65, 14.72)],
+              M['snow'], segs=4)
+    bpy.data.objects["MansardDrift"].rotation_euler = (0, 0, PI * 0.25)
     add_oval(root, "ManSnow", (0, 14.2, 0), (4.6, 0.75, 4.3), M['snow'], segs=14, rings=8)
     for dx in (-2.2, 2.2):
         add_cyl(root, f"Dorm_{dx}", (dx, 11.4, zf - 0.1), 0.95, 0.95, 1.5, M['timber_dark'], rot=(PI * 0.5, 0, 0), segs=12)
@@ -598,9 +640,13 @@ def build_castle_tower(M):
         a = i * PI * 0.5 + PI * 0.25
         add_box(root, f"TBut_{i}", (3.5 * math.sin(a), 3.6, 3.5 * math.cos(a)), (1.15, 7.2, 1.35), M['stone_dark'], bevel=0.05, rot=(0, a, 0))
         add_oval(root, f"TButSn_{i}", (3.55 * math.sin(a), 7.28, 3.55 * math.cos(a)), (0.64, 0.24, 0.72), M['snow'], segs=8, rings=5)
+    # A stepped string course ties the projecting parapet supports into the drum.
+    add_cyl(root, "CorbelBand", (0, 18.26, 0), 3.19, 3.49, 0.32, M['stone_dark'], segs=16)
     # 12 projecting stone machicolation corbels beneath the parapet crown
     for i in range(12):
         a = TAU * i / 12
+        add_box(root, "CorbelHead", (3.49 * math.sin(a), 19.04, 3.49 * math.cos(a)),
+                (0.71, 0.32, 0.86), M['stone_base'], bevel=0.035, rot=(0, a, 0))
         add_box(root, f"TCorb_{i}", (3.35 * math.sin(a), 18.6, 3.35 * math.cos(a)), (0.48, 0.95, 0.72), M['stone_dark'], bevel=0.03, rot=(0, a, 0))
     add_cyl(root, "TCrown", (0, 19.6, 0), 3.3, 3.85, 1.6, M['stone_dark'], segs=16)
     add_oval(root, "TSnowLedge", (0, 20.5, 0), (3.9, 0.35, 3.9), M['snow'], segs=16, rings=6)
@@ -623,16 +669,34 @@ def build_castle_tower(M):
     ], M['snow'], segs=16)
     add_cyl(root, "FinPole", (0, 35.8, 0), 0.14, 0.08, 2.4, M['gold_metal'], segs=8)
     add_oval(root, "FinOrb", (0, 37.1, 0), (0.52, 0.56, 0.52), M['star_glow'], segs=10, rings=6)
+    # Slender bartizans rise out of the parapet on alternating corbels.
+    for i in range(4):
+        a = (i + 0.5) * PI / 2
+        x, z = 3.34 * math.sin(a), 3.34 * math.cos(a)
+        add_cyl(root, "Bartizan", (x, 20.25, z), 0.39, 0.91, 4.2, M['stone_base'], segs=8)
+        add_cyl(root, "BartizanBand", (x, 22.25, z), 0.92, 1.09, 0.36, M['stone_dark'], segs=8)
+        add_lathe(root, "Pinnacle", [(1.26, 22.4), (0.76, 23.6), (0.11, 27.1)],
+                  M['roof_slate'], segs=8, offset=(x, 0, z))
+        add_oval(root, "CorniceSnow", (x, 22.48, z), (1.27, 0.19, 1.27), M['snow'], segs=8, rings=4)
+        add_lathe(root, "Fleuron", [(0.08, 26.9), (0.22, 27.24), (0.04, 28.1)],
+                  M['copper'], segs=8, offset=(x, 0, z))
     # Framed glowing arched lancet windows with stone surrounds, sills & cross mullions
     for wy in (6.5, 12.2, 16.6):
         for i in range(4):
             a = i * PI * 0.5 + (0.4 if wy > 10 else 0.0)
             wx, wz = 3.26 * math.sin(a), 3.26 * math.cos(a)
             add_box(root, f"TLF_{wy}_{i}", (wx, wy, wz), (1.42, 2.95, 0.34), M['stone_dark'], bevel=0.03, rot=(0, a, 0))
-            add_box(root, f"TL_{wy}_{i}", (3.32 * math.sin(a), wy, 3.32 * math.cos(a)), (1.06, 2.52, 0.22), M['window_gold'], bevel=0.02, rot=(0, a, 0))
-            add_box(root, f"TLMv_{wy}_{i}", (3.44 * math.sin(a), wy, 3.44 * math.cos(a)), (0.10, 2.52, 0.08), M['iron'], rot=(0, a, 0))
-            add_box(root, f"TLMh_{wy}_{i}", (3.44 * math.sin(a), wy + 0.1, 3.44 * math.cos(a)), (1.06, 0.10, 0.08), M['iron'], rot=(0, a, 0))
+            add_box(root, f"TL_{wy}_{i}", (3.35 * math.sin(a), wy, 3.35 * math.cos(a)), (1.06, 2.52, 0.22), M['window_gold'], bevel=0.02, rot=(0, a, 0))
+            add_box(root, f"TLMv_{wy}_{i}", (3.48 * math.sin(a), wy, 3.48 * math.cos(a)), (0.10, 2.52, 0.08), M['iron'], rot=(0, a, 0))
+            add_box(root, f"TLMh_{wy}_{i}", (3.48 * math.sin(a), wy + 0.1, 3.48 * math.cos(a)), (1.06, 0.10, 0.08), M['iron'], rot=(0, a, 0))
             add_box(root, f"TLS_{wy}_{i}", (3.42 * math.sin(a), wy - 1.48, 3.42 * math.cos(a)), (1.62, 0.24, 0.48), M['stone_base'], bevel=0.02, rot=(0, a, 0))
+
+            # Pointed tracery framed in dark stone, with an inset amber tympanum.
+            for radius, size, material in ((3.28, 1.00, 'stone_dark'), (3.40, 0.73, 'window_gold')):
+                add_box(root, "Lancet", (radius * math.sin(a), wy + 1.25, radius * math.cos(a)),
+                        (size, size, 0.19), M[material], bevel=0.01, rot=(0, a, PI / 4))
+            add_oval(root, "SillDrift", (3.53 * math.sin(a), wy - 1.33, 3.53 * math.cos(a)),
+                     (0.83, 0.125, 0.25), M['snow'], rot=(0, a, 0), segs=8, rings=4)
 
     merge_children_by_material(root)
     return root
@@ -1000,6 +1064,7 @@ def main():
         'add_gable_triangle': add_gable_triangle,
         'add_arched_window': add_arched_window,
         'merge': merge_children_by_material,
+        'chimney_pots': chimney_pots,
     })
 
     build_castle_tower(M)

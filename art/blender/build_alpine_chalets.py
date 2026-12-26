@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bpy
 import bmesh
 
+from build_magic_town import chimney_pots, pane_uvs
 from common import (
     clear_scene,
     ensure_dir,
@@ -214,7 +215,7 @@ def add_pillowy_snow_roof(parent, name, w, d, base_y, ridge_h, roof_mat, snow_ma
                 u = uf * 2.0 - 1.0  # -1..1 across slope
                 edge_bulge = math.sin(vf * PI)
                 slope_bulge = math.sin(uf * PI)
-                drift = snow_thick * (0.48 + 0.52 * slope_bulge) * (0.72 + 0.28 * edge_bulge)
+                drift = snow_thick * (0.64 + 0.46 * slope_bulge) * (0.72 + 0.28 * edge_bulge)
                 drift += 0.14 * math.sin(vf * PI * 3.0 + iu * 0.7) * slope_bulge
                 y_base = base_y + ridge_h * ((1.0 - abs(u)) ** flare) + 0.24
                 over = 0.22 * (1.0 - abs(u) * 0.2)
@@ -246,6 +247,10 @@ def add_pillowy_snow_roof(parent, name, w, d, base_y, ridge_h, roof_mat, snow_ma
         set_smooth(sobj, True)
         assign_material(sobj, snow_mat)
 
+        cap = (0.45, 0.31, hd + 0.24) if slope_axis == 'x' else (hw + 0.24, 0.31, 0.45)
+        add_oval(parent, "PowderRidge", (x_center, base_y + ridge_h + snow_thick + 0.13, z_center),
+                 cap, snow_mat, segs=12, rings=5)
+
     # Exposed dark purlin/rafter tails projecting under gable eaves
     if rafter_mat is not None and slope_axis == 'x':
         for k in range(5):
@@ -274,18 +279,25 @@ def add_pillowy_snow_roof(parent, name, w, d, base_y, ridge_h, roof_mat, snow_ma
 def add_framed_window(parent, prefix, pos, w, h, frame_mat, glow_mat, axis='z', facing=1.0, snow_mat=None):
     x, y, z = pos
     if axis == 'z':
+        for sign in (-1, 1):
+            sx = x + sign * (w / 2 + 0.34)
+            add_box(parent, "Shutter", (sx, y, z + facing * 0.09), (0.38, h, 0.11),
+                    frame_mat, bevel=0, rot=(0, sign * facing * 0.24, 0))
+            for level in (-0.32, 0.32):
+                add_box(parent, "Strap", (sx, y + h * level, z + facing * 0.16),
+                        (0.39, 0.078, 0.055), frame_mat, bevel=0)
         add_box(parent, f"{prefix}_Fr", (x, y, z), (w + 0.28, h + 0.26, 0.24), frame_mat, bevel=0.02)
-        add_box(parent, f"{prefix}_Gl", (x, y, z + facing * 0.07), (w, h, 0.12), glow_mat, bevel=0.01)
-        add_box(parent, f"{prefix}_Mv", (x, y, z + facing * 0.14), (0.09, h, 0.08), frame_mat)
-        add_box(parent, f"{prefix}_Mh", (x, y + h * 0.06, z + facing * 0.14), (w, 0.09, 0.08), frame_mat)
+        add_box(parent, f"{prefix}_Gl", (x, y, z + facing * 0.07), (w, h, 0.12), glow_mat, bevel=0)
+        add_box(parent, f"{prefix}_Mv", (x, y, z + facing * 0.14), (0.09, h, 0.08), frame_mat, bevel=0)
+        add_box(parent, f"{prefix}_Mh", (x, y + h * 0.06, z + facing * 0.14), (w, 0.09, 0.08), frame_mat, bevel=0)
         add_box(parent, f"{prefix}_Sill", (x, y - h * 0.5 - 0.14, z + facing * 0.16), (w + 0.42, 0.18, 0.34), frame_mat, bevel=0.02)
         if snow_mat is not None:
             add_oval(parent, f"{prefix}_Sn", (x, y - h * 0.5 + 0.02, z + facing * 0.20), (w * 0.52 + 0.12, 0.11, 0.16), snow_mat, segs=8, rings=5)
     else:
         add_box(parent, f"{prefix}_Fr", (x, y, z), (0.24, h + 0.26, w + 0.28), frame_mat, bevel=0.02)
-        add_box(parent, f"{prefix}_Gl", (x + facing * 0.07, y, z), (0.12, h, w), glow_mat, bevel=0.01)
-        add_box(parent, f"{prefix}_Mv", (x + facing * 0.14, y, z), (0.08, h, 0.09), frame_mat)
-        add_box(parent, f"{prefix}_Mh", (x + facing * 0.14, y + h * 0.06, z), (0.08, 0.09, w), frame_mat)
+        add_box(parent, f"{prefix}_Gl", (x + facing * 0.07, y, z), (0.12, h, w), glow_mat, bevel=0)
+        add_box(parent, f"{prefix}_Mv", (x + facing * 0.14, y, z), (0.08, h, 0.09), frame_mat, bevel=0)
+        add_box(parent, f"{prefix}_Mh", (x + facing * 0.14, y + h * 0.06, z), (0.08, 0.09, w), frame_mat, bevel=0)
         add_box(parent, f"{prefix}_Sill", (x + facing * 0.16, y - h * 0.5 - 0.14, z), (0.34, 0.18, w + 0.42), frame_mat, bevel=0.02)
         if snow_mat is not None:
             add_oval(parent, f"{prefix}_Sn", (x + facing * 0.20, y - h * 0.5 + 0.02, z), (0.16, 0.11, w * 0.52 + 0.12), snow_mat, segs=8, rings=5)
@@ -308,7 +320,8 @@ def add_carved_balcony(parent, prefix, x, y, z, w, d, rail_mat, corbel_mat,
     n_slat = max(6, int(w / 0.56))
     for i in range(n_slat + 1):
         sx = x - w * 0.48 + (w * 0.96) * (i / n_slat)
-        add_box(parent, f"{prefix}_Sl_{i}", (sx, y + 0.64, zf), (0.14, 0.72, 0.09), rail_mat, bevel=0.01)
+        add_lathe(parent, "Spindle", [(0.088, 0.27), (0.047, 0.44), (0.13, 0.61),
+                  (0.056, 0.78), (0.086, 1.0)], rail_mat, segs=5, offset=(sx, y, zf))
     add_box(parent, f"{prefix}_Mid", (x, y + 0.64, zf), (w, 0.10, 0.08), rail_mat)
 
     # Left & right side return rails
@@ -363,6 +376,8 @@ def merge_children_by_material(root_empty: bpy.types.Object) -> None:
                 continue
             rel_mat = inv_root @ obj.matrix_world
             tmp_mesh.transform(rel_mat)
+            if mat.name == 'WindowWarm':
+                pane_uvs(tmp_mesh)
             bm.from_mesh(tmp_mesh)
             ev.to_mesh_clear()
 
@@ -390,12 +405,13 @@ def merge_children_by_material(root_empty: bpy.types.Object) -> None:
 
 def make_materials():
     return {
+        'clay': make_material("PotClay", srgb(0.52, 0.255, 0.16), roughness=0.85),
         'stone_slate': make_material("StoneSlate", srgb(0.62, 0.63, 0.61), roughness=0.88),
         'stone_base': make_material("StoneBase", srgb(0.54, 0.51, 0.49), roughness=0.88),
         'stone_dark': make_material("StoneDark", srgb(0.32, 0.34, 0.38), roughness=0.86),
-        'wood_timber': make_material("WoodTimber", srgb(0.56, 0.39, 0.25), roughness=0.78),
+        'wood_timber': make_material("WoodTimber", srgb(0.45, 0.30, 0.19), roughness=0.78),
         'timber_dark': make_material("TimberDark", srgb(0.24, 0.16, 0.12), roughness=0.76),
-        'balcony_wood': make_material("BalconyWood", srgb(0.30, 0.29, 0.32), roughness=0.72),
+        'balcony_wood': make_material("BalconyWood", srgb(0.30, 0.19, 0.135), roughness=0.72),
         'stucco_cream': make_material("StuccoCream", srgb(0.92, 0.87, 0.78), roughness=0.86),
         'roof_slate': make_material("RoofSlate", srgb(0.22, 0.25, 0.31), roughness=0.68, coat=0.08),
         'copper_metal': make_material("CopperMetal", srgb(0.64, 0.34, 0.22), roughness=0.34, metallic=0.72),
@@ -418,6 +434,16 @@ def make_materials():
 # 1. Chalet_Courchevel (Photo 1: weathered wood, slate stone plinth, fretwork
 #    balconies, copper gutters/downspouts, massive sculpted roof snowdrifts!)
 # ---------------------------------------------------------------------------
+def finish_lodge(root, M, crown, center, half_width, front):
+    chimney_pots(root, *crown, M['stone_dark'], M['iron_dark'], M['clay'])
+    for side in (-1, 1):
+        x = center + side * half_width
+        add_box(root, "Footing", (x, -1.1, front + 0.15), (0.86, 4.22, 0.94), M['stone_dark'])
+        add_box(root, "Weathering", (x, 1.07, front + 0.15), (0.9, 0.25, 1.04), M['stone_base'])
+        add_oval(root, "ButtressSnow", (x, 1.23, front + 0.22), (0.51, 0.17, 0.5),
+                 M['snow_drift'], segs=8, rings=4)
+
+
 def build_chalet_courchevel(M):
     r = make_empty("Chalet_Courchevel")
     # Deep alpine slate stone ground story + foundation plinth
@@ -468,6 +494,7 @@ def build_chalet_courchevel(M):
     add_box(r, "Chimney", (-2.2, 8.2, -1.4), (1.15, 3.2, 1.15), M['stone_dark'], bevel=0.04)
     add_oval(r, "ChimSnow", (-2.2, 9.9, -1.4), (0.78, 0.30, 0.78), M['snow_drift'], segs=10, rings=5)
 
+    finish_lodge(r, M, (-2.2, 9.9, -1.4), -0.8, 3.8, 3.8)
     merge_children_by_material(r)
     return r
 
@@ -548,6 +575,7 @@ def build_chalet_fachwerk(M):
     add_box(r, "Chimney", (2.1, 8.8, -1.5), (1.15, 3.6, 1.15), M['stone_base'], bevel=0.04)
     add_oval(r, "ChimSn", (2.1, 10.7, -1.5), (0.76, 0.28, 0.76), M['snow_drift'], segs=10, rings=5)
 
+    finish_lodge(r, M, (2.1, 10.7, -1.5), 0, 4.0, 3.8)
     merge_children_by_material(r)
     return r
 
@@ -608,9 +636,10 @@ def build_chalet_panoramic(M):
     add_box(r, "ModernSnow", (0.0, 8.05, -0.5), (10.6, 0.56, 7.6), M['snow_drift'], bevel=0.22, rot=(0.0, 0.0, -0.09), smooth=True)
 
     # Sleek modern dark-metal chimney flue
-    add_box(r, "Chimney", (-3.2, 9.1, -2.0), (0.85, 3.0, 0.85), M['iron_dark'], bevel=0.03)
+    add_box(r, "Chimney", (-3.2, 9.1, -2.0), (1.05, 3.0, 1.05), M['stone_dark'], bevel=0.03)
     add_box(r, "ChimCap", (-3.2, 10.65, -2.0), (1.05, 0.16, 1.05), M['iron_dark'])
 
+    finish_lodge(r, M, (-3.2, 10.8, -2.0), 0, 5.3, 3.7)
     merge_children_by_material(r)
     return r
 
@@ -663,6 +692,7 @@ def build_chalet_savoyard(M):
     add_box(r, "Chimney", (1.2, 8.8, -1.6), (1.35, 3.6, 1.35), M['stone_dark'], bevel=0.05)
     add_oval(r, "ChimSnow", (1.2, 10.7, -1.6), (0.88, 0.32, 0.88), M['snow_drift'], segs=10, rings=5)
 
+    finish_lodge(r, M, (1.2, 10.7, -1.6), 0, 4.97, 3.9)
     merge_children_by_material(r)
     return r
 
@@ -692,6 +722,18 @@ def build_village_bell_tower(M):
         hx, hz = 2.75 * math.sin(ang), 2.75 * math.cos(ang)
         add_box(r, f"ClkH1_{ang:.1f}", (hx, 12.52, hz), (0.11, 0.78, 0.08), M['iron_dark'], rot=(0, ang, 0))
         add_box(r, f"ClkH2_{ang:.1f}", (hx + 0.28 * math.cos(ang), 12.2, hz - 0.28 * math.sin(ang)), (0.62, 0.11, 0.08), M['iron_dark'], rot=(0, ang, 0))
+
+        for hour in range(12):
+            theta = TAU * hour / 12
+            dx = math.sin(theta) * 0.91
+            add_oval(r, "HourStud", (hx + dx * math.cos(ang), 12.2 + math.cos(theta) * 0.91,
+                     hz - dx * math.sin(ang)), (0.065, 0.072, 0.065), M['iron_dark'], segs=5, rings=3)
+        for side in (-1, 1):
+            add_curve(r, "BelfryArch", [
+                (dx * side * math.cos(ang) + 1.86 * math.sin(ang), height,
+                 1.86 * math.cos(ang) - dx * side * math.sin(ang), 0.16)
+                for dx, height in ((1.63, 17.12), (1.39, 18.21), (0, 19.35))
+            ], M['stone_dark'], bevel_res=1, curve_res=2)
 
     # Open belfry lantern stage housing a sculpted 3D bronze bell!
     for sx in (-1.85, 1.85):

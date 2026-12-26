@@ -150,6 +150,7 @@ uniform vec3 uSkyTopColor;
 uniform vec3 uHorizonColor;
 uniform vec3 uAmbientColor;
 uniform float uFogDensity;
+uniform float uMistTime;
 uniform float uStormFactor;
 
 varying vec3 vWorldPos;
@@ -192,7 +193,7 @@ void main() {
 
   // Fast 2D triplanar-blended strata & fracture (18x faster than 300-hash 3D finite diff!)
   vec2 triUV = abs(baseN.x) > abs(baseN.z) ? vWorldPos.zy : vWorldPos.xy;
-  float strataWarp = mFbm2(triUV * 0.012) * 11.0;
+  float strataWarp = mFbm2(triUV * 0.012) * 5.5;
   float strataBand = sin((vWorldPos.y * 0.135 + vWorldPos.x * 0.028 - vWorldPos.z * 0.022) + strataWarp);
   float strataMask = smoothstep(-0.35, 0.65, strataBand);
   float fracture = mFbm2(vec2(triUV.x * 0.048, vWorldPos.y * 0.014));
@@ -216,12 +217,12 @@ void main() {
     }
   }
 
-  vec3 darkSlate = vec3(0.045, 0.056, 0.078);
-  vec3 alpineGranite = vec3(0.115, 0.128, 0.152);
-  vec3 weatheredGneiss = vec3(0.165, 0.158, 0.156);
+  vec3 darkSlate = vec3(0.028, 0.040, 0.065);
+  vec3 alpineGranite = vec3(0.102, 0.122, 0.162);
+  vec3 weatheredGneiss = vec3(0.145, 0.138, 0.148);
 
-  vec3 rockAlbedo = mix(darkSlate, alpineGranite, strataMask * 0.72 + rockGrain * 0.28);
-  rockAlbedo = mix(rockAlbedo, weatheredGneiss, smoothstep(0.55, 0.85, fracture) * 0.42);
+  vec3 rockAlbedo = mix(darkSlate, alpineGranite, strataMask * 0.58 + rockGrain * 0.42);
+  rockAlbedo = mix(rockAlbedo, weatheredGneiss, smoothstep(0.68, 0.96, strataBand) * (0.14 + 0.34 * fracture));
   rockAlbedo *= mix(0.62, 1.12, smoothstep(0.22, 0.72, fracture));
 
   // Snow deposition: flatter ridges, glacial bowls, wind-packed shelves & valley aprons
@@ -239,7 +240,10 @@ void main() {
   float snowMask = smoothstep(snowThreshold - 0.065, snowThreshold + 0.085, N.y);
   // Subtle wind-scoured exposed rock on razor-steep high faces
   snowMask *= 1.0 - (1.0 - smoothstep(0.36, 0.58, baseN.y)) * smoothstep(0.35, 0.85, relAlt) * 0.85;
-  snowMask = clamp(snowMask, 0.0, 1.0);
+  // Ragged granite crevices trap snow below the main snowline without smooth contour ribbons.
+  float channel = (1.0 - smoothstep(0.010, 0.048, abs(fracture - 0.46))) * smoothstep(0.32, 0.72, rockGrain);
+  float deposit = smoothstep(0.28, 0.62, baseN.y) * (0.36 + 0.54 * cirqueBowl);
+  snowMask = max(snowMask, channel * deposit * 0.72 * (1.0 - ridgeCrest * 0.55));
 
   // Crisp alpine snow albedo with subtle glacial blue tint inside deep cirques
   vec3 freshSnow = vec3(0.88, 0.92, 0.98);
@@ -283,6 +287,16 @@ void main() {
   float sunRimAlign = pow(max(dot(-viewDir, sunDir), 0.0), 2.5) * 0.55 + max(ndlRaw, 0.0) * 0.45;
   vec3 rimGlow = uSunColor * fresnel * sunRimAlign * snowMask * (0.28 + ridgeCrest * 0.28) * uSunIntensity * (1.0 - uStormFactor * 0.7);
 
+  float sunset = 1.0 - smoothstep(0.22, 0.39, sunDir.y);
+  // A sapphire zenith with a bright blue ambient distinguishes dusk from a blizzard.
+  float dusk = (1.0 - smoothstep(0.06, 0.16, uSkyTopColor.b)) * smoothstep(0.42, 0.77, uAmbientColor.b);
+  float crest = smoothstep(0.35, 0.84, relAlt) * (0.42 + 0.58 * ridgeCrest);
+  float sheen = crest * snowMask * (1.0 - 0.65 * uStormFactor);
+  warmSunLight *= mix(vec3(1.0), vec3(1.12, 0.74, 0.68), sunset * sheen);
+  ambientLight *= mix(vec3(1.0), vec3(0.66, 0.76, 1.08), (1.0 - ndlRock) * (0.35 + 0.55 * cirqueBowl));
+  rimGlow += sheen * (vec3(0.99, 0.37, 0.22) * sunset * ndlRock * 0.46
+           + vec3(0.42, 0.62, 1.0) * dusk * fresnel * 0.78);
+
   vec3 litColor = albedo * (warmSunLight + ambientLight + valleyBounce) + rimGlow;
 
   // -------------------------------------------------------------------------
@@ -308,7 +322,18 @@ void main() {
   // Slightly deeper blue aerial tint for upper distant peaks against the sky
   aerialColor = mix(aerialColor, mix(uSkyTopColor, uHorizonColor, 0.55), smoothstep(80.0, 420.0, altAboveCam) * 0.22 * (1.0 - uStormFactor));
 
-  vec3 finalColor = mix(litColor, aerialColor, aerialFactor);
+  // Ground fog plus a broken inversion layer. Both use a single drifting 2D sample.
+  float veil = 0.0;
+  if (relAlt < 0.52) {
+    float billow = mNoise2(vWorldPos.xz * 0.0036 + vec2(0.005, -0.002) * uMistTime);
+    float height = relAlt + (billow - 0.5) * 0.13;
+    float ground = 1.0 - smoothstep(0.02, 0.27, height);
+    float bank = 1.0 - smoothstep(0.02, 0.145, abs(height - 0.29));
+    veil = (ground * 0.49 + bank * billow * 0.31) * smoothstep(115.0, 680.0, camDist)
+         * (0.72 + cirqueBowl * 0.28);
+  }
+  vec3 mist = mix(aerialColor, vec3(0.60, 0.72, 0.92), 0.32 - 0.18 * dusk);
+  vec3 finalColor = mix(mix(litColor, aerialColor, aerialFactor), mist, veil);
 
   gl_FragColor = vec4(finalColor, 1.0);
   #include <tonemapping_fragment>
@@ -329,6 +354,7 @@ export class AlpineMountainRange {
     uHorizonColor: { value: THREE.Color };
     uAmbientColor: { value: THREE.Color };
     uFogDensity: { value: number };
+    uMistTime: { value: number };
     uStormFactor: { value: number };
   };
 
@@ -346,6 +372,7 @@ export class AlpineMountainRange {
       uHorizonColor: { value: new THREE.Color(0xd6eaff) },
       uAmbientColor: { value: new THREE.Color(0x7db2f0) },
       uFogDensity: { value: 0.00048 },
+      uMistTime: { value: 0 },
       uStormFactor: { value: 0.0 },
     };
 
@@ -861,6 +888,7 @@ export class AlpineMountainRange {
   }
 
   public update(weather: WeatherState, sunDir: THREE.Vector3): void {
+    this.uniforms.uMistTime.value = performance.now() * 0.001;
     this.uniforms.uSunDir.value.copy(sunDir).normalize();
     this.uniforms.uSunColor.value.setHex(weather.sunColorHex);
     this.uniforms.uSunIntensity.value = weather.sunIntensity;

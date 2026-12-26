@@ -504,7 +504,7 @@ function generateWoodLog(): PBRTextureSet {
 
       // White-centered warm alpine cedar albedo (~0.88 mean sRGB)
       const lum =
-        (0.98 + plankTone - latewood * 0.12 + (fiber - 0.5) * 0.08 - knotDark * 0.22) *
+        (0.98 + plankTone - latewood * 0.155 + (fiber - 0.5) * 0.105 - knotDark * 0.22) *
         (0.62 + 0.38 * jointMask);
 
       const p = idx * 4;
@@ -590,7 +590,7 @@ function generateStoneMasonry(): PBRTextureSet {
         (cell.cellId - 0.5) * 0.13 +
         (chipNoise - 0.5) * 0.1 +
         (speckle > 0.88 ? 0.07 : speckle < 0.1 ? -0.1 : 0);
-      const mortarLum = 0.68 + mortarGrit * 0.08;
+      const mortarLum = 0.59 + mortarGrit * 0.11;
 
       const finalLum = lerp(mortarLum, stoneLum, stoneMask);
       const p = idx * 4;
@@ -906,8 +906,8 @@ function generateAshlarBrick(): PBRTextureSet {
         bTint = 1.03;
       }
 
-      const stoneLum = 0.94 + (id - 0.5) * 0.17 + (chisel - 0.5) * 0.11 + (grit - 0.5) * 0.06 + microPit * 0.6;
-      const mortarLum = 0.58 + grit * 0.09;
+      const stoneLum = 0.93 + (id - 0.5) * 0.215 + (chisel - 0.5) * 0.14 + (grit - 0.5) * 0.06 + microPit * 0.6;
+      const mortarLum = 0.53 + grit * 0.10;
       const lum = lerp(mortarLum, stoneLum, blockMask);
 
       const p = idx * 4;
@@ -973,16 +973,17 @@ function generateRoofShingle(): PBRTextureSet {
       const h = clamp01((0.36 + (1 - Math.min(1, localV)) * 0.42 + ridge + (grain - 0.5) * 0.08) * (0.65 + 0.35 * sideGap));
       height[idx] = h;
 
-      // White-centered (~0.88 sRGB) so slate, crimson & plum roofs remain vibrant
+      // Fine lichen in damp overlap seams, tinted by the underlying slate.
       const lum =
         (0.92 + (tileId - 0.5) * 0.18 + (grain - 0.5) * 0.08) *
         (0.76 + 0.24 * sideGap) *
         (0.74 + 0.26 * (inTile > 0.5 ? dripShadow : underShadow));
 
       const p = idx * 4;
-      albedo[p] = clampByte(lum * 255);
+      const moss = smoothstep(0.55, 0.89, grain) * (1 - 0.7 * dripShadow);
+      albedo[p] = clampByte(lum * 255 * (1 - 0.13 * moss));
       albedo[p + 1] = clampByte(lum * 255);
-      albedo[p + 2] = clampByte(lum * 255);
+      albedo[p + 2] = clampByte(lum * 255 * (1 - 0.22 * moss));
       albedo[p + 3] = 255;
 
       rough[idx] = clamp01(0.58 + (tileId * 0.16) + (1 - sideGap) * 0.12 + (1 - grain) * 0.06);
@@ -1690,148 +1691,119 @@ export function getPineFrondTexture(): PineFrondTextureSet {
   return pineFrondCache;
 }
 
-/**
- * 256x256 warm candlelit leaded-glass Alpine window texture with draped curtain silhouettes,
- * dark timber outer frame, central cross mullions, and subtle diamond leaded cames.
- */
-export function getLeadedWindowTexture(): THREE.CanvasTexture | null {
+/** Two cached 256px variants. GLB panes already have a modeled timber frame. */
+function paintCandlelight(framed: boolean): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
-  if (leadedWindowCache) return leadedWindowCache;
-
-  const size = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  // Warm glowing hearth & candlelight interior gradient
-  const grad = ctx.createRadialGradient(size * 0.5, size * 0.58, 12, size * 0.5, size * 0.5, size * 0.66);
-  grad.addColorStop(0.0, '#fff8d6');
-  grad.addColorStop(0.45, '#ffd068');
-  grad.addColorStop(0.8, '#dc7b28');
-  grad.addColorStop(1.0, '#7c3210');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
+  const glass = ctx.createLinearGradient(0, 0, 0, 256);
+  glass.addColorStop(0, '#583747');
+  glass.addColorStop(0.26, '#c57841');
+  glass.addColorStop(0.55, '#ffdc89');
+  glass.addColorStop(0.77, '#ffae48');
+  glass.addColorStop(1, '#ac481c');
+  ctx.fillStyle = glass;
+  ctx.fillRect(0, 0, 256, 256);
 
-  // Subtle cozy draped curtain silhouettes framing top & sides
-  ctx.fillStyle = 'rgba(82, 28, 14, 0.34)';
+  // Shelves, uneven book spines and a pool of firelight behind the sash.
+  ctx.fillStyle = 'rgba(58,27,34,0.36)';
+  for (const y of [100, 147, 195]) {
+    ctx.fillRect(154, y, 92, 5);
+    for (let i = 0; i < 9; i++) ctx.fillRect(162 + i * 9, y, 7, -13 - (i * 13 + y) % 23);
+  }
+  for (const [x, y] of [[65, 175], [88, 186], [186, 208]]) {
+    const halo = ctx.createRadialGradient(x, y, 1, x, y, 42);
+    halo.addColorStop(0, '#ffffed');
+    halo.addColorStop(0.28, 'rgba(255,235,153,0.76)');
+    halo.addColorStop(1, 'rgba(255,156,47,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(x - 42, y - 42, 84, 84);
+    ctx.fillStyle = '#fffce5';
+    ctx.beginPath();
+    ctx.ellipse(x, y, 2.8, 7.5, 0.17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffdb91';
+    ctx.fillRect(x - 3, y + 8, 6, 226 - y);
+  }
+
+  for (const edge of [0, 256]) {
+    const side = edge ? -1 : 1;
+    for (const fold of [78, 56, 35]) {
+      ctx.fillStyle = 'rgba(57,18,40,0.37)';
+      ctx.beginPath();
+      ctx.moveTo(edge, 0);
+      ctx.lineTo(edge + side * fold, 0);
+      ctx.quadraticCurveTo(edge + side * fold * 0.88, 76, edge + side * fold * 0.29, 150);
+      ctx.lineTo(edge + side * fold * 0.58, 256);
+      ctx.lineTo(edge, 256);
+      ctx.fill();
+    }
+  }
+
+  // Branching ice needles at the cold edges, behind the lead strips.
+  ctx.strokeStyle = 'rgba(205,228,245,0.54)';
+  ctx.lineWidth = 1.15;
   ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(size * 0.28, 0);
-  ctx.quadraticCurveTo(size * 0.14, size * 0.45, size * 0.08, size);
-  ctx.lineTo(0, size);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.moveTo(size, 0);
-  ctx.lineTo(size * 0.72, 0);
-  ctx.quadraticCurveTo(size * 0.86, size * 0.45, size * 0.92, size);
-  ctx.lineTo(size, size);
-  ctx.closePath();
-  ctx.fill();
-
-  // Warm glowing window sill reflection / candle glow halo
-  const candle = ctx.createRadialGradient(size * 0.5, size * 0.82, 2, size * 0.5, size * 0.82, 42);
-  candle.addColorStop(0.0, 'rgba(255, 250, 220, 0.9)');
-  candle.addColorStop(1.0, 'rgba(255, 190, 80, 0.0)');
-  ctx.fillStyle = candle;
-  ctx.fillRect(0, 0, size, size);
-
-  // Subtle leaded diamond glass cames
-  ctx.strokeStyle = 'rgba(54, 34, 24, 0.48)';
-  ctx.lineWidth = 3;
-  const step = 42;
-  ctx.beginPath();
-  for (let i = -size; i < size * 2; i += step) {
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i + size, size);
-    ctx.moveTo(i, size);
-    ctx.lineTo(i + size, 0);
+  for (let i = 0; i < 78; i++) {
+    const x = (i * 97) % 256;
+    const bottom = i < 58;
+    const y = bottom ? 256 : 0;
+    const h = (bottom ? -1 : 0.57) * (6 + (i * 31) % 32) * (0.32 + Math.abs(x - 128) / 128);
+    const dx = Math.sin(i * 7) * h * 0.5;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + dx, y + h);
+    for (const sign of [-1, 1]) {
+      ctx.moveTo(x + dx * 0.55, y + h * 0.55);
+      ctx.lineTo(x + dx * 0.75 + sign * 4, y + h * 0.82);
+    }
   }
   ctx.stroke();
 
-  // Crisp dark timber outer window frame
-  ctx.strokeStyle = '#2d1c14';
-  ctx.lineWidth = 22;
-  ctx.strokeRect(0, 0, size, size);
+  ctx.strokeStyle = 'rgba(45,28,30,0.78)';
+  ctx.lineWidth = 2.35;
+  ctx.beginPath();
+  for (let x = -192; x <= 448; x += 64) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 192, 256);
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x - 192, 256);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = '#352126';
+  ctx.lineWidth = framed ? 6 : 4;
+  ctx.beginPath();
+  for (const x of [0, 128]) {
+    ctx.moveTo(x, 87);
+    ctx.quadraticCurveTo(x + 4, 33, x + 64, 5);
+    ctx.quadraticCurveTo(x + 124, 33, x + 128, 87);
+  }
+  ctx.stroke();
+  ctx.lineWidth = framed ? 19 : 6;
+  ctx.strokeRect(0, 0, 256, 256);
+  ctx.fillStyle = '#301e1b';
+  const bar = framed ? 10 : 5;
+  ctx.fillRect(128 - bar / 2, 0, bar, 256);
+  ctx.fillRect(0, 85, 256, bar * 0.73);
+  ctx.fillStyle = 'rgba(255,222,145,0.42)';
+  ctx.fillRect(128 - bar / 2, 0, 1.5, 256);
+  ctx.fillRect(0, 85, 256, 1.5);
 
-  // Central cross mullions
-  ctx.fillStyle = '#332016';
-  ctx.fillRect(size * 0.5 - 8, 0, 16, size);
-  ctx.fillRect(0, size * 0.5 - 7, size, 14);
-  // Inner highlight bevel on mullions
-  ctx.fillStyle = 'rgba(255, 214, 132, 0.25)';
-  ctx.fillRect(size * 0.5 - 8, 0, 2, size);
-  ctx.fillRect(0, size * 0.5 - 7, size, 2);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = ANISOTROPY;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  leadedWindowCache = tex;
-  return tex;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = ANISOTROPY;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
-/**
- * Seamless warm glowing leaded-glass texture (no heavy outer border) for
- * box-UV-projected town house windows, bay windows, and streetlamp lanterns.
- */
+export function getLeadedWindowTexture(): THREE.CanvasTexture | null {
+  return leadedWindowCache ??= paintCandlelight(true);
+}
+
 export function getGlowingGlassPattern(): THREE.CanvasTexture | null {
-  if (typeof document === 'undefined') return null;
-  if (glowingGlassCache) return glowingGlassCache;
-
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-
-  // Bright warm candlelit amber base (seamless tile)
-  ctx.fillStyle = '#ffda75';
-  ctx.fillRect(0, 0, size, size);
-
-  // Soft warm glowing hearth pools across the tile
-  for (const [cx, cy, r] of [
-    [64, 64, 72],
-    [192, 64, 68],
-    [64, 192, 68],
-    [192, 192, 74],
-    [128, 128, 86],
-  ] as const) {
-    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
-    g.addColorStop(0.0, 'rgba(255, 250, 224, 0.92)');
-    g.addColorStop(0.55, 'rgba(255, 206, 92, 0.35)');
-    g.addColorStop(1.0, 'rgba(220, 126, 36, 0.0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, size, size);
-  }
-
-  // Subtle delicate leaded diamond cames (thin so windows ALWAYS stay bright & glowing!)
-  ctx.strokeStyle = 'rgba(110, 58, 22, 0.36)';
-  ctx.lineWidth = 4;
-  const step = 64;
-  ctx.beginPath();
-  for (let i = -size; i < size * 2; i += step) {
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i + size, size);
-    ctx.moveTo(i, size);
-    ctx.lineTo(i + size, 0);
-  }
-  ctx.stroke();
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = ANISOTROPY;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  glowingGlassCache = tex;
-  return tex;
+  return glowingGlassCache ??= paintCandlelight(false);
 }
 
 // ---------------------------------------------------------------------------
@@ -2288,7 +2260,7 @@ export function applyPBRTexturesToModel(
             rawMat.color.setHex(0xffffff);
             rawMat.map = glassTex;
             rawMat.emissiveMap = glassTex;
-            rawMat.emissive.setHex(0xffcc64);
+            rawMat.emissive.setHex(0xffdfac);
             rawMat.emissiveIntensity = 1.75;
             rawMat.roughness = 0.2;
             rawMat.userData.__windowTexApplied = true;
@@ -2324,7 +2296,7 @@ export function applyPBRTexturesToModel(
             rawMat.color.setHex(0xffffff);
             rawMat.map = glassTex;
             rawMat.emissiveMap = glassTex;
-            rawMat.emissive.setHex(matName === 'windowgold' ? 0xffcc62 : 0xffeeb8);
+            rawMat.emissive.setHex(matName === 'windowgold' ? 0xffdba0 : 0xffecd0);
             rawMat.emissiveIntensity = 1.9;
             rawMat.roughness = 0.2;
             rawMat.userData.__windowTexApplied = true;
@@ -2351,12 +2323,17 @@ export function applyPBRTexturesToModel(
       const isTownPaintedShutter =
         (context === 'town' && /shutterpine|shutterred|awningred|awningpine|awningcream/.test(matName)) ||
         (context === 'chalets' && /timberdark|balconywood|interiorwarm/.test(matName));
+      const architecturalOak = (context === 'town' || context === 'chalets') && kind === 'woodLog';
       const preserveColorTint =
         (context === 'town' &&
           /walltint|coattint|roofslate|roofred|roofplum|shutterpine|shutterred|awningred|awningpine|awningcream/.test(matName)) ||
         (context === 'chalets' &&
           /timberdark|balconywood|interiorwarm|stuccocream|roofslate|roofshingle/.test(matName));
-      if (preserveColorTint) {
+      if (architecturalOak && !isTownPaintedShutter) {
+        // Keep the walnut tint when the asynchronous wood photograph arrives.
+        rawMat.color.lerp(NEUTRAL_WHITE, matName === 'timberdark' ? 0.14 : 0.30);
+      }
+      if (preserveColorTint || architecturalOak) {
         rawMat.userData.__preserveColorTint = true;
       }
       if (context === 'chalets' && matName === 'interiorwarm') {

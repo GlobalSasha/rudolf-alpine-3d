@@ -11,8 +11,8 @@ export const WEATHER_PRESETS: Record<WeatherKind, WeatherState> = {
     fogDensity: 0.00010,
     wind: { x: 1.0, y: 0, z: 0.5 },
     sparkleStrength: 1.0,
-    skyTopHex: 0x093b94,
-    skyHorizonHex: 0x8fc8ff,
+    skyTopHex: 0x0b489b,
+    skyHorizonHex: 0xa6d3fa,
     sunColorHex: 0xffedcd,
     ambientColorHex: 0x659ffa,
   },
@@ -294,20 +294,20 @@ export class WeatherSystem {
     this.target = cloneWeatherState(WEATHER_PRESETS[kind]);
     if (this.twilight) {
       // Preserve wind and snowfall choices while keeping the night palette.
-      this.target.skyTopHex = 0x16224a;
-      this.target.skyHorizonHex = 0x7b8ec6;
-      this.target.sunColorHex = 0xffd7a8;
-      this.target.ambientColorHex = 0xa8c2eb;
+      this.target.skyTopHex = 0x101b43;
+      this.target.skyHorizonHex = 0x858ab3;
+      this.target.sunColorHex = 0xffdbb6;
+      this.target.ambientColorHex = 0x99b8f1;
       this.target.sunIntensity = 0.78;
-      this.target.fogDensity = Math.max(0.0022, Math.min(this.target.fogDensity, 0.0028));
+      this.target.fogDensity = Math.max(0.00185, Math.min(this.target.fogDensity, 0.00265));
     } else if (this.goldenHour) {
       // Warm honey-amber Alpine golden-hour sunset casting long sapphire shadows across valley snow
-      this.target.skyTopHex = 0x26528a;
-      this.target.skyHorizonHex = 0xffcf99;
-      this.target.sunColorHex = 0xffc878;
-      this.target.ambientColorHex = 0x7aa4db;
+      this.target.skyTopHex = 0x204987;
+      this.target.skyHorizonHex = 0xffc392;
+      this.target.sunColorHex = 0xffbe80;
+      this.target.ambientColorHex = 0x79a1e2;
       this.target.sunIntensity = Math.max(0.86, this.target.sunIntensity);
-      this.target.fogDensity = Math.max(0.00046, Math.min(this.target.fogDensity, 0.0014));
+      this.target.fogDensity = Math.max(0.00052, Math.min(this.target.fogDensity, 0.00135));
       this.target.sparkleStrength = Math.max(0.85, this.target.sparkleStrength);
     }
     if (immediate) {
@@ -430,10 +430,10 @@ export class WeatherSystem {
     this.hemiLight.intensity = THREE.MathUtils.lerp(0.56, 0.70, this.current.sunIntensity);
 
     if (this.twilight) {
-      this.hemiLight.groundColor.setHex(0xffbf72);
+      this.hemiLight.groundColor.setHex(0xcbb0a1);
       this.hemiLight.intensity = 0.90;
     } else if (this.goldenHour) {
-      this.hemiLight.groundColor.setHex(0xffc98a);
+      this.hemiLight.groundColor.setHex(0xe7b997);
       this.hemiLight.intensity = 0.76;
     }
 
