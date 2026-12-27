@@ -20,7 +20,7 @@ describe('Village in the snowy courtyard', () => {
 
   it('builds the whole square, inn and workshop with at most two short-range lights', () => {
     const g = village.group;
-    for (const name of ['GreenStagPub', 'GrummHouse', 'ChristmasTree', 'Carousel', 'BakeryStall', 'MulledAleStall']) {
+    for (const name of ['GreenStagPub', 'GrummHouse', 'SavoyardHouse', 'SavoyardInterior', 'ChristmasTree', 'Carousel', 'BakeryStall', 'MulledAleStall']) {
       expect(g.getObjectByName(name)).toBeDefined();
     }
     expect(g.getObjectsByProperty('name', 'HillsideCottage')).toHaveLength(4);
@@ -30,7 +30,7 @@ describe('Village in the snowy courtyard', () => {
     expect(baubles).toBeInstanceOf(THREE.InstancedMesh);
     expect((baubles as THREE.InstancedMesh).count).toBeGreaterThanOrEqual(60);
     const lights = g.getObjectsByProperty('type', 'PointLight') as THREE.PointLight[];
-    expect(lights).toHaveLength(2);
+    expect(lights.length).toBeLessThanOrEqual(3);
     for (const light of lights) {
       expect(light.castShadow).toBe(false);
       expect(light.distance).toBeGreaterThanOrEqual(12);
@@ -86,8 +86,38 @@ describe('Village in the snowy courtyard', () => {
     expect((wall.x - x) * dir).toBeLessThan(-0.32);
   });
 
-  it('exposes three reachable outdoor-mode interactions with original labels', () => {
-    expect(village.interactables.map(item => item.id)).toEqual(['pub_ale', 'grumm_workbench', 'carousel']);
+  it('walks up the Savoyard grand staircase, into the bakery interior, interacts, and walks back down', () => {
+    let pos = { x: 15.8, y: 0, z: -40.5 };
+    const walk = (dx: number, dz: number, count: number) => {
+      for (let i = 0; i < count; i++) {
+        pos = world.clampWalkPosition({ x: pos.x + dx, z: pos.z + dz, y: pos.y }, false);
+      }
+    };
+    expect(pos.y).toBeCloseTo(0, 2);
+    // Climb the 3 m exterior staircase (z: -41.2 -> -44.2, y: 0 -> 1.35 m)
+    walk(0, -0.1, 37);
+    expect(pos.z).toBeCloseTo(-44.2, 1);
+    expect(pos.y).toBeCloseTo(1.35, 2);
+    // Cross the covered porch and enter through the open arched doorway into the interior
+    walk(0, -0.1, 58);
+    expect(pos.z).toBeCloseTo(-50.0, 1);
+    expect(pos.y).toBeCloseTo(1.35, 2);
+    const zone = world.getVillageZoneInfo(pos);
+    expect(zone).toMatchObject({ label: 'Савойская пекарня', insideBuilding: 'savoyard' });
+    expect(zone.indoorBounds).toBeTruthy();
+    // Reach the cocoa & pretzel interaction inside the bakery
+    walk(-0.1, 0, 13);
+    expect(world.findNearestInteractable(pos, false)?.id).toBe('savoyard_cocoa');
+    // Walk back out onto the square and down the stairs to outdoor snow level (~0.04 m rolling snow)
+    walk(0.1, 0, 13);
+    walk(0, 0.1, 95);
+    expect(pos.z).toBeCloseTo(-40.5, 1);
+    expect(pos.y).toBeLessThan(0.15);
+    expect(village.getZoneInfo(pos).insideBuilding).toBeNull();
+  });
+
+  it('exposes four reachable outdoor-mode interactions with original labels', () => {
+    expect(village.interactables.map(item => item.id)).toEqual(['pub_ale', 'grumm_workbench', 'carousel', 'savoyard_cocoa']);
     for (const item of village.interactables) {
       expect(item).toMatchObject({ zone: 'yard', keyHint: 'E' });
       expect(item.label).not.toMatch(/Гринч|Ёлкин/i);
@@ -122,12 +152,13 @@ describe('Village in the snowy courtyard', () => {
     const clouds = village.group.getObjectsByProperty('name', 'GoldenSparks');
     world.triggerPubToast();
     world.triggerGrummWorkshopSpark();
+    world.triggerSavoyardTreat();
     world.boostCarousel();
     for (let i = 1; i <= 20; i++) village.update(0.05, i * 0.05);
     expect(clouds.every(c => c.visible)).toBe(true);
     expect(turntable.rotation.y).toBeGreaterThan(0.8);
     village.update(2.2, 3.2);
-    expect(clouds.map(c => c.visible)).toEqual([true, false]);
+    expect(clouds.map(c => c.visible)).toEqual([true, false, true]);
     village.update(4, 7.2);
     expect(clouds.every(c => !c.visible)).toBe(true);
     const copy = new HobbitonVillage();

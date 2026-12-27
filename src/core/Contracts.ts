@@ -544,7 +544,7 @@ export interface RunResult {
 
 export interface InteractablePrompt {
   id: 'fireplace' | 'sofa' | 'cocoa' | 'tangerines' | 'chess' | 'door_exit' | 'door_enter' | 'ski_rack' | 'snowballs'
-    | 'pub_ale' | 'grumm_workbench' | 'carousel';
+    | 'pub_ale' | 'grumm_workbench' | 'carousel' | 'savoyard_cocoa';
   label: string;
   keyHint: string;
 }

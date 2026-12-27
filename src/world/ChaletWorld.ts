@@ -1,5 +1,5 @@
 import { HobbitonVillage, type VillageZoneInfo } from './HobbitonVillage';
-import { villageFloor } from './VillageLayout';
+import { villageFloor, villageWalkHeight } from './VillageLayout';
 import * as THREE from 'three';
 import { DEFAULT_CHALET_BOUNDS, type ChaletBounds } from '../player/CameraController';
 import { createGltfLoader } from '../core/GltfLoader';
@@ -2072,12 +2072,19 @@ export class ChaletWorld {
       [14.2, -13.2, 1.35],
       [-12.5, -2.0, 1.2],
       [12.8, -1.5, 1.25],
-      [-30, -16, 1.45], [-31, -24, 1.25], [-30, -34, 1.6], [-31, -46, 1.3],
-      [30, -20, 1.38], [31, -29, 1.6], [30, -37, 1.12], [30, -46, 1.55],
-      ...Array.from({ length: 14 }, (_, i): [number, number, number] =>
-        [-29 + 4.5 * i, -56 + Math.sin(i * 3.7) * 1.8, 1.28 + 0.4 * Math.cos(i * 2.4)]),
+      [-38.0, -16, 1.45], [-39.5, -28.5, 1.35], [-38.5, -43, 1.55], [-36.5, -55, 1.3],
+      [38.0, -18, 1.38], [39.5, -28.5, 1.55], [38.5, -40, 1.22], [39.5, -53, 1.5],
+      ...Array.from({ length: 14 }, (_, i): [number, number, number] => {
+        const tx = -29 + 4.5 * i;
+        const tz = -73.0 + Math.sin(i * 3.7) * 1.6;
+        return [tx, tz, 1.28 + 0.4 * Math.cos(i * 2.4)];
+      }),
     ];
-    const trees = this.buildSpruceCluster(yardTreePositions, spruceScene, 0);
+    const trees = this.buildSpruceCluster(
+      yardTreePositions,
+      spruceScene,
+      (x, z) => this.getYardSnowHeight(x, z) - 0.12,
+    );
     yard.add(trees);
 
     // Register solid yard colliders for SkiRack, snow fort, chalet exterior walls, parked gear, lanterns, and trees
@@ -2273,6 +2280,7 @@ export class ChaletWorld {
 
   public triggerPubToast(): void { this.village?.triggerPubToast(); }
   public triggerGrummWorkshopSpark(): void { this.village?.triggerGrummWorkshopSpark(); }
+  public triggerSavoyardTreat(): void { this.village?.triggerSavoyardTreat(); }
   public boostCarousel(): void { this.village?.boostCarousel(); }
 
   private buildFallbackSkiRack(x: number, y: number, z: number): THREE.Group {
@@ -2600,10 +2608,11 @@ export class ChaletWorld {
   private buildSpruceCluster(
     placements: Array<[number, number, number]>,
     spruceScene: THREE.Group | null,
-    baseY: number,
+    baseY: number | ((x: number, z: number) => number),
     castShadows = true,
   ): THREE.Group {
     const cluster = new THREE.Group();
+    const resolveY = (x: number, z: number): number => (typeof baseY === 'function' ? baseY(x, z) : baseY);
 
     if (spruceScene) {
       const preferredNames = [
@@ -2635,7 +2644,7 @@ export class ChaletWorld {
         const clone = source.clone(true);
         const hVar = 0.86 + ((idx * 19) % 10) * 0.035;
         const wVar = 0.88 + ((idx * 11) % 10) * 0.028;
-        clone.position.set(x, baseY, z);
+        clone.position.set(x, resolveY(x, z), z);
         clone.scale.set(scale * wVar, scale * hVar, scale * wVar);
         clone.rotation.set(
           (((idx * 7) % 9) - 4) * 0.014,
@@ -2696,7 +2705,7 @@ export class ChaletWorld {
     const dummy = new THREE.Object3D();
     for (let i = 0; i < count; i++) {
       const [x, z, scale] = placements[i];
-      dummy.position.set(x, baseY, z);
+      dummy.position.set(x, resolveY(x, z), z);
       dummy.rotation.set(0, (i * 2.39996) % (Math.PI * 2), 0);
       dummy.scale.setScalar(scale);
       dummy.updateMatrix();
@@ -2752,7 +2761,8 @@ export class ChaletWorld {
   }
 
   private yardWalkHeight(x: number, z: number): number {
-    if (villageFloor(x, z, 0.1)) return 0;
+    const floorY = villageWalkHeight(x, z);
+    if (floorY !== null) return floorY;
     // Distance outside the deck rectangle, including rounded transitions at its corners.
     const dx = Math.max(0, Math.abs(x) - 2.68);
     const dz = Math.max(0, -8.95 - z, z + 6.4);

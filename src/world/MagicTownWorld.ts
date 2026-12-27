@@ -2208,7 +2208,7 @@ export class MagicTownWorld {
     }
 
     // Animated Vendor standing proudly behind the counter welcoming Rudolf!
-    const vendorWorld = pt(side * 0.52, 0.88, 0).applyQuaternion(q).add(p);
+    const vendorWorld = pt(side * 0.52, 0.54, 0).applyQuaternion(q).add(p);
     const coat = COAT_PALETTE[(idx + 1) % COAT_PALETTE.length]!;
     const hat = HAT_PALETTE[(idx + 2) % HAT_PALETTE.length]!;
     this.actor(
@@ -2219,7 +2219,7 @@ export class MagicTownWorld {
         const wave = Math.sin(t * 4.4 + idx * 1.7);
         piv.position.set(vendorWorld.x, vendorWorld.y + Math.abs(wave) * 0.14, vendorWorld.z);
         piv.rotation.set(0, faceStreetYaw + wave * 0.18, wave * 0.08, 'YXZ');
-        piv.scale.setScalar(1.18);
+        piv.scale.setScalar(1.12);
       },
       () => this.buildVendorParts(coat, hat, sellsPretzels),
     );

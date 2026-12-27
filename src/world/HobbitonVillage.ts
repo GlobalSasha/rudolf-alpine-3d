@@ -3,7 +3,7 @@ import type { Vec3 } from '../core/Contracts';
 import type { ChaletBounds } from '../player/CameraController';
 import { ChimneySmoke, LightPools, radialTexture, type LightPool } from '../render/LightPools';
 import { getLeadedWindowTexture, getPineFrondTexture } from '../render/PBRTextures';
-import { containsXZ, villageFloor, VILLAGE_ROOMS } from './VillageLayout';
+import { containsXZ, SAVOYARD_FLOOR_Y, SAVOYARD_PORCH, SAVOYARD_STAIRS, villageFloor, VILLAGE_ROOMS } from './VillageLayout';
 import { VillageModel, group, TAU, wood, oak, dark, iron, gold, red, pine, cream, snow, amber, stone, type XYZ } from './VillageModel';
 import { VillageGuest, mug } from './VillageGuests';
 
@@ -13,7 +13,7 @@ export interface VillageCircleCollider { x: number; z: number; radius: number }
 export interface VillageZoneInfo {
   label: string;
   indoorBounds: ChaletBounds | null;
-  insideBuilding: 'pub' | 'grumm' | null;
+  insideBuilding: 'pub' | 'grumm' | 'savoyard' | null;
 }
 export interface HobbitonVillageAssets {
   spruceScene?: THREE.Group | null;
@@ -34,6 +34,7 @@ function cameraRoom(bounds: ChaletBounds): ChaletBounds {
 const zones: Record<string, VillageZoneInfo> = {
   pub: { label: 'Паб «Зелёный олень»', indoorBounds: cameraRoom(VILLAGE_ROOMS.pub), insideBuilding: 'pub' },
   grumm: { label: 'Дом Грумма', indoorBounds: cameraRoom(VILLAGE_ROOMS.grumm), insideBuilding: 'grumm' },
+  savoyard: { label: 'Савойская пекарня', indoorBounds: cameraRoom(VILLAGE_ROOMS.savoyard), insideBuilding: 'savoyard' },
   square: { label: 'Рождественская площадь', indoorBounds: null, insideBuilding: null },
   street: { label: 'Сказочная деревня', indoorBounds: null, insideBuilding: null },
   yard: { label: 'Заснеженный двор', indoorBounds: null, insideBuilding: null },
@@ -44,12 +45,13 @@ export class HobbitonVillage {
   public readonly boxColliders: VillageBoxCollider[] = [];
   public readonly circleColliders: VillageCircleCollider[] = [];
   public readonly interactables: Array<{
-    id: 'pub_ale' | 'grumm_workbench' | 'carousel'; label: string; keyHint: string;
+    id: 'pub_ale' | 'grumm_workbench' | 'carousel' | 'savoyard_cocoa'; label: string; keyHint: string;
     position: THREE.Vector3; radius: number; zone: 'yard';
   }> = [
     { id: 'pub_ale', label: 'Поднять кружку праздничного эля', keyHint: 'E', position: v(-13.8, 0, -31.8), radius: 2.6, zone: 'yard' },
     { id: 'grumm_workbench', label: 'Осмотреть мастерскую Грумма', keyHint: 'E', position: v(15.2, 0, -29.8), radius: 2.5, zone: 'yard' },
     { id: 'carousel', label: 'Ускорить карусель', keyHint: 'E', position: v(-7.4, 0, -43.9), radius: 3.1, zone: 'yard' },
+    { id: 'savoyard_cocoa', label: 'Выпить какао с горячим кренделем', keyHint: 'E', position: v(14.5, SAVOYARD_FLOOR_Y, -50.0), radius: 2.6, zone: 'yard' },
   ];
 
   private m = new VillageModel();
@@ -71,6 +73,7 @@ export class HobbitonVillage {
   private sparks: THREE.InstancedMesh[] = [];
   private cheer = 0;
   private workshop = 0;
+  private cocoa = 0;
   private boost = 0;
   private spin = 0.29;
   private interiors: THREE.Group[] = [];
@@ -87,10 +90,11 @@ export class HobbitonVillage {
     this.roundabout();
     this.market(true);
     this.market(false);
-    this.cottage(-26, -42, red, 'Chalet_Courchevel');
-    this.cottage(16, -49, 0x2457a2, 'Chalet_Savoyard');
-    this.cottage(25, -39, 0xd28922, 'Chalet_Fachwerk');
-    this.cottage(-23, -18, 0x137c7b, 'Chalet_Panoramic');
+    this.cottage(-27.5, -43.0, red, 'Chalet_Courchevel');
+    this.savoyardHouse();
+    this.cottage(29.5, -53.5, 0x2457a2, 'Chalet_Savoyard');
+    this.cottage(27.5, -39.5, 0xd28922, 'Chalet_Fachwerk');
+    this.cottage(-23.5, -16.5, 0x137c7b, 'Chalet_Panoramic');
     this.backdropVillage();
     this.streetProps();
     this.buildFestoonBokeh();
@@ -148,6 +152,7 @@ export class HobbitonVillage {
   public getZoneInfo({ x, z }: Vec3): VillageZoneInfo {
     if (containsXZ(VILLAGE_ROOMS.pub, x, z)) return zones.pub;
     if (containsXZ(VILLAGE_ROOMS.grumm, x, z)) return zones.grumm;
+    if (containsXZ(VILLAGE_ROOMS.savoyard, x, z)) return zones.savoyard;
     if (Math.hypot(x, z + 42) <= 12.5 || (z <= -36 && Math.abs(x) < 14)) return zones.square;
     return z < -19 ? zones.street : zones.yard;
   }
@@ -1213,6 +1218,432 @@ export class HobbitonVillage {
     }
   }
 
+  /**
+   * Enterable raised Savoyard chalet («Савойская пекарня и чайная») behind the pretzel stall,
+   * with a grand carved oak & stone exterior staircase, covered porch, open arched doorway,
+   * transparent leaded windows, animated wood-fired baking oven, baker NPC, cocoa lounge nook,
+   * and warm holiday decor.
+   */
+  private savoyardHouse(): void {
+    const m = this.m;
+    const b = VILLAGE_ROOMS.savoyard;
+    const fy = SAVOYARD_FLOOR_Y; // 1.35 m
+    const cx = (b.minX + b.maxX) * 0.5; // 16.0
+    const cz = (b.minZ + b.maxZ) * 0.5; // -50.0
+    const w = b.maxX - b.minX; // 9.0
+    const d = b.maxZ - b.minZ; // 8.0
+    const wallH = 3.3; // y = 1.35 .. 4.65
+    const ridgeH = 2.05; // peak y = 6.7
+    const doorX = 15.8;
+    const doorW = 2.2;
+    const doorH = 2.5;
+    const g = group(this.group, 'SavoyardHouse');
+    const inside = group(this.group, 'SavoyardInterior');
+    this.interiors.push(inside);
+
+    // 1. Exterior & interior colliders (solid walls, open doorway, porch & stair railings)
+    this.box(b.minX, cz, 0.28, d); // left wall
+    this.box(b.maxX, cz, 0.28, d); // right wall
+    this.box(cx, b.minZ, w, 0.28); // back wall
+    this.box((b.minX + (doorX - doorW * 0.5)) * 0.5, b.maxZ, (doorX - doorW * 0.5) - b.minX, 0.28); // front-left wall
+    this.box(((doorX + doorW * 0.5) + b.maxX) * 0.5, b.maxZ, b.maxX - (doorX + doorW * 0.5), 0.28); // front-right wall
+    // Porch side railings & stair side railings
+    this.box(SAVOYARD_PORCH.minX - 0.12, (SAVOYARD_PORCH.minZ + SAVOYARD_PORCH.maxZ) * 0.5, 0.24, SAVOYARD_PORCH.maxZ - SAVOYARD_PORCH.minZ);
+    this.box(SAVOYARD_PORCH.maxX + 0.12, (SAVOYARD_PORCH.minZ + SAVOYARD_PORCH.maxZ) * 0.5, 0.24, SAVOYARD_PORCH.maxZ - SAVOYARD_PORCH.minZ);
+    this.box(SAVOYARD_STAIRS.minX - 0.12, (SAVOYARD_STAIRS.topZ + SAVOYARD_STAIRS.bottomZ) * 0.5, 0.24, SAVOYARD_STAIRS.bottomZ - SAVOYARD_STAIRS.topZ);
+    this.box(SAVOYARD_STAIRS.maxX + 0.12, (SAVOYARD_STAIRS.topZ + SAVOYARD_STAIRS.bottomZ) * 0.5, 0.24, SAVOYARD_STAIRS.bottomZ - SAVOYARD_STAIRS.topZ);
+    // Interior furniture colliders
+    this.box(cx, -53.25, 2.4, 1.2); // oven
+    this.box(12.6, -50.0, 1.2, 4.2); // bakery counter
+    this.circleColliders.push({ x: 18.5, z: -51.0, radius: 0.72 }, { x: 18.5, z: -48.2, radius: 0.72 });
+
+    // 2. Heavy stone foundation plinth (y = -0.15 .. 1.35 m) with corner quoins & snow skirts
+    m.block(g, stone[1], [cx, fy * 0.5 - 0.08, cz], [w + 0.22, fy + 0.16, d + 0.22], undefined, true, 'stone');
+    for (let q = 0; q < 4; q++) {
+      const qy = 0.18 + q * 0.34;
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        m.block(g, stone[(q + 1) % 5], [cx + sx * (w * 0.5 + 0.08), qy, cz + sz * (d * 0.5 + 0.08)],
+          [0.36, 0.28, 0.36], undefined, true, 'stone');
+      }
+    }
+    // Snowdrifts nestled flush against plinth walls
+    m.block(g, snow, [b.minX - 0.34, 0.14, cz], [0.72, 0.32, d + 0.5], undefined, true, 'snow');
+    m.block(g, snow, [b.maxX + 0.34, 0.14, cz], [0.72, 0.32, d + 0.5], undefined, true, 'snow');
+    m.block(g, snow, [12.8, 0.14, b.maxZ + 0.32], [2.7, 0.32, 0.68], undefined, true, 'snow');
+    m.block(g, snow, [19.0, 0.14, b.maxZ + 0.32], [3.0, 0.32, 0.68], undefined, true, 'snow');
+
+    // 3. Upper timber & warm stucco walls (y = 1.35 .. 4.65 m) with open doorway & transparent windows
+    const wallY = fy + wallH * 0.5;
+    const plasterCol = 0xe4c7a0;
+    // Back wall (solid)
+    m.block(g, plasterCol, [cx, wallY, b.minZ], [w, wallH, 0.24], undefined, false, 'plaster');
+    // Right wall (solid + window frame)
+    m.block(g, plasterCol, [b.maxX, wallY, cz], [0.24, wallH, d], undefined, false, 'plaster');
+    // Left wall (facing square — two warm glowing windows with transparent panes!)
+    m.block(g, wood, [b.minX, fy + 0.52, cz], [0.24, 1.04, d], undefined, false, 'wood');
+    m.block(g, plasterCol, [b.minX, fy + wallH - 0.5, cz], [0.24, 1.0, d], undefined, false, 'plaster');
+    for (const [za, zb] of [[b.minZ, -51.6], [-50.2, -48.6], [-47.2, b.maxZ]] as const) {
+      m.block(g, plasterCol, [b.minX, fy + 1.67, (za + zb) * 0.5], [0.24, 1.26, zb - za], undefined, false, 'plaster');
+    }
+    for (const wz of [-50.9, -47.9]) {
+      this.savoyardWindow(g, b.minX - 0.02, fy + 1.67, wz, 1.4, 1.26, true);
+    }
+    // Front wall around open arched doorway (x = 14.7 .. 16.9)
+    m.block(g, plasterCol, [12.1, wallY, b.maxZ], [1.2, wallH, 0.24], undefined, false, 'plaster'); // x: 11.5..12.7
+    m.block(g, plasterCol, [14.3, wallY, b.maxZ], [0.8, wallH, 0.24], undefined, false, 'plaster'); // x: 13.9..14.7
+    m.block(g, plasterCol, [13.3, fy + 0.52, b.maxZ], [1.2, 1.04, 0.24], undefined, false, 'plaster');
+    m.block(g, plasterCol, [13.3, fy + wallH - 0.5, b.maxZ], [1.2, 1.0, 0.24], undefined, false, 'plaster');
+    this.savoyardWindow(g, 13.3, fy + 1.67, b.maxZ + 0.02, 1.2, 1.26, false);
+
+    m.block(g, plasterCol, [17.45, wallY, b.maxZ], [1.1, wallH, 0.24], undefined, false, 'plaster'); // x: 16.9..18.0
+    m.block(g, plasterCol, [19.9, wallY, b.maxZ], [1.2, wallH, 0.24], undefined, false, 'plaster'); // x: 19.3..20.5
+    m.block(g, plasterCol, [18.65, fy + 0.52, b.maxZ], [1.3, 1.04, 0.24], undefined, false, 'plaster');
+    m.block(g, plasterCol, [18.65, fy + wallH - 0.5, b.maxZ], [1.3, 1.0, 0.24], undefined, false, 'plaster');
+    this.savoyardWindow(g, 18.65, fy + 1.67, b.maxZ + 0.02, 1.3, 1.26, false);
+
+    // Transom wall above open front doorway
+    m.block(g, plasterCol, [doorX, fy + doorH + (wallH - doorH) * 0.5, b.maxZ], [doorW, wallH - doorH, 0.24], undefined, false, 'plaster');
+
+    // Half-timbered dark oak exterior corner posts & horizontal belt beam
+    for (const px of [b.minX, b.maxX]) {
+      for (const pz of [b.minZ, b.maxZ]) {
+        m.block(g, dark, [px, wallY, pz], [0.32, wallH + 0.1, 0.32], undefined, true, 'wood');
+      }
+      m.block(g, dark, [px, fy + 0.08, cz], [0.28, 0.20, d + 0.2], undefined, false, 'wood');
+      m.block(g, dark, [px, fy + wallH - 0.06, cz], [0.28, 0.20, d + 0.2], undefined, false, 'wood');
+    }
+    m.block(g, dark, [cx, fy + 0.08, b.maxZ], [w + 0.2, 0.20, 0.28], undefined, false, 'wood');
+    m.block(g, dark, [cx, fy + wallH - 0.06, b.maxZ], [w + 0.2, 0.20, 0.28], undefined, false, 'wood');
+
+    // Carved stone doorframe + open oak door leaf with brass handle & festive wreath
+    for (const s of [-1, 1]) {
+      m.block(g, stone[2], [doorX + s * (doorW * 0.5 + 0.14), fy + doorH * 0.5, b.maxZ + 0.04], [0.28, doorH, 0.34], undefined, true, 'stone');
+    }
+    m.block(g, dark, [doorX, fy + doorH + 0.12, b.maxZ + 0.05], [doorW + 0.62, 0.26, 0.36], undefined, true, 'wood');
+    this.wreath(g, doorX, fy + doorH + 0.36, b.maxZ + 0.22);
+    const doorPivot = group(g, 'SavoyardOpenDoor', doorX - doorW * 0.5 + 0.05, fy, b.maxZ + 0.02, -1.15);
+    m.block(doorPivot, wood, [0.54, doorH * 0.48, 0], [1.08, doorH * 0.94, 0.10], undefined, true, 'wood');
+    m.block(doorPivot, dark, [0.54, doorH * 0.72, 0.06], [0.92, 0.10, 0.02], undefined, false, 'wood');
+    m.block(doorPivot, dark, [0.54, doorH * 0.24, 0.06], [0.92, 0.10, 0.02], undefined, false, 'wood');
+    m.ball(doorPivot, gold, [0.94, doorH * 0.42, 0.09], [0.055, 0.055, 0.055], undefined, 'metal');
+
+    // 4. Pitched Alpine gable roof with thick overhanging snow blanket, festoon & icicles
+    const roofEaveY = fy + wallH;
+    const roofPeakY = roofEaveY + ridgeH;
+    const roofShape = new THREE.Shape();
+    roofShape.moveTo(-w * 0.5 - 0.85, 0);
+    roofShape.lineTo(0, ridgeH);
+    roofShape.lineTo(w * 0.5 + 0.85, 0);
+    roofShape.lineTo(w * 0.5 + 0.85, -0.22);
+    roofShape.lineTo(0, ridgeH - 0.24);
+    roofShape.lineTo(-w * 0.5 - 0.85, -0.22);
+    roofShape.closePath();
+    const gableShape = new THREE.Shape();
+    gableShape.moveTo(-w * 0.5, 0);
+    gableShape.lineTo(0, ridgeH - 0.12);
+    gableShape.lineTo(w * 0.5, 0);
+    gableShape.closePath();
+    const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 0.24, bevelEnabled: false });
+    m.custom(g, gableGeo, wood, [cx, roofEaveY, b.minZ - 0.12], undefined, 'wood');
+    m.custom(g, gableGeo.clone(), wood, [cx, roofEaveY, b.maxZ - 0.12], undefined, 'wood');
+
+    const roofGeo = new THREE.ExtrudeGeometry(roofShape, { depth: d + 1.5, bevelSegments: 1, bevelSize: 0.02, bevelThickness: 0.02 });
+    m.custom(g, roofGeo, 0x3b4858, [cx, roofEaveY, b.minZ - 0.75], undefined, 'solid');
+    const snowRoofGeo = new THREE.ExtrudeGeometry(roofShape, { depth: d + 1.62, bevelSegments: 2, bevelSize: 0.08, bevelThickness: 0.08 });
+    m.custom(g, snowRoofGeo, snow, [cx, roofEaveY + 0.26, b.minZ - 0.81], undefined, 'snow');
+
+    // Eaves garlands & downward translucent icicles along front & square-facing left eaves
+    this.festoon(g, [b.minX - 0.7, roofEaveY - 0.08, b.maxZ + 0.65], [b.maxX + 0.7, roofEaveY - 0.08, b.maxZ + 0.65], 0.22, 0.36, true);
+    this.festoon(g, [b.minX - 0.7, roofEaveY - 0.08, b.minZ - 0.6], [b.minX - 0.7, roofEaveY - 0.08, b.maxZ + 0.65], 0.18, 0.42, true);
+    for (let ix = 0; ix < 11; ix++) {
+      const px = b.minX - 0.2 + ix * 0.94;
+      const len = 0.24 + (ix % 3) * 0.11;
+      m.post(g, 0xdcf0ff, [px, roofEaveY - 0.18 - len * 0.5, b.maxZ + 0.72], 0.028, len, 0.08, [Math.PI, 0, 0], 'ice');
+    }
+    this.chimney(g, cx + 0.2, roofPeakY - 0.4, -52.8, 0.95);
+
+    // 5. Raised covered entry porch (x = 14.1..17.5, z = -46.0..-44.2, floor y = 1.35 m)
+    const porchW = SAVOYARD_PORCH.maxX - SAVOYARD_PORCH.minX;
+    const porchD = SAVOYARD_PORCH.maxZ - SAVOYARD_PORCH.minZ;
+    const porchCX = (SAVOYARD_PORCH.minX + SAVOYARD_PORCH.maxX) * 0.5;
+    const porchCZ = (SAVOYARD_PORCH.minZ + SAVOYARD_PORCH.maxZ) * 0.5;
+    // Stone piers & oak deck
+    m.block(g, stone[2], [SAVOYARD_PORCH.minX + 0.28, fy * 0.5, SAVOYARD_PORCH.maxZ - 0.28], [0.56, fy, 0.56], undefined, true, 'stone');
+    m.block(g, stone[2], [SAVOYARD_PORCH.maxX - 0.28, fy * 0.5, SAVOYARD_PORCH.maxZ - 0.28], [0.56, fy, 0.56], undefined, true, 'stone');
+    m.block(g, stone[0], [porchCX, fy * 0.48, porchCZ - 0.15], [porchW - 0.2, fy - 0.08, porchD - 0.2], undefined, true, 'stone');
+    m.block(g, oak, [porchCX, fy - 0.07, porchCZ], [porchW + 0.16, 0.14, porchD + 0.16], undefined, true, 'wood');
+    // Carved timber porch posts, porch roof & hanging brass lantern
+    for (const px of [SAVOYARD_PORCH.minX + 0.18, SAVOYARD_PORCH.maxX - 0.18]) {
+      m.post(g, dark, [px, fy + 1.42, SAVOYARD_PORCH.maxZ - 0.18], 0.12, 2.84, 0.92, undefined, 'wood');
+      m.rod(g, dark, [px, fy + 2.25, SAVOYARD_PORCH.maxZ - 0.18], [px, fy + 2.75, porchCZ], 0.075, 1, 'wood');
+    }
+    // Porch side railings
+    for (const rx of [SAVOYARD_PORCH.minX + 0.16, SAVOYARD_PORCH.maxX - 0.16]) {
+      m.block(g, dark, [rx, fy + 0.88, porchCZ], [0.10, 0.09, porchD - 0.1], undefined, true, 'wood');
+      m.block(g, snow, [rx, fy + 0.95, porchCZ], [0.12, 0.05, porchD - 0.2], undefined, true, 'snow');
+      for (let bi = 0; bi < 4; bi++) {
+        m.post(g, wood, [rx, fy + 0.44, SAVOYARD_PORCH.minZ + 0.35 + bi * 0.38], 0.04, 0.88, 1, undefined, 'wood');
+      }
+    }
+    // Small gabled porch canopy covered in snow
+    const pRoofShape = new THREE.Shape();
+    pRoofShape.moveTo(-porchW * 0.5 - 0.45, 0);
+    pRoofShape.lineTo(0, 0.92);
+    pRoofShape.lineTo(porchW * 0.5 + 0.45, 0);
+    pRoofShape.lineTo(porchW * 0.5 + 0.45, -0.14);
+    pRoofShape.lineTo(0, 0.78);
+    pRoofShape.lineTo(-porchW * 0.5 - 0.45, -0.14);
+    pRoofShape.closePath();
+    m.custom(g, new THREE.ExtrudeGeometry(pRoofShape, { depth: porchD + 0.65, bevelEnabled: false }), 0x3b4858,
+      [porchCX, fy + 2.84, b.maxZ - 0.1], undefined, 'solid');
+    m.custom(g, new THREE.ExtrudeGeometry(pRoofShape, { depth: porchD + 0.72, bevelSegments: 1, bevelSize: 0.05, bevelThickness: 0.05 }), snow,
+      [porchCX, fy + 3.00, b.maxZ - 0.14], undefined, 'snow');
+    this.lantern(g, porchCX, fy + 3.06, SAVOYARD_PORCH.maxZ - 0.30, 0.68);
+    m.post(g, iron, [porchCX, fy + 3.49, SAVOYARD_PORCH.maxZ - 0.30], 0.02, 0.38);
+    this.pools.push({ x: porchCX, y: fy + 0.04, z: porchCZ, radius: 2.5 });
+
+    // 6. Grand carved oak & stone exterior staircase (9 wide steps: y = 0 -> 1.35 m, z = -41.2 -> -44.2)
+    const steps = 9;
+    const stairW = SAVOYARD_STAIRS.maxX - SAVOYARD_STAIRS.minX;
+    const stairCX = (SAVOYARD_STAIRS.minX + SAVOYARD_STAIRS.maxX) * 0.5;
+    const totalRun = SAVOYARD_STAIRS.bottomZ - SAVOYARD_STAIRS.topZ; // 3.0 m
+    const stepRise = fy / steps; // 0.15 m
+    const stepRun = totalRun / steps; // 0.333 m
+    for (let i = 0; i < steps; i++) {
+      const topY = (i + 1) * stepRise;
+      const sz = SAVOYARD_STAIRS.bottomZ - (i + 0.5) * stepRun;
+      // Solid stone riser block seated down into cobbles (zero floating underside!)
+      m.block(g, stone[i % 2 === 0 ? 1 : 2], [stairCX, topY * 0.5 - 0.02, sz], [stairW, topY + 0.04, stepRun + 0.02], undefined, true, 'stone');
+      // Warm overhanging oak tread plank
+      m.block(g, oak, [stairCX, topY - 0.028, sz + 0.02], [stairW + 0.08, 0.056, stepRun + 0.06], undefined, true, 'wood');
+    }
+    // Carved timber stair newel posts with glowing brass globe lanterns + sloped handrails & balusters
+    for (const s of [-1, 1]) {
+      const rx = stairCX + s * (stairW * 0.5 + 0.04);
+      // Bottom newel post seated in stone plinth
+      m.block(g, stone[2], [rx, 0.18, SAVOYARD_STAIRS.bottomZ], [0.34, 0.36, 0.34], undefined, true, 'stone');
+      m.post(g, dark, [rx, 0.72, SAVOYARD_STAIRS.bottomZ], 0.11, 1.08, 0.94, undefined, 'wood');
+      m.ball(g, 0xffdb87, [rx, 1.38, SAVOYARD_STAIRS.bottomZ], [0.13, 0.14, 0.13], undefined, 'lit');
+      m.ring(g, gold, [rx, 1.24, SAVOYARD_STAIRS.bottomZ], 0.11, 0.022, horizontal, 'metal');
+      // Top newel post meeting porch railing
+      m.post(g, dark, [rx, fy + 0.52, SAVOYARD_STAIRS.topZ], 0.11, 1.04, 0.94, undefined, 'wood');
+      m.ball(g, 0xffdb87, [rx, fy + 1.16, SAVOYARD_STAIRS.topZ], [0.13, 0.14, 0.13], undefined, 'lit');
+      // Sloped handrail & balusters
+      m.rod(g, dark, [rx, 1.02, SAVOYARD_STAIRS.bottomZ], [rx, fy + 0.92, SAVOYARD_STAIRS.topZ], 0.062, 1, 'wood');
+      m.rod(g, snow, [rx, 1.09, SAVOYARD_STAIRS.bottomZ - 0.1], [rx, fy + 0.99, SAVOYARD_STAIRS.topZ + 0.1], 0.044, 1, 'snow');
+      for (let bi = 1; bi < 8; bi++) {
+        const u = bi / 8;
+        const bz = SAVOYARD_STAIRS.bottomZ - u * totalRun;
+        const baseY = u * fy;
+        const topY = 1.02 + u * (fy + 0.92 - 1.02);
+        m.post(g, wood, [rx, (baseY + topY) * 0.5, bz], 0.036, topY - baseY, 1, undefined, 'wood');
+      }
+    }
+    this.pools.push({ x: stairCX, y: 0.08, z: SAVOYARD_STAIRS.bottomZ + 0.4, radius: 2.8 });
+
+    // 7. Complete Cozy Interior (SavoyardInterior, floorY = 1.35 m)
+    // Oak plank floor, solid dark-timber ceiling slab & beams with perimeter pine garlands
+    m.block(inside, oak, [cx, fy - 0.06, cz], [w - 0.06, 0.12, d - 0.06], undefined, false, 'wood');
+    m.block(inside, dark, [cx, fy + wallH + 0.06, cz], [w + 0.24, 0.18, d + 0.24], undefined, false, 'wood');
+    for (let i = -2; i <= 2; i++) {
+      const bx = cx + i * 1.85;
+      m.block(inside, dark, [bx, fy + wallH - 0.12, cz], [0.22, 0.24, d - 0.2], undefined, false, 'wood');
+    }
+    this.festoon(inside, [b.minX + 0.42, fy + wallH - 0.26, b.minZ + 0.45], [b.minX + 0.42, fy + wallH - 0.26, b.maxZ - 0.45], 0.18, 0.55, true);
+    this.festoon(inside, [b.maxX - 0.42, fy + wallH - 0.26, b.minZ + 0.45], [b.maxX - 0.42, fy + wallH - 0.26, b.maxZ - 0.45], 0.18, 0.55, true);
+    // Warm wrought-iron & amber glass chandelier
+    m.post(inside, iron, [cx, fy + wallH - 0.35, cz + 0.2], 0.025, 0.72);
+    m.ring(inside, iron, [cx, fy + wallH - 0.75, cz + 0.2], 0.62, 0.036, horizontal, 'metal');
+    for (let ci = 0; ci < 6; ci++) {
+      const a = ci * TAU / 6;
+      const lx = cx + Math.cos(a) * 0.62;
+      const lz = cz + 0.2 + Math.sin(a) * 0.62;
+      m.post(inside, cream, [lx, fy + wallH - 0.62, lz], 0.035, 0.18);
+      m.bulb(inside, [lx, fy + wallH - 0.49, lz], 0.055, 0xffe096);
+    }
+
+    // Traditional Savoyard stone baking oven & animated flame (back wall center)
+    const ovenZ = -53.25;
+    m.block(inside, stone[1], [cx, fy + 1.05, ovenZ], [2.35, 2.1, 1.1], undefined, true, 'stone');
+    m.block(inside, stone[2], [cx, fy + 2.65, ovenZ - 0.12], [1.45, 1.25, 0.85], undefined, true, 'stone');
+    m.block(inside, dark, [cx, fy + 0.62, ovenZ + 0.54], [1.12, 0.86, 0.12], undefined, false, 'solid');
+    m.ring(inside, stone[0], [cx, fy + 0.68, ovenZ + 0.55], 0.56, 0.11, [0, 0, 0], 'stone');
+    // Animated flame shader inside oven
+    const fireMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: this.fireTime },
+      vertexShader: 'varying vec2 v;void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+      fragmentShader: `uniform float uTime;varying vec2 v;void main(){
+        float n=sin(v.x*11.+uTime*6.2)*sin(v.y*8.-uTime*7.5);
+        float a=clamp(1.-length((v-vec2(.5,.28))*vec2(2.3,1.55))+.19*n,0.,1.);
+        if(a<.1)discard;
+        gl_FragColor=vec4(mix(vec3(1.,.24,.03),vec3(1.,.91,.24),a*a),a*.94);
+      }`,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+    });
+    const flame = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.72), fireMat);
+    flame.position.set(cx, fy + 0.62, ovenZ + 0.62);
+    inside.add(flame);
+    // Birch firewood stacked beside oven + copper pots on mantel
+    for (let li = 0; li < 4; li++) {
+      m.post(inside, wood, [cx - 0.92 + (li % 2) * 0.22, fy + 0.14 + Math.floor(li / 2) * 0.16, ovenZ + 0.62], 0.09, 0.44, 1, [0, 0, halfPi], 'wood');
+    }
+    m.block(inside, wood, [cx, fy + 2.12, ovenZ + 0.1], [2.62, 0.12, 1.24], undefined, true, 'wood');
+    m.post(inside, 0xc8743c, [cx - 0.75, fy + 2.34, ovenZ + 0.3], 0.16, 0.30, 0.85, undefined, 'metal');
+    m.post(inside, gold, [cx + 0.72, fy + 2.32, ovenZ + 0.3], 0.12, 0.26, 0.9, undefined, 'metal');
+    this.pools.push({ x: cx, y: fy + 0.05, z: ovenZ + 1.5, radius: 3.1 });
+
+    // Short-range desktop PointLight (omitted on mobileLite to honor Android thermal budget!)
+    if (!this.assets.mobileLite) {
+      const light = new THREE.PointLight(0xffa44c, 15.5, 13, 1.65);
+      light.position.set(cx, fy + 2.45, -49.8);
+      light.castShadow = false;
+      inside.add(light);
+      this.lights.push(light);
+    }
+
+    // Oak bakery counter & showcase shelves (left wall) + waving Alpine Baker Elf!
+    const ctrX = 12.6;
+    m.block(inside, wood, [ctrX, fy + 0.52, -50.0], [1.05, 1.04, 4.1], undefined, true, 'wood');
+    m.block(inside, oak, [ctrX, fy + 1.06, -50.0], [1.22, 0.09, 4.26], undefined, true, 'wood');
+    // Pretzels, frosted cake & copper cocoa samovar on counter
+    for (let pi = 0; pi < 3; pi++) {
+      this.pretzel(inside, ctrX + 0.15, fy + 1.26, -51.4 + pi * 0.65, 0.72);
+    }
+    m.post(inside, cream, [ctrX + 0.12, fy + 1.24, -49.4], 0.24, 0.28, 1, undefined, 'solid');
+    m.post(inside, red, [ctrX + 0.12, fy + 1.38, -49.4], 0.20, 0.06, 1, undefined, 'solid');
+    m.post(inside, gold, [ctrX + 0.08, fy + 1.42, -48.5], 0.20, 0.62, 0.78, undefined, 'metal');
+    mug(m, inside, ctrX + 0.34, fy + 1.11, -48.15);
+    mug(m, inside, ctrX + 0.34, fy + 1.11, -48.85);
+    // Back shelf on left wall with jars
+    m.block(inside, dark, [b.minX + 0.32, fy + 1.75, -50.0], [0.28, 0.08, 3.6], undefined, false, 'wood');
+    for (let ji = 0; ji < 6; ji++) {
+      m.post(inside, [pine, red, gold, 0xc8743c][ji % 4], [b.minX + 0.32, fy + 1.94, -51.5 + ji * 0.6], 0.09, 0.28, 0.88, undefined, 'solid');
+    }
+    this.guests.push(new VillageGuest(m, inside, 'Baker', [12.0, fy, -49.8], halfPi, pine, red, false));
+    this.sparkCloud(inside, 14.5, fy + 1.2, -50.0);
+
+    // Cozy Cocoa & Tea Lounge Nook (right side)
+    m.block(inside, 0x8e2e36, [18.4, fy + 0.02, -49.6], [3.1, 0.04, 4.9], undefined, false, 'solid');
+    m.block(inside, gold, [18.4, fy + 0.025, -49.6], [2.7, 0.04, 4.5], undefined, false, 'solid');
+    m.block(inside, 0x8e2e36, [18.4, fy + 0.03, -49.6], [2.35, 0.04, 4.15], undefined, false, 'solid');
+    for (const tz of [-51.0, -48.2]) {
+      m.post(inside, dark, [18.5, fy + 0.38, tz], 0.14, 0.76, 1.3, undefined, 'wood');
+      m.post(inside, oak, [18.5, fy + 0.78, tz], 0.68, 0.08, 1, undefined, 'wood');
+      mug(m, inside, 18.28, fy + 0.82, tz - 0.14);
+      mug(m, inside, 18.72, fy + 0.82, tz + 0.14);
+      m.post(inside, cream, [18.5, fy + 0.90, tz], 0.045, 0.18);
+      m.bulb(inside, [18.5, fy + 1.02, tz], 0.04, 0xffdc80);
+      // 2 wooden stools per table
+      for (const sz of [-0.92, 0.92]) {
+        m.post(inside, dark, [18.5, fy + 0.24, tz + sz], 0.10, 0.48, 1.1, undefined, 'wood');
+        m.post(inside, oak, [18.5, fy + 0.48, tz + sz], 0.24, 0.07, 1, undefined, 'wood');
+      }
+    }
+    // Framed winter alpine painting on right wall + decorated mini Christmas tree in back-right corner
+    m.block(inside, dark, [b.maxX - 0.18, fy + 1.95, -51.4], [0.08, 1.15, 1.75], undefined, true, 'wood');
+    m.block(inside, gold, [b.maxX - 0.21, fy + 1.95, -51.4], [0.05, 1.01, 1.59], undefined, false, 'metal');
+    if (typeof document !== 'undefined') {
+      const cv = document.createElement('canvas');
+      cv.width = 256;
+      cv.height = 160;
+      const ctx2 = cv.getContext('2d')!;
+      const sky = ctx2.createLinearGradient(0, 0, 0, 120);
+      sky.addColorStop(0, '#162848');
+      sky.addColorStop(0.55, '#3b6496');
+      sky.addColorStop(1, '#e8b98a');
+      ctx2.fillStyle = sky;
+      ctx2.fillRect(0, 0, 256, 160);
+      ctx2.fillStyle = '#fff3cf';
+      ctx2.beginPath(); ctx2.arc(204, 34, 15, 0, TAU); ctx2.fill();
+      // Distant alpine peaks + lit snow faces
+      ctx2.fillStyle = '#2d4666';
+      ctx2.beginPath(); ctx2.moveTo(0, 118); ctx2.lineTo(54, 48); ctx2.lineTo(108, 118); ctx2.closePath(); ctx2.fill();
+      ctx2.beginPath(); ctx2.moveTo(74, 118); ctx2.lineTo(148, 30); ctx2.lineTo(222, 118); ctx2.closePath(); ctx2.fill();
+      ctx2.fillStyle = '#e7f0fa';
+      ctx2.beginPath(); ctx2.moveTo(54, 48); ctx2.lineTo(80, 82); ctx2.lineTo(62, 78); ctx2.lineTo(49, 86); ctx2.closePath(); ctx2.fill();
+      ctx2.beginPath(); ctx2.moveTo(148, 30); ctx2.lineTo(186, 76); ctx2.lineTo(156, 68); ctx2.lineTo(138, 78); ctx2.closePath(); ctx2.fill();
+      // Foreground snow meadow & glowing chalet silhouette
+      ctx2.fillStyle = '#d9e7f5';
+      ctx2.beginPath(); ctx2.moveTo(0, 118); ctx2.quadraticCurveTo(128, 98, 256, 116); ctx2.lineTo(256, 160); ctx2.lineTo(0, 160); ctx2.closePath(); ctx2.fill();
+      ctx2.fillStyle = '#432b1c'; ctx2.fillRect(108, 98, 30, 22);
+      ctx2.fillStyle = '#283644'; ctx2.beginPath(); ctx2.moveTo(102, 100); ctx2.lineTo(123, 84); ctx2.lineTo(144, 100); ctx2.closePath(); ctx2.fill();
+      ctx2.fillStyle = '#ffd27a'; ctx2.fillRect(114, 105, 7, 7); ctx2.fillRect(126, 105, 7, 7);
+      // Dark spruce silhouettes along left & right edges
+      for (const [tx, th] of [[24, 52], [44, 40], [202, 46], [226, 60]] as const) {
+        ctx2.fillStyle = '#193529';
+        for (let k = 0; k < 3; k++) {
+          const w2 = 16 - k * 3;
+          const y2 = 128 - k * th * 0.28;
+          ctx2.beginPath(); ctx2.moveTo(tx - w2, y2); ctx2.lineTo(tx, y2 - th * 0.44); ctx2.lineTo(tx + w2, y2); ctx2.closePath(); ctx2.fill();
+        }
+      }
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      this.localTextures.push(tex);
+      const art = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.48, 0.92),
+        new THREE.MeshBasicMaterial({ map: tex, toneMapped: true }),
+      );
+      art.position.set(b.maxX - 0.24, fy + 1.95, -51.4);
+      art.rotation.y = -halfPi;
+      inside.add(art);
+    } else {
+      m.block(inside, 0x3b6ea5, [b.maxX - 0.22, fy + 1.95, -51.4], [0.04, 0.95, 1.52], undefined, false, 'solid');
+    }
+    m.post(inside, 0x164a30, [19.55, fy + 0.72, -52.95], 0.62, 1.1, 0.15, undefined, 'solid');
+    m.post(inside, 0x1f5c3d, [19.55, fy + 1.38, -52.95], 0.46, 0.92, 0.12, undefined, 'solid');
+    m.post(inside, 0x266e48, [19.55, fy + 1.92, -52.95], 0.30, 0.72, 0.05, undefined, 'solid');
+    for (let bi = 0; bi < 10; bi++) {
+      const a = bi * 2.15;
+      const tier = bi < 5 ? 0 : bi < 8 ? 1 : 2;
+      const ty = fy + 0.68 + tier * 0.56 + (bi % 2) * 0.14;
+      const tr = (tier === 0 ? 0.46 : tier === 1 ? 0.32 : 0.19);
+      const bx = 19.55 + Math.cos(a) * tr;
+      const bz = -52.95 + Math.sin(a) * tr;
+      if (bi % 2 === 0) {
+        m.ball(inside, [red, gold, 0x2a66b8][bi % 3], [bx, ty, bz], [0.055, 0.055, 0.055], undefined, 'metal');
+      } else {
+        m.bulb(inside, [bx, ty, bz], 0.032, 0xffe49c);
+      }
+    }
+    m.ball(inside, gold, [19.55, fy + 2.34, -52.95], [0.09, 0.09, 0.09], undefined, 'lit');
+    m.block(inside, red, [19.1, fy + 0.18, -52.6], [0.36, 0.36, 0.36], undefined, true, 'solid');
+    m.block(inside, gold, [19.55, fy + 0.16, -52.3], [0.32, 0.32, 0.32], undefined, true, 'solid');
+  }
+
+  private savoyardWindow(g: THREE.Group, x: number, y: number, z: number, width: number, height: number, faceX: boolean): void {
+    const m = this.m;
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0xffdfad,
+      roughness: 0.14,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), glassMat);
+    pane.position.set(x, y, z);
+    if (faceX) pane.rotation.y = halfPi;
+    g.add(pane);
+    const frameW = 0.09;
+    if (faceX) {
+      m.block(g, dark, [x, y + height * 0.5, z], [0.16, frameW, width + 0.18], undefined, false, 'wood');
+      m.block(g, dark, [x, y - height * 0.5 - 0.04, z], [0.24, 0.12, width + 0.28], undefined, true, 'wood');
+      m.ball(g, snow, [x - 0.06, y - height * 0.5 + 0.04, z], [0.10, 0.06, width * 0.48], undefined, 'snow');
+      for (const s of [-1, 1]) m.block(g, dark, [x, y, z + s * width * 0.5], [0.16, height, frameW], undefined, false, 'wood');
+      m.block(g, iron, [x, y, z], [0.05, height, 0.04], undefined, false, 'metal');
+      m.block(g, iron, [x, y, z], [0.05, 0.04, width], undefined, false, 'metal');
+    } else {
+      m.block(g, dark, [x, y + height * 0.5, z], [width + 0.18, frameW, 0.16], undefined, false, 'wood');
+      m.block(g, dark, [x, y - height * 0.5 - 0.04, z], [width + 0.28, 0.12, 0.24], undefined, true, 'wood');
+      m.ball(g, snow, [x, y - height * 0.5 + 0.04, z + 0.06], [width * 0.48, 0.06, 0.10], undefined, 'snow');
+      for (const s of [-1, 1]) m.block(g, dark, [x + s * width * 0.5, y, z], [frameW, height, 0.16], undefined, false, 'wood');
+      m.block(g, iron, [x, y, z], [0.04, height, 0.05], undefined, false, 'metal');
+      m.block(g, iron, [x, y, z], [width, 0.04, 0.05], undefined, false, 'metal');
+    }
+  }
+
   private cottage(x: number, z: number, c: number, chaletName = 'Chalet_Courchevel'): void {
     const m = this.m, yaw = Math.atan2(-x, z > -24 ? -19 - z : -42 - z);
     const g = group(this.group, 'HillsideCottage', x, 0, z, yaw);
@@ -1228,9 +1659,9 @@ export class HobbitonVillage {
           o.receiveShadow = true;
         }
       });
-      clone.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(clone);
-      if (!box.isEmpty()) clone.position.y -= box.min.y + 0.05;
+      // Authoring origin already sits at y=0 with deep hillside stone foundations extending below snow.
+      // Never shift by -box.min.y, which hoisted entire chalets +3.5 m into the air!
+      clone.position.y = -0.05;
       g.add(clone);
       this.stacks.push(g.localToWorld(v(-1.1, 6.2, -0.5)));
       const p = g.localToWorld(v(0, 0.08, 4.4));
@@ -1264,10 +1695,10 @@ export class HobbitonVillage {
     const chalets = this.assets.chaletsScene;
     if (!chalets) return;
     const placements: Array<{ x: number; z: number; yaw: number; scale: number; name: string }> = [
-      { x: -24.5, z: -28.5, yaw: 1.32, scale: 1.04, name: 'Chalet_Fachwerk' },
-      { x: 25.5, z: -26.0, yaw: -1.35, scale: 1.02, name: 'Chalet_Courchevel' },
-      { x: -15.5, z: -56.5, yaw: 0.42, scale: 1.14, name: 'Chalet_Savoyard' },
-      { x: 6.5, z: -58.0, yaw: -0.18, scale: 1.18, name: 'Chalet_Courchevel' },
+      { x: -29.5, z: -29.0, yaw: 1.32, scale: 0.96, name: 'Chalet_Fachwerk' },
+      { x: 29.0, z: -25.5, yaw: -1.35, scale: 0.98, name: 'Chalet_Courchevel' },
+      { x: -14.0, z: -59.5, yaw: 0.42, scale: 1.06, name: 'Chalet_Savoyard' },
+      { x: 2.5, z: -62.0, yaw: -0.12, scale: 1.06, name: 'Chalet_Courchevel' },
     ];
     for (const pl of placements) {
       const tpl = chalets.getObjectByName(pl.name) ?? chalets.getObjectByName('Chalet_Courchevel');
@@ -1282,9 +1713,7 @@ export class HobbitonVillage {
           o.receiveShadow = true;
         }
       });
-      clone.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(clone);
-      if (!box.isEmpty()) clone.position.y -= box.min.y + 0.08;
+      clone.position.y = -0.08;
       g.add(clone);
       this.stacks.push(g.localToWorld(v(-1.0, 6.8 * pl.scale, -0.4)));
       const p = g.localToWorld(v(0, 0.09, 4.6 * pl.scale));
@@ -1413,6 +1842,7 @@ export class HobbitonVillage {
 
   public triggerPubToast(): void { this.cheer = 4; }
   public triggerGrummWorkshopSpark(): void { this.workshop = 3; }
+  public triggerSavoyardTreat(): void { this.cocoa = 3.5; }
   public boostCarousel(): void { this.boost = 6; }
 
   public setAllInteriorsVisible(visible: boolean): void {
@@ -1425,6 +1855,7 @@ export class HobbitonVillage {
     const t = elapsedTime, step = Math.max(0, dt);
     this.cheer = Math.max(0, this.cheer - step);
     this.workshop = Math.max(0, this.workshop - step);
+    this.cocoa = Math.max(0, this.cocoa - step);
     this.boost = Math.max(0, this.boost - step);
     this.smoke.update(t);
     this.fireTime.value = t;
@@ -1438,13 +1869,15 @@ export class HobbitonVillage {
     });
     this.lights.forEach((light, i) => {
       light.intensity = 16.8 + 1.53 * Math.sin(t * 9.5 + i) + 1.08 * Math.cos(t * 14.26);
-      const room = i ? VILLAGE_ROOMS.grumm : VILLAGE_ROOMS.pub;
-      this.interiors[i].visible = !playerPos || containsXZ(room, playerPos.x, playerPos.z, 15);
+      const room = i === 0 ? VILLAGE_ROOMS.pub : i === 1 ? VILLAGE_ROOMS.grumm : VILLAGE_ROOMS.savoyard;
+      if (this.interiors[i]) {
+        this.interiors[i].visible = !playerPos || containsXZ(room, playerPos.x, playerPos.z, 18);
+      }
     });
     const cheer = Math.min(1, this.cheer * 3, (4 - this.cheer) * 4);
     this.guests.forEach((guest, i) => guest.update(t, i * 2.236, i < 8 ? cheer : 0));
     this.sparks.forEach((cloud, i) => {
-      const left = i ? this.workshop : this.cheer;
+      const left = i === 0 ? this.cheer : i === 1 ? this.workshop : this.cocoa;
       cloud.visible = left > 0;
       if (!cloud.visible) return;
       for (let k = 0; k < cloud.count; k++) {

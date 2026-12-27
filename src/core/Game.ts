@@ -631,6 +631,30 @@ export class Game {
         this.rudolf.setTransform(this.walkPos, this.walkYaw);
         this.chaletWorld.setZoneVisibility(false, this.walkPos);
         lock = { pos: new THREE.Vector3(-4.8, 2.1, -21.5), lookAt: new THREE.Vector3(-12.5, 2.0, -29.0), fov: 46 };
+      } else if (camParam === 'savoyard_outside') {
+        this.walkPos.set(14.8, 0, -39.4);
+        this.walkYaw = Math.PI * 0.96;
+        this.rudolf.setTransform(this.walkPos, this.walkYaw);
+        this.chaletWorld.setZoneVisibility(false, this.walkPos);
+        lock = { pos: new THREE.Vector3(8.2, 2.6, -37.2), lookAt: new THREE.Vector3(16.0, 2.6, -47.5), fov: 56 };
+      } else if (camParam === 'savoyard_stairs') {
+        this.walkPos.set(15.8, 0.55, -42.4);
+        this.walkYaw = Math.PI;
+        this.rudolf.setTransform(this.walkPos, this.walkYaw);
+        this.chaletWorld.setZoneVisibility(false, this.walkPos);
+        lock = { pos: new THREE.Vector3(15.8, 2.3, -38.8), lookAt: new THREE.Vector3(15.8, 2.4, -47.5), fov: 54 };
+      } else if (camParam === 'savoyard_interior') {
+        this.walkPos.set(15.2, 1.35, -48.0);
+        this.walkYaw = Math.PI;
+        this.rudolf.setTransform(this.walkPos, this.walkYaw);
+        this.chaletWorld.setZoneVisibility(false, this.walkPos);
+        lock = { pos: new THREE.Vector3(15.9, 3.05, -46.4), lookAt: new THREE.Vector3(15.6, 2.3, -52.8), fov: 66 };
+      } else if (camParam === 'chalet_textures') {
+        this.walkPos.set(19.5, 0, -38.5);
+        this.walkYaw = -Math.PI * 0.6;
+        this.rudolf.setTransform(this.walkPos, this.walkYaw);
+        this.chaletWorld.setZoneVisibility(false, this.walkPos);
+        lock = { pos: new THREE.Vector3(17.5, 2.2, -37.0), lookAt: new THREE.Vector3(24.5, 2.2, -39.5), fov: 52 };
       } else if ((camParam === 'slope_day' || camParam === 'slope_night') && this.riderState) {
         const rp = this.riderState.position;
         this.riderState.speed = 0;
@@ -1698,6 +1722,10 @@ export class Game {
       this.chaletWorld.boostCarousel();
       this.audio.playGiftPickup(2, false);
       this.ui.showToast('Карусель закружилась быстрее!');
+    } else if (id === 'savoyard_cocoa') {
+      this.chaletWorld.triggerSavoyardTreat();
+      this.audio.playCocoaSip();
+      this.ui.showToast('Горячее какао и свежий савойский крендель — тепло и уютно!');
     } else if (id === 'chess') {
       this.audio.playUIClick();
       this.ui.setInteractionPrompt(null);

@@ -2030,9 +2030,9 @@ function hasDegenerateUVs(uv: THREE.BufferAttribute | THREE.InterleavedBufferAtt
 }
 
 /** Meshopt-quantized GLBs carry the original size in the mesh transform. */
-export function ensureModelUVs(mesh: THREE.Mesh, repeatsPerMeter: number): void {
+export function ensureModelUVs(mesh: THREE.Mesh, repeatsPerMeter: number, force = false): void {
   const size = mesh.geometry.attributes.position?.normalized ? Math.abs(mesh.scale.x) : 1;
-  ensureBoxUVs(mesh.geometry, repeatsPerMeter * size);
+  ensureBoxUVs(mesh.geometry, repeatsPerMeter * size, force);
 }
 
 /**
@@ -2408,7 +2408,8 @@ export function applyPBRTexturesToModel(
     if (!isFrondObject && resolvedUvScale !== null && obj.geometry instanceof THREE.BufferGeometry) {
       if (!processedGeometries.has(obj.geometry)) {
         processedGeometries.add(obj.geometry);
-        ensureModelUVs(obj, resolvedUvScale);
+        const forceBoxUV = context === 'chalets' || context === 'town' || context === 'tree';
+        ensureModelUVs(obj, resolvedUvScale, forceBoxUV);
       }
     }
   });
