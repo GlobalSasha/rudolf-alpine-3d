@@ -2718,20 +2718,21 @@ export class AlpineResortProps {
     // Build craggy multi-boulder jagged granite cluster geometry
     const rockGeo = this.trackGeo(this.createGraniteClusterGeo());
     const rockSnowGeo = this.trackGeo(this.createGraniteSnowCapGeo());
+    // Like the crags, the merged caps have separate vertices per triangle.
+    // Bake their face normals once so both batches can use regular PBR shaders.
+    rockSnowGeo.computeVertexNormals();
 
     const graniteMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x5c6470,
         roughness: 0.92,
         metalness: 0.06,
-        flatShading: true,
       }),
     );
     const snowCapMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xf0f6ff,
         roughness: 0.68,
-        flatShading: true,
       }),
     );
 

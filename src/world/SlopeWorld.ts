@@ -495,6 +495,7 @@ export class SlopeWorld {
   private fireworkOnPop?: () => void;
 
   private delivery?: DeliveryPlaza;
+  private deliveryLight?: { light: THREE.PointLight; intensity: number };
   private finishArch: THREE.Group | null = null;
   private mountainRange: AlpineMountainRange | null = null;
   private resortProps: AlpineResortProps | null = null;
@@ -3349,11 +3350,12 @@ export class SlopeWorld {
     }
 
     const rockGeo = this.trackGeo(new THREE.DodecahedronGeometry(1.0, 1));
+    // Non-indexed triangles retain hard edges with the regular lit shader.
+    rockGeo.computeVertexNormals();
     const rockMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x5c6470,
         roughness: 0.9,
-        flatShading: true,
       }),
     );
 
@@ -3460,6 +3462,14 @@ export class SlopeWorld {
       this.surface.sampleSurface(fx, fz + 10.5).height - fy);
     this.delivery.position.copy(this.finishArchOrigin);
     this.finishEffects.add(this.delivery);
+
+    // The tree is static. Keep its light in the scene when the plaza is culled
+    // so the warmup, ride and finish all use the same NUM_POINT_LIGHTS.
+    const star = this.delivery.getObjectByProperty('isPointLight', true);
+    if (star instanceof THREE.PointLight) {
+      this.group.attach(star);
+      this.deliveryLight = { light: star, intensity: star.intensity };
+    }
 
     const glbArch = propsRoot?.getObjectByName('FinishArch');
     if (glbArch) {
@@ -4752,6 +4762,9 @@ export class SlopeWorld {
 
     if (this.delivery) {
       this.delivery.visible = !riderPos || riderPos.z > this.track.length - 180;
+      if (this.deliveryLight) {
+        this.deliveryLight.light.intensity = this.delivery.visible ? this.deliveryLight.intensity : 0;
+      }
       this.delivery.update(dt);
     }
     this.updateTreeChunkLods(riderPos ? riderPos.z : this.lastTreeFocusZ);
@@ -5050,7 +5063,16 @@ export class SlopeWorld {
       for (const m of firstChunk.highMeshes) m.visible = true;
       for (const m of firstChunk.lodMeshes) m.visible = true;
     }
+    // r175 gathers lights with traverseVisible but compiles materials with
+    // traverse. Exclude the inactive hub only for the synchronous compile,
+    // preserving the original parents, child order and hidden slope LODs.
+    const scene = this.group.parent;
+    const roots = scene?.children;
+    if (scene && roots) {
+      scene.children = roots.filter(root => root.visible || root.name !== 'ChaletWorld');
+    }
     return () => {
+      if (scene && roots) scene.children = roots;
       restoreIce?.();
       restoreTown?.();
       if (this.penguinSquad) this.penguinSquad.group.visible = prevPenguins;
@@ -5156,6 +5178,7 @@ export class SlopeWorld {
     this.disposableTextures.length = 0;
     this.group.clear();
     this.delivery = undefined;
+    this.deliveryLight = undefined;
     this.finishArch = null;
   }
 }

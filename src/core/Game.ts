@@ -557,7 +557,7 @@ export class Game {
     // Pre-compile chalet, yard, and village shaders up front to avoid first-doorway hitches
     const restoreCompile = this.chaletWorld.prepareForCompile();
     try {
-      this.renderer.compile(this.scene, this.camera);
+      this.compileForActiveTarget();
     } finally {
       restoreCompile();
     }
@@ -1169,7 +1169,7 @@ export class Game {
       // Pre-compile all slope/town/ice shaders up front so zero mid-ride Metal/D3D11 hitches occur
       const restoreCompile = this.activeSlopeWorld.prepareForCompile();
       try {
-        this.renderer.compile(this.scene, this.camera);
+        this.compileForActiveTarget();
       } finally {
         restoreCompile();
       }
@@ -2605,6 +2605,18 @@ export class Game {
       this.setPaused(true);
     }
   };
+
+  private compileForActiveTarget(): void {
+    // Match RenderPass's linear buffer so prewarm doesn't compile a duplicate sRGB/tone-mapped shader set.
+    const target = this.postFX.isDirectRender() ? null : this.postFX.composer?.readBuffer;
+    const previousTarget = this.renderer.getRenderTarget();
+    try {
+      if (target) this.renderer.setRenderTarget(target);
+      this.renderer.compile(this.scene, this.camera);
+    } finally {
+      if (target) this.renderer.setRenderTarget(previousTarget);
+    }
+  }
 
   public dispose(): void {
     this.disposed = true;
