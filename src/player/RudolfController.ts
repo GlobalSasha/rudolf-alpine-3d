@@ -131,6 +131,8 @@ export class RudolfController {
   private equippedHat: HatId = 'classic';
   private readonly customHats = new Map<Exclude<HatId, 'classic'>, THREE.Group>();
   private animTime = 0;
+  private squashY = 1;
+  private squashVel = 0;
   private walkPhase = 0;
   private walkAmount = 0;
   private firewoodTimer = 0;
@@ -436,7 +438,52 @@ export class RudolfController {
     this.root.position.set(position.x, position.y, position.z);
     this.root.quaternion.setFromAxisAngle(this.worldUp, yaw);
     this.resetWalkPivot();
+    this.resetSquash();
     this.walkAmount = 0;
+  }
+
+  public resetSquash(): void {
+    this.squashY = 1;
+    this.squashVel = 0;
+    this.modelPivot.scale.setScalar(1);
+  }
+
+  public triggerSquash(targetScaleY: number): void {
+    if (!Number.isFinite(targetScaleY)) return;
+    const target = THREE.MathUtils.clamp(targetScaleY, 0.78, 1.24);
+    // A small pickup on the same frame must not erase a harder landing.
+    if (Math.abs(target - 1) < Math.abs(this.squashY - 1)) return;
+    this.squashY = target;
+    this.squashVel = (1 - target) * 4;
+    this.applySquash();
+  }
+
+  public getVisualScale(): { x: number; y: number; z: number } {
+    const { x, y, z } = this.modelPivot.scale;
+    return { x, y, z };
+  }
+
+  private updateSquash(dt: number): void {
+    if (this.squashY === 1 && this.squashVel === 0) return;
+    let remaining = Number.isFinite(dt) ? clamp(dt, 0, 0.05) : 0;
+    while (remaining > 0) {
+      const step = Math.min(remaining, 1 / 120);
+      this.squashVel += (190 * (1 - this.squashY) - 16 * this.squashVel) * step;
+      this.squashY += this.squashVel * step;
+      remaining -= step;
+    }
+    if (Math.abs(this.squashY - 1) < 0.0001 && Math.abs(this.squashVel) < 0.001) {
+      this.resetSquash();
+      return;
+    }
+    this.applySquash();
+  }
+
+  private applySquash(): void {
+    // The pivot's origin is at the soles. Keep the rider root and snow effects unscaled.
+    const sy = THREE.MathUtils.clamp(this.squashY, 0.78, 1.24);
+    const sXZ = 1 / Math.sqrt(sy);
+    this.modelPivot.scale.set(sXZ, sy, sXZ);
   }
 
   private resetWalkPivot(): void {
@@ -530,7 +577,14 @@ export class RudolfController {
 
   public getThrowHandWorldPosition(target: THREE.Vector3): THREE.Vector3 {
     this.root.updateMatrixWorld(true);
-    return this.heldSnowballMesh.getWorldPosition(target);
+    this.heldSnowballMesh.getWorldPosition(target);
+    // Keep the projectile's launch point independent of the cosmetic spring.
+    if (this.modelPivot.scale.y !== 1) {
+      this.modelPivot.worldToLocal(target);
+      target.applyQuaternion(this.modelPivot.quaternion).add(this.modelPivot.position);
+      this.root.localToWorld(target);
+    }
+    return target;
   }
 
   public getSnowballStage(): RudolfSnowballStage {
@@ -573,7 +627,8 @@ export class RudolfController {
    * Procedural animation for Chalet & Yard modes (idle, walk, sit on sofa, add firewood).
    */
   public updateChalet(dt: number, options: RudolfChaletUpdate): void {
-    const safeDt = clamp(dt, 0.001, 0.1);
+    this.updateSquash(dt);
+    const safeDt = Number.isFinite(dt) ? clamp(dt, 0.001, 0.1) : 0;
     this.modelPivot.visible = true;
     this.animTime += safeDt;
 
@@ -1288,6 +1343,7 @@ export class RudolfController {
    * Procedural skiing, snowboarding, airborne, wipeout, recover & finish animations.
    */
   public updateRiding(dt: number, state: RiderState, weather?: WeatherState): void {
+    this.updateSquash(dt);
     this.heldTangerineGroup.visible = false;
     this.rightSegmentMesh.visible = false;
     this.heldCocoaGroup.visible = false;
@@ -1295,7 +1351,7 @@ export class RudolfController {
     this.cocoaSipTimer = 0;
     this.wasEating = false;
     this.wasDrinkingCocoa = false;
-    const safeDt = clamp(dt, 0.001, 0.1);
+    const safeDt = Number.isFinite(dt) ? clamp(dt, 0.001, 0.1) : 0;
     this.animTime += safeDt;
 
     if (this.activeGear !== state.gear) {
@@ -1811,8 +1867,9 @@ export class RudolfController {
   }
 
   public updateFinish(dt: number, weather?: WeatherState, position?: Vec3, age = 0): void {
+    this.updateSquash(dt);
     if (position) this.root.position.set(position.x, position.y, position.z);
-    const safeDt = clamp(dt, 0.001, 0.1);
+    const safeDt = Number.isFinite(dt) ? clamp(dt, 0.001, 0.1) : 0;
     this.modelPivot.visible = true;
     this.animTime += safeDt;
     this.targetQuat.setFromAxisAngle(this.worldUp, 2.65 * THREE.MathUtils.smoothstep(age, 0.48, 1.24));

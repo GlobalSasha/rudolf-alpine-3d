@@ -84,6 +84,43 @@ export function giftNoteHz(step: number): number {
   return 523.25 * 2 ** (PENTATONIC[s % 5] / 12 + Math.floor(s / 5));
 }
 
+export type FootstepSurface = 'snow' | 'cobble' | 'wood' | 'stone';
+
+/** Every step is a filtered noise burst (the sole) over a short sine (the ground). */
+interface FootstepVoice {
+  noiseHz: readonly [number, number];
+  noiseQ: number;
+  noiseGain: number;
+  noiseS: number;
+  toneHz: readonly [number, number];
+  toneEndHz: number;
+  toneGain: number;
+  toneS: number;
+}
+
+const FOOTSTEPS: Record<FootstepSurface, FootstepVoice> = {
+  // Crunch over a soft low thump
+  snow: {
+    noiseHz: [1100, 1600], noiseQ: 0.9, noiseGain: 0.11, noiseS: 0.095,
+    toneHz: [104, 116], toneEndHz: 72, toneGain: 0.07, toneS: 0.08,
+  },
+  // Muted click
+  cobble: {
+    noiseHz: [650, 900], noiseQ: 1.6, noiseGain: 0.12, noiseS: 0.035,
+    toneHz: [190, 240], toneEndHz: 165, toneGain: 0.07, toneS: 0.055,
+  },
+  // Hollow plank with a faint knock
+  wood: {
+    noiseHz: [395, 445], noiseQ: 2.6, noiseGain: 0.09, noiseS: 0.028,
+    toneHz: [125, 155], toneEndHz: 82, toneGain: 0.13, toneS: 0.08,
+  },
+  // Hard slap with a tight ping
+  stone: {
+    noiseHz: [850, 1200], noiseQ: 1.4, noiseGain: 0.12, noiseS: 0.03,
+    toneHz: [272, 290], toneEndHz: 268, toneGain: 0.05, toneS: 0.05,
+  },
+};
+
 /** Noise bands under the gear: `hiss` is the base running over snow, `edge` the steel biting into it. */
 export interface SnowSound {
   hissHz: number;
@@ -572,6 +609,49 @@ export class AudioEngine {
     gain.connect(this.sfxBus);
     src.start(now);
     src.stop(now + 0.28);
+  }
+
+  private lastFootstep = -Infinity;
+
+  /** One step in the hub. `strideIndex` alternates the feet: the odd one lands a touch higher and softer. */
+  public playFootstep(surface: FootstepSurface, strideIndex = 0): void {
+    if (!this.ctx || !this.sfxBus || !this.noiseBuffer || this.muted || !this.isRunning()) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastFootstep < 0.11) return;
+    this.lastFootstep = now;
+
+    const step = FOOTSTEPS[surface];
+    const oddFoot = strideIndex % 2 !== 0;
+    // Each foot keeps to its own half of the range, so left and right differ and no two steps match.
+    const pitch = ([low, high]: readonly [number, number]) =>
+      low + (high - low) * ((oddFoot ? 0.5 : 0) + Math.random() * 0.5);
+    const level = (oddFoot ? 0.88 : 1) * (0.9 + Math.random() * 0.2);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const band = this.ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.Q.value = step.noiseQ;
+    band.frequency.setValueAtTime(pitch(step.noiseHz), now);
+    const noiseGain = this.ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.001, now);
+    noiseGain.gain.linearRampToValueAtTime(step.noiseGain * level, now + 0.004);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + step.noiseS);
+    src.connect(band).connect(noiseGain).connect(this.sfxBus);
+    src.start(now, Math.random() * 2);
+    src.stop(now + step.noiseS + 0.01);
+
+    const osc = this.ctx.createOscillator();
+    const oscGain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(pitch(step.toneHz), now);
+    osc.frequency.exponentialRampToValueAtTime(step.toneEndHz, now + step.toneS);
+    oscGain.gain.setValueAtTime(0.001, now);
+    oscGain.gain.linearRampToValueAtTime(step.toneGain * level, now + 0.004);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + step.toneS);
+    osc.connect(oscGain).connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + step.toneS + 0.01);
   }
 
   public playWipeout(): void {

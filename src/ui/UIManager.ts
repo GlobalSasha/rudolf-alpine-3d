@@ -37,6 +37,7 @@ import { countTrophies, getMedal, getMedalThresholds, type Medal } from '../game
 import { CHALET_TRACKS } from '../audio/AudioEngine';
 import type { InputManager } from '../core/Input';
 import { canGoFullscreen, isIOSBrowserNotStandalone, isTouchDevice, toggleFullscreen } from '../core/Device';
+import { isHapticsEnabled, setHapticsEnabled, triggerHaptic } from '../core/Haptics';
 import { paintSpeedLines } from './SpeedLines';
 import { TouchControls } from './TouchControls';
 import { MenuBackdrop } from './MenuBackdrop';
@@ -435,6 +436,10 @@ function renderSettingsPanel(): string {
       </div>
       ${slider('musicVolume', 'Музыка')}
       ${slider('sfxVolume', 'Эффекты')}
+      <button type="button" class="kids-toggle" data-haptics aria-pressed="true">
+        <span>Виброотклик</span>
+        <i aria-hidden="true"></i>
+      </button>
       <div class="alpine-setting-group">
         <span class="alpine-setting-label">Мелодия шале</span>
         <div class="ny-sound-segment" role="group" aria-label="Мелодия шале">${segment('data-chalet-track', CHALET_TRACK_LABELS)}</div>
@@ -677,6 +682,7 @@ export class UIManager {
     this.syncHudLayout();
     this.narrowHud.addEventListener('change', this.syncHudLayout);
     window.addEventListener('pointerdown', this.handleHintPointer, true);
+    this.root.addEventListener('click', this.handleHapticClick, true);
     this.syncVisibility();
   }
 
@@ -1610,6 +1616,7 @@ export class UIManager {
     this.touchControls = null;
     this.narrowHud.removeEventListener('change', this.syncHudLayout);
     window.removeEventListener('pointerdown', this.handleHintPointer, true);
+    this.root.removeEventListener('click', this.handleHapticClick, true);
     window.removeEventListener('keydown', this.handleMenuKeydown, true);
     document.removeEventListener('fullscreenchange', this.syncFullscreenButtons);
     this.menuBackdrop?.dispose();
@@ -2059,6 +2066,9 @@ export class UIManager {
             </button>
             <button type="button" class="toy-toggle-chip" data-quick-toggle="sfxVolume" aria-pressed="true">
               <span>🔊 Звуки</span><span class="toy-switch"></span>
+            </button>
+            <button type="button" class="toy-toggle-chip" data-haptics aria-pressed="true">
+              <span>📳 Виброотклик</span><span class="toy-switch"></span>
             </button>
           </div>
           <details class="toy-pause-settings">
@@ -2537,8 +2547,26 @@ export class UIManager {
         this.callbacks.onUiClick?.();
       });
     });
+    all<HTMLButtonElement>('[data-haptics]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setHapticsEnabled(!isHapticsEnabled());
+        if (isHapticsEnabled()) triggerHaptic('tap');
+        this.callbacks.onUiClick?.();
+        this.syncSettingsPanels();
+      });
+    });
     this.syncSettingsPanels();
   }
+
+  /**
+   * One tap for every UI button. It runs before the button's own handler, so a stronger pattern fired there wins.
+   * Riding controls have their own patterns, and the haptics switch answers only when it turns on.
+   */
+  private readonly handleHapticClick = (event: MouseEvent): void => {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest('button, summary');
+    if (button && !button.matches('.alpine-touch-btn, [data-haptics]')) triggerHaptic('tap');
+  };
 
   private changeSettings(patch: Partial<GameSettings>, persist: boolean): void {
     this.setSettings({ ...this.settings, ...patch });
@@ -2570,6 +2598,12 @@ export class UIManager {
         btn.setAttribute('aria-pressed', String(on));
       });
     }
+    const haptics = isHapticsEnabled();
+    this.root.querySelectorAll<HTMLButtonElement>('[data-haptics]').forEach((btn) => {
+      // The pause chip and the settings row name their "on" state differently.
+      btn.classList.toggle(btn.classList.contains('toy-toggle-chip') ? 'is-on' : 'active', haptics);
+      btn.setAttribute('aria-pressed', String(haptics));
+    });
   }
 
   /** A focused slider swallows game keys, so drop focus when its panel closes. */

@@ -1,5 +1,14 @@
 import * as THREE from 'three';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AudioEngine, type FootstepSurface } from '../../src/audio/AudioEngine';
+import {
+  HAPTIC_PATTERNS,
+  HAPTIC_STORAGE_KEY,
+  isHapticsEnabled,
+  resetHapticsCacheForTests,
+  setHapticsEnabled,
+  triggerHaptic,
+} from '../../src/core/Haptics';
 import { ImpactFlashLight } from '../../src/render/ImpactFlashLight';
 import { LightBeams, type LightBeamSpec } from '../../src/render/LightBeams';
 
@@ -154,5 +163,231 @@ describe('ImpactFlashLight', () => {
     flash.trigger(at, 0xffaa33, 6, 0.15);
     flash.dispose();
     expect(pointLights(parent)).toHaveLength(0);
+  });
+});
+
+describe('Haptics', () => {
+  const store = new Map<string, string>();
+  const vibrate = vi.fn((_pattern: number | number[]): boolean => true);
+  let reducedMotion = false;
+  let now = 1000;
+
+  const stubBrowser = () => {
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+      },
+      matchMedia: (query: string) => ({ matches: reducedMotion && query.includes('reduce') }),
+    });
+    vi.stubGlobal('navigator', { vibrate });
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+  };
+
+  beforeEach(() => {
+    store.clear();
+    vibrate.mockClear();
+    reducedMotion = false;
+    now = 1000;
+    resetHapticsCacheForTests();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    resetHapticsCacheForTests();
+  });
+
+  it('is a safe no-op without a browser', () => {
+    vi.stubGlobal('window', undefined);
+    vi.stubGlobal('navigator', undefined);
+    vi.stubGlobal('localStorage', undefined);
+    expect(isHapticsEnabled()).toBe(true);
+    expect(triggerHaptic('tap')).toBe(false);
+    expect(() => setHapticsEnabled(false)).not.toThrow();
+    expect(isHapticsEnabled()).toBe(false);
+  });
+
+  it('is on by default and remembers the switch across sessions', () => {
+    stubBrowser();
+    expect(isHapticsEnabled()).toBe(true);
+    setHapticsEnabled(false);
+    expect(store.get(HAPTIC_STORAGE_KEY)).toBe('false');
+    resetHapticsCacheForTests();
+    expect(isHapticsEnabled()).toBe(false);
+    setHapticsEnabled(true);
+    resetHapticsCacheForTests();
+    expect(isHapticsEnabled()).toBe(true);
+  });
+
+  it('survives blocked storage', () => {
+    vi.stubGlobal('window', { get localStorage() { throw new Error('blocked'); } });
+    expect(isHapticsEnabled()).toBe(true);
+    expect(() => setHapticsEnabled(false)).not.toThrow();
+    expect(isHapticsEnabled()).toBe(false);
+  });
+
+  it('plays the pattern when on and stays silent when off', () => {
+    stubBrowser();
+    expect(triggerHaptic('victory')).toBe(true);
+    expect(vibrate).toHaveBeenLastCalledWith(HAPTIC_PATTERNS.victory);
+    setHapticsEnabled(false);
+    now += 1000;
+    expect(triggerHaptic('victory')).toBe(false);
+    expect(vibrate).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays silent under prefers-reduced-motion', () => {
+    stubBrowser();
+    reducedMotion = true;
+    expect(triggerHaptic('tap')).toBe(false);
+    expect(vibrate).not.toHaveBeenCalled();
+  });
+
+  it('reports a pattern that the browser refused', () => {
+    stubBrowser();
+    vibrate.mockReturnValueOnce(false);
+    expect(triggerHaptic('tap')).toBe(false);
+    // A refused pattern must not hold back the next one.
+    expect(triggerHaptic('tap')).toBe(true);
+  });
+
+  it('drops repeats closer than 35 ms but lets another pattern through', () => {
+    stubBrowser();
+    expect(triggerHaptic('tap')).toBe(true);
+    now += 34;
+    expect(triggerHaptic('tap')).toBe(false);
+    expect(triggerHaptic('jump')).toBe(true);
+    now += 1;
+    expect(triggerHaptic('tap')).toBe(true);
+    expect(vibrate).toHaveBeenCalledTimes(3);
+  });
+
+  it('scales pulses by clamped energy and leaves pauses and fixed patterns alone', () => {
+    stubBrowser();
+    const play = (...args: Parameters<typeof triggerHaptic>) => {
+      now += 1000;
+      expect(triggerHaptic(...args)).toBe(true);
+      return vibrate.mock.lastCall![0];
+    };
+    expect(play('land')).toBe(22);
+    expect(play('land', 0)).toBe(8); // 22 * 0.35
+    expect(play('impact', 99)).toEqual([38, 20, 24]); // pulses * 1.35
+    expect(play('gift', Number.NaN)).toEqual(HAPTIC_PATTERNS.gift);
+    expect(play('jump', 99)).toBe(HAPTIC_PATTERNS.jump);
+  });
+
+  it('prefers the Capacitor plugin and keeps the rhythm there', () => {
+    stubBrowser();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const native = vi.fn(async (_options: { duration: number }) => {});
+    vi.stubGlobal('Capacitor', { Plugins: { Haptics: { vibrate: native } } });
+    expect(triggerHaptic('gift')).toBe(true);
+    vi.advanceTimersByTime(31);
+    expect(native.mock.calls).toEqual([[{ duration: 10 }]]);
+    vi.advanceTimersByTime(1);
+    expect(native.mock.calls).toEqual([[{ duration: 10 }], [{ duration: 16 }]]);
+    expect(vibrate).not.toHaveBeenCalled();
+  });
+});
+
+describe('AudioEngine.playFootstep', () => {
+  const SURFACES: FootstepSurface[] = ['snow', 'cobble', 'wood', 'stone'];
+
+  const param = () => ({
+    value: 0, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(),
+    cancelScheduledValues: vi.fn(), setTargetAtTime: vi.fn(),
+  });
+  const node = () => ({
+    gain: param(), frequency: param(), detune: param(), Q: param(), type: '', buffer: null, loop: false,
+    connect: vi.fn((to: unknown) => to), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn(),
+  });
+
+  /** Just enough Web Audio to unlock the engine and see which voices a step starts. */
+  class FakeContext {
+    static last: FakeContext;
+    static allowed = true;
+    state = 'suspended';
+    currentTime = 1;
+    sampleRate = 100;
+    destination = {};
+    oscillators: ReturnType<typeof node>[] = [];
+    sources: ReturnType<typeof node>[] = [];
+    constructor() { FakeContext.last = this; }
+    resume = async () => { if (FakeContext.allowed) this.state = 'running'; };
+    createGain = node;
+    createBiquadFilter = node;
+    createOscillator = () => { const n = node(); this.oscillators.push(n); return n; };
+    createBufferSource = () => { const n = node(); this.sources.push(n); return n; };
+    createBuffer = (_: number, length: number) => ({ getChannelData: () => new Float32Array(length) });
+  }
+
+  const unlocked = () => {
+    vi.stubGlobal('window', { AudioContext: FakeContext, setInterval: () => 1, clearInterval: () => {} });
+    const audio = new AudioEngine();
+    audio.unlock();
+    const ctx = FakeContext.last;
+    ctx.oscillators = [];
+    ctx.sources = [];
+    return { audio, ctx };
+  };
+
+  beforeEach(() => { FakeContext.allowed = true; });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is a safe no-op without Web Audio', () => {
+    expect(typeof AudioEngine.prototype.playFootstep).toBe('function');
+    const audio = new AudioEngine();
+    for (const surface of SURFACES) {
+      expect(() => { audio.playFootstep(surface); audio.playFootstep(surface, 1); }).not.toThrow();
+    }
+  });
+
+  it('stays silent while the context is locked or the game is muted', () => {
+    FakeContext.allowed = false;
+    const locked = unlocked();
+    locked.audio.playFootstep('snow');
+    expect(locked.ctx.sources).toHaveLength(0);
+
+    FakeContext.allowed = true;
+    const muted = unlocked();
+    muted.audio.setMuted(true);
+    muted.audio.playFootstep('snow');
+    expect(muted.ctx.sources).toHaveLength(0);
+  });
+
+  it('gives each surface its own ground tone and alternates the feet', () => {
+    const ranges: Record<FootstepSurface, [number, number]> = {
+      snow: [104, 116], cobble: [190, 240], wood: [125, 155], stone: [272, 290],
+    };
+    const { audio, ctx } = unlocked();
+    for (const surface of SURFACES) {
+      const [low, high] = ranges[surface];
+      const middle = (low + high) / 2;
+      const tone = (strideIndex: number): number => {
+        ctx.currentTime += 0.3;
+        audio.playFootstep(surface, strideIndex);
+        return ctx.oscillators.at(-1)!.frequency.setValueAtTime.mock.calls[0][0];
+      };
+      const even = tone(0), odd = tone(1);
+      expect(even, surface).toBeGreaterThanOrEqual(low);
+      expect(even, surface).toBeLessThanOrEqual(middle);
+      expect(odd, surface).toBeGreaterThanOrEqual(middle);
+      expect(odd, surface).toBeLessThanOrEqual(high);
+    }
+    expect(ctx.oscillators).toHaveLength(SURFACES.length * 2);
+    expect(ctx.sources).toHaveLength(SURFACES.length * 2);
+  });
+
+  it('skips a step that comes within 110 ms of the last one', () => {
+    const { audio, ctx } = unlocked();
+    audio.playFootstep('wood', 0);
+    audio.playFootstep('wood', 1);
+    ctx.currentTime += 0.1;
+    audio.playFootstep('stone', 2);
+    expect(ctx.sources).toHaveLength(1);
+    ctx.currentTime += 0.02;
+    audio.playFootstep('stone', 3);
+    expect(ctx.sources).toHaveLength(2);
   });
 });

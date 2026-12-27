@@ -18,6 +18,7 @@ import type {
 } from './Contracts';
 import { getViewportSize, isIOSDevice, isTouchDevice, toggleFullscreen } from './Device';
 import { InputManager } from './Input';
+import { triggerHaptic } from './Haptics';
 import { AssetProgress, CHALET_ASSET_BYTES } from './AssetProgress';
 import { TRACK_LIST, TRACKS } from '../data/tracks';
 import { computeImpactEnergy, SURFACE_IMPACTS } from '../data/surfaceImpacts';
@@ -54,6 +55,7 @@ import {
 } from '../render/Quality';
 import { WeatherSystem } from '../render/WeatherSystem';
 import { ChaletWorld } from '../world/ChaletWorld';
+import { containsXZ, SAVOYARD_PORCH, SAVOYARD_STAIRS, villageFloor } from '../world/VillageLayout';
 import { SlopeWorld } from '../world/SlopeWorld';
 import {
   COCOA_SIP_DURATION,
@@ -101,6 +103,7 @@ import { ChessModal } from '../ui/ChessModal';
 
 const FIXED_DT = 1 / 120;
 const WALK_SPEED = 3.4;
+const FOOTSTEP_DISTANCE = 0.88;
 /** Charge the Northern Boost gets from the rewards that only the game sees. Physics adds the rest. */
 const BOOST_CHARGE = { nearMiss: 0.18, slalom: 0.16 };
 /** Metres: how close a star or a power-up is picked up, how far the magnet reaches and where it lets a parcel in. */
@@ -237,6 +240,8 @@ export class Game {
   private settings: GameSettings = loadSettings();
   private lastVillageLocation = '';
   private walkPos = new THREE.Vector3(-0.35, 0, -1.85);
+  private footstepDistance = 0;
+  private footstepIndex = 0;
   private walkYaw = 0; // Facing +Z toward panoramic window
 
   private prevRiderMode: RiderState['mode'] = 'ground';
@@ -806,6 +811,7 @@ export class Game {
   }
 
   private setMode(next: GameMode): void {
+    this.footstepDistance = 0;
     if (this.pendingFinishOutcome && next !== 'FINISH') {
       this.pendingFinishOutcome = undefined;
       this.ui.setFinishCinematic(false);
@@ -833,6 +839,7 @@ export class Game {
       return;
     }
     this.paused = value;
+    if (value) this.footstepDistance = 0;
     this.ui.setPaused(value);
     if (value) this.ui.setSpeedLines(0);
   }
@@ -1210,6 +1217,7 @@ export class Game {
 
     // Show snow trails & equip gear on Rudolf
     this.rudolf.clearSnowball();
+    this.rudolf.resetSquash();
     this.snowTrails.reset();
     this.snowTrails.group.visible = true;
     this.rudolf.setGear(this.activeGear);
@@ -1599,6 +1607,34 @@ export class Game {
     });
   }
 
+  private getWalkSurface(x: number, z: number): 'snow' | 'cobble' | 'wood' | 'stone' {
+    const stairs = SAVOYARD_STAIRS;
+    if (
+      (Math.abs(x) < 7.85 && z > -6.85 && z < 6.85) ||
+      villageFloor(x, z) || containsXZ(SAVOYARD_PORCH, x, z) ||
+      (x >= stairs.minX && x <= stairs.maxX && z >= stairs.topZ && z <= stairs.bottomZ)
+    ) return 'wood';
+    if (
+      (Math.abs(x) < 2.4 && z <= -6.5 && z >= -24.5) ||
+      Math.hypot(x, z + 42) < 12.2 ||
+      (Math.abs(x) < 4.5 && z <= -19 && z >= -36)
+    ) return 'cobble';
+    return 'snow';
+  }
+
+  private updateFootsteps(distance: number): void {
+    if (!Number.isFinite(distance) || distance <= 0) {
+      this.footstepDistance = 0;
+      return;
+    }
+    this.footstepDistance += distance;
+    if (this.footstepDistance >= FOOTSTEP_DISTANCE) {
+      this.footstepDistance %= FOOTSTEP_DISTANCE;
+      const surface = this.getWalkSurface(this.walkPos.x, this.walkPos.z);
+      this.audio.playFootstep(surface, this.footstepIndex++);
+    }
+  }
+
   private updateChaletAndYard(dt: number): void {
     this.chaletWorld.update(dt, this.elapsedTime, this.weather.getState(), this.sky.getSunDirection(), this.walkPos);
 
@@ -1611,6 +1647,7 @@ export class Game {
 
     const inChalet = this.mode === 'CHALET';
     let speed = 0;
+    let walkDistance = 0;
     let walkX = 0;
     let walkZ = 0;
 
@@ -1647,7 +1684,8 @@ export class Game {
 
             const actualDx = clamped.x - prevX;
             const actualDz = clamped.z - prevZ;
-            speed = Math.min(WALK_SPEED, Math.hypot(actualDx, actualDz) / Math.max(dt, 1e-4));
+            walkDistance = Math.hypot(actualDx, actualDz);
+            speed = Math.min(WALK_SPEED, walkDistance / Math.max(dt, 1e-4));
             const targetYaw = speed > 0.25
               ? Math.atan2(actualDx, actualDz)
               : Math.atan2(this.moveDirTmp.x, this.moveDirTmp.z);
@@ -1703,7 +1741,9 @@ export class Game {
       this.walkPos,
       inChalet || this.mode === 'GEAR_SELECT',
     );
-    if (yardSnowballEv) {
+    if (yardSnowballEv && yardSnowballEv.kind !== 'grinch_throw') {
+      this.rudolf.triggerSquash(1.07);
+      triggerHaptic('snowballHit');
       if (yardSnowballEv.kind === 'player_hit_grinch') {
         this.audio.playGiftPickup(3, true);
         this.ui.showToast(yardSnowballEv.message, 2200);
@@ -1741,6 +1781,9 @@ export class Game {
       activity = 'walk';
     }
 
+    // Ignore doorway teleports and movement blocked by a wall.
+    const stillWalking = activity === 'walk' && this.mode === (inChalet ? 'CHALET' : 'YARD');
+    this.updateFootsteps(stillWalking ? walkDistance : 0);
     this.rudolf.updateChalet(dt, {
       position: this.walkPos,
       yaw: this.walkYaw,
@@ -1751,6 +1794,8 @@ export class Game {
     if (!inChalet && this.rudolf.consumeSnowballRelease()) {
       const handOrigin = this.rudolf.getThrowHandWorldPosition(this.handOriginTmp);
       if (this.chaletWorld.throwYardSnowball(handOrigin, this.walkYaw, true)) {
+        this.rudolf.triggerSquash(1.07);
+        triggerHaptic('snowballThrow');
         this.audio.playJump();
       }
     }
@@ -1845,14 +1890,11 @@ export class Game {
             : 'Последняя мандаринка съедена — скоро появятся свежие!';
         this.ui.showToast(msg);
       }
-    } else if (id === 'door_exit') {
+    } else if (id === 'door_exit' || id === 'door_enter') {
       this.chaletWorld.triggerDoorOpen();
       this.audio.playUIClick();
-      this.enterYard();
-    } else if (id === 'door_enter') {
-      this.chaletWorld.triggerDoorOpen();
-      this.audio.playUIClick();
-      this.enterChaletFromYard();
+      if (id === 'door_exit') this.enterYard();
+      else this.enterChaletFromYard();
     } else if (id === 'ski_rack') {
       this.audio.playUIClick();
       this.ui.setInteractionPrompt(null);
@@ -1867,6 +1909,14 @@ export class Game {
         this.audio.playUIClick();
         this.ui.showToast(`Рудольф берёт снежок! Нажмите ${isTouchDevice() ? '«Бросить!»' : 'Пробел'} ещё раз`, 2200);
       }
+    }
+    // Door transitions reset the pose, so kick the spring after placing Rudolf.
+    if (
+      id === 'door_exit' || id === 'door_enter' || id === 'pub_ale' ||
+      id === 'grumm_workbench' || id === 'carousel' || id === 'savoyard_cocoa'
+    ) {
+      this.rudolf.triggerSquash(1.05);
+      triggerHaptic('door');
     }
   }
 
@@ -1986,12 +2036,18 @@ export class Game {
     // A buffered hop can land and take off again within one frame, so pops are counted rather than inferred
     const popped = this.riderState.jumpSeq !== this.lastSeenJumpSeq;
     this.lastSeenJumpSeq = this.riderState.jumpSeq;
-    if (popped || (this.riderState.mode === 'air' && this.prevRiderMode === 'ground')) this.audio.playJump();
+    if (popped || (this.riderState.mode === 'air' && this.prevRiderMode === 'ground')) {
+      this.rudolf.triggerSquash(1.14);
+      triggerHaptic('jump');
+      this.audio.playJump();
+    }
 
     if (this.riderState.boostActive && !this.wasBoosting) {
       const position = this.riderState.position;
       this.impactFlash.trigger({ ...position, y: position.y + 0.8 }, 0x6ce5ff, 10, 0.16);
       this.runBoostUses++;
+      this.rudolf.triggerSquash(1.12);
+      triggerHaptic('boost');
       this.audio.playTurboBoost();
     }
     this.wasBoosting = this.riderState.boostActive;
@@ -2027,19 +2083,21 @@ export class Game {
     const impact = this.riderState.lastImpact;
     if (impact && impact.seq !== this.lastSeenImpactSeq) {
       this.lastSeenImpactSeq = impact.seq;
-      if (impact.kind === 'tree') {
-        const energy = computeImpactEnergy(impact.speed, 'tree');
-        this.cameraCtrl.addTrauma(energy * SURFACE_IMPACTS.tree.traumaScale);
-        if (energy > 0.45 && !this.duelState && this.mode === 'RIDING') {
-          this.visualHitStopTimer = Math.max(this.visualHitStopTimer, SURFACE_IMPACTS.tree.hitStopMs / 1000);
+      if (impact.kind === 'tree' || impact.kind === 'fence') {
+        const energy = computeImpactEnergy(impact.speed, impact.kind);
+        this.rudolf.triggerSquash(0.85);
+        triggerHaptic('impact', energy);
+        this.cameraCtrl.addTrauma(energy * SURFACE_IMPACTS[impact.kind].traumaScale);
+        if (impact.kind === 'tree') {
+          if (energy > 0.45 && !this.duelState && this.mode === 'RIDING') {
+            this.visualHitStopTimer = Math.max(this.visualHitStopTimer, SURFACE_IMPACTS.tree.hitStopMs / 1000);
+          }
+          this.activeSlopeWorld.triggerTreeImpact(impact.x, impact.z, impact.dirX, impact.dirZ, impact.speed);
+          this.snowTrails.spray.emitTreeSnowfall({ x: impact.x, y: impact.y, z: impact.z }, impact.speed);
+          this.audio.playTreeImpact(energy);
+        } else {
+          this.audio.playFenceCatch(energy);
         }
-        this.activeSlopeWorld.triggerTreeImpact(impact.x, impact.z, impact.dirX, impact.dirZ, impact.speed);
-        this.snowTrails.spray.emitTreeSnowfall({ x: impact.x, y: impact.y, z: impact.z }, impact.speed);
-        this.audio.playTreeImpact(energy);
-      } else if (impact.kind === 'fence') {
-        const energy = computeImpactEnergy(impact.speed, 'fence');
-        this.cameraCtrl.addTrauma(energy * SURFACE_IMPACTS.fence.traumaScale);
-        this.audio.playFenceCatch(energy);
       }
     }
 
@@ -2051,6 +2109,8 @@ export class Game {
       this.lastSeenLandingSeq = landing.seq;
       const landKind = landing.rail ? 'rail' : this.riderState.snowType;
       const energy = computeImpactEnergy(landing.impact, landKind);
+      this.rudolf.triggerSquash(Math.max(0.80, 0.94 - energy * 0.12));
+      triggerHaptic('land', energy);
       if (!landing.rail && landing.airTime > 0.18) {
         this.cameraCtrl.addTrauma(energy * SURFACE_IMPACTS[landKind].traumaScale);
         this.audio.playLanding(energy);
@@ -2110,6 +2170,8 @@ export class Game {
       if (feature.points > 0) this.score.addBonusPoints(feature.points);
       if (feature.text) this.ui.showTrickPopup(feature.text);
       if (feature.kind === 'turbo_gate') {
+        this.rudolf.triggerSquash(1.12);
+        triggerHaptic('boost');
         this.impactFlash.trigger({ x: feature.x, y: feature.y + 1, z: feature.z }, 0x6ce5ff, 10, 0.16);
         this.audio.playTurboBoost();
       } else if (feature.kind === 'slalom_gate') {
@@ -2121,6 +2183,8 @@ export class Game {
         if (!feature.cleared) {
           this.impactFlash.trigger({ x: feature.x, y: feature.y + 1, z: feature.z }, 0xe6f4ff, 8.5, 0.12);
           const energy = computeImpactEnergy(feature.speed, 'snowman');
+          this.rudolf.triggerSquash(0.88);
+          triggerHaptic('impact', energy);
           this.cameraCtrl.addTrauma(energy * SURFACE_IMPACTS.snowman.traumaScale);
           if (energy > 0.4 && !this.duelState && this.mode === 'RIDING') {
             this.visualHitStopTimer = Math.max(this.visualHitStopTimer, SURFACE_IMPACTS.snowman.hitStopMs / 1000);
@@ -2154,6 +2218,8 @@ export class Game {
         if (res) {
           gift.collected = true;
           this.activeSlopeWorld.collectGift(gift.id);
+          this.rudolf.triggerSquash(gift.golden ? 1.11 : 1.06);
+          triggerHaptic('gift', gift.golden ? 1.25 : 0.85);
           this.audio.playGiftPickup(res.giftStreak, gift.golden);
           this.impactFlash.trigger(pulled ?? { x: gift.x, y: gift.y + 0.5, z: gift.z }, 0xffcf5a, gift.golden ? 11.5 : 7.5, 0.13);
         }
@@ -2193,6 +2259,8 @@ export class Game {
           this.celebrateNearMiss(position, ambushEv.position.x >= position.x ? 1 : -1);
         }
       } else if (ambushEv.hit) {
+        this.rudolf.triggerSquash(1.07);
+        triggerHaptic('snowballHit');
         this.ui.showTrickPopup(ambushEv.message);
         this.audio.playTreeImpact();
       }
@@ -2293,6 +2361,8 @@ export class Game {
           this.activeTrack.length,
         );
       }
+      this.rudolf.triggerSquash(1.16);
+      triggerHaptic('victory');
       this.audio.playFinish();
       this.activeSlopeWorld.triggerFinishDelivery(outcome.result.giftsCollected, () => {
         if (this.pendingFinishOutcome) this.audio.playDeliveryChime();
