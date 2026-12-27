@@ -205,7 +205,9 @@ export class TrackSurface implements SurfaceSampler {
     return {
       height, normal: { x: -hx * scale, y: scale, z: -hz * scale },
       curvature: hzz / Math.pow(1 + hz * hz, 1.5), hxx, hxz, hzz,
-      snowType: distanceToCenter > row.width * 0.9 ? 'powder' : ice ? 'ice' : 'packed',
+      snowType: this.track.theme === 'cloud_freeride'
+        ? 'powder'
+        : distanceToCenter > row.width * 0.9 ? 'powder' : ice ? 'ice' : 'packed',
       distanceToCenter, trackHalfWidth: row.width, centerX: row.center,
       progress: clamp(z / this.track.length, 0, 1),
     };
@@ -287,6 +289,21 @@ export class TrackSurface implements SurfaceSampler {
         x, y: heightAt(row, x), z, radius, height,
       });
     };
+    if (this.track.theme === 'cloud_freeride') {
+      // Wild high-altitude freeride: zero artificial gate posts; rocks along ridges, rare trees only far below cloud line!
+      for (const side of [-1, 1]) {
+        for (let z = 60; z < length - 25; z += 44 + random() * 38) {
+          const offset = this.section(z).width + 4.5 + random() * 14;
+          place('rock', z, side, offset, 0.9 + random() * 0.85, 1.1 + random() * 1.3);
+        }
+        for (let z = length * 0.56; z < length - 12; z += 18 + random() * 18) {
+          const offset = this.section(z).width + 8.5 + random() * 18;
+          place('tree', z, side, offset, 0.42 + random() * 0.5, 5 + random() * 7.5);
+        }
+      }
+      this.obstacles.sort((a, b) => a.z - b.z);
+      return;
+    }
     for (const side of [-1, 1]) {
       for (let z = 10; z < length - 5; z += 4 + random() * 6) {
         const offset = this.section(z).width + 2 + random() * 13;

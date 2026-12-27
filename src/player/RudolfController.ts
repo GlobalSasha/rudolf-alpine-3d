@@ -8,7 +8,7 @@ export type RudolfChaletActivity = 'idle' | 'walk' | 'sit_sofa' | 'add_firewood'
 
 export const TANGERINE_EAT_DURATION = 3.85;
 export const COCOA_SIP_DURATION = 2.85;
-export const SNOWBALL_CRAFT_DURATION = 1.42;
+export const SNOWBALL_CRAFT_DURATION = 1.15;
 export const SNOWBALL_QUICK_THROW_DURATION = 0.54;
 export const SNOWBALL_FULL_THROW_DURATION = 1.92;
 export const SNOWBALL_QUICK_RELEASE_TIME = 0.24;
@@ -481,6 +481,23 @@ export class RudolfController {
     this.firewoodTimer = 0;
   }
 
+  /**
+   * Two-step snowball action for the yard:
+   *  - 1st press (empty-handed): scoops & packs a snowball with both hands and keeps holding it.
+   *  - 2nd press (holding): throws the held snowball toward Грумм!
+   */
+  public triggerSnowballAction(): 'picked_up' | 'thrown' | 'busy' {
+    if (this.snowballMode !== 'none') {
+      return 'busy';
+    }
+    if (!this.hasSnowball) {
+      this.triggerSnowballPickup();
+      return 'picked_up';
+    }
+    this.triggerSnowballThrow();
+    return 'thrown';
+  }
+
   public triggerSnowballThrow(): boolean {
     if (this.snowballMode === 'quick_throw' || this.snowballMode === 'full_throw') {
       return false;
@@ -583,10 +600,10 @@ export class RudolfController {
       // Cancel eating/drinking smoothly if player starts walking
       this.eatTimer = 0;
       this.cocoaSipTimer = 0;
-      // Allow dodging out of ground scoop/pack if the player starts walking away;
-      // once wind-up/throw begins, let the throw finish naturally on the move.
+      // Allow dodging out of full_throw scoop/pack if the player starts walking away;
+      // keep explicit 'craft' going so slight movement never drops a freshly picked snowball!
       const stage = this.getSnowballStage();
-      if (stage === 'scoop' || stage === 'pack') {
+      if (this.snowballMode === 'full_throw' && (stage === 'scoop' || stage === 'pack')) {
         this.snowballMode = 'none';
         this.snowballAnimTime = 0;
       }
@@ -839,16 +856,17 @@ export class RudolfController {
         this.heldSnowballMesh.visible = !this.snowballReleased;
         this.heldSnowballMesh.scale.setScalar(1);
       } else if (this.hasSnowball) {
-        // Carry the finished round snowball visibly cradled forward in Rudolf's right paw!
+        // Carry the large frosty snowball clearly raised out to the side/front in Rudolf's right paw!
         this.setOffset(
           'RightArm',
           0,
           0,
           0,
-          -0.88 + Math.sin(this.walkPhase) * 0.12 * moveFactor,
-          0.14,
-          -0.16,
+          -1.12 + Math.sin(this.walkPhase) * 0.12 * moveFactor,
+          0.22,
+          -0.58,
         );
+        this.setOffset('LeftArm', 0, 0, 0, -0.22 - stride * 0.45, 0, 0.14);
         this.heldSnowballMesh.visible = true;
         this.heldSnowballMesh.scale.setScalar(1);
       }
@@ -955,12 +973,12 @@ export class RudolfController {
   }
 
   private buildHeldSnowballProp(): THREE.Mesh {
-    const geo = new THREE.SphereGeometry(0.086, 14, 10);
+    const geo = new THREE.SphereGeometry(0.138, 16, 12);
     const mat = new THREE.MeshStandardMaterial({
-      color: 0xf4f9ff,
-      emissive: 0x1a3048,
-      emissiveIntensity: 0.18,
-      roughness: 0.72,
+      color: 0xf7fbff,
+      emissive: 0x76c4ff,
+      emissiveIntensity: 0.34,
+      roughness: 0.52,
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = 'RudolfHeldSnowball';
@@ -2037,8 +2055,17 @@ export class RudolfController {
       const targetNode = rightPaw ?? rightArm;
       targetNode.add(this.rightSegmentMesh);
       this.rightSegmentMesh.position.set(rightPaw ? -0.065 : 0.065, rightPaw ? 0 : -0.40, 0.055);
-      targetNode.add(this.heldSnowballMesh);
-      this.heldSnowballMesh.position.set(rightPaw ? -0.05 : 0.05, rightPaw ? -0.03 : -0.42, 0.085);
+      // Attach held snowball directly to RightArm (scale = 1), NOT RightArm_Paw (meshopt quantized scale ≈ 0.0747!)
+      rightArm.add(this.heldSnowballMesh);
+      if (rightPaw) {
+        this.heldSnowballMesh.position.set(
+          rightPaw.position.x + (rightPaw.position.x >= 0 ? 0.02 : -0.02),
+          rightPaw.position.y - 0.02,
+          rightPaw.position.z + 0.095,
+        );
+      } else {
+        this.heldSnowballMesh.position.set(0.06, -0.43, 0.095);
+      }
       this.rightPawDirection.copy(this.rightSegmentMesh.position);
       if (rightPaw) this.rightPawDirection.add(rightPaw.position);
       this.rightPawDirection.normalize();

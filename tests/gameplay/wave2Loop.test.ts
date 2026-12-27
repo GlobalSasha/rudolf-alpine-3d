@@ -291,10 +291,10 @@ describe('stars and power-ups on the piste', () => {
     expect(plan(track)).toMatchObject({ stars, powerUps });
   });
 
-  it('make 48 stars with ids of their own', () => {
+  it('make 54 stars with ids of their own', () => {
     const ids = TRACK_LIST.flatMap(t => plan(t).stars.map(s => s.id));
-    expect(ids).toHaveLength(48);
-    expect(new Set(ids).size).toBe(48);
+    expect(ids).toHaveLength(54);
+    expect(new Set(ids).size).toBe(54);
   });
 });
 

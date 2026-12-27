@@ -1,3 +1,5 @@
+import { HobbitonVillage, type VillageZoneInfo } from './HobbitonVillage';
+import { villageFloor } from './VillageLayout';
 import * as THREE from 'three';
 import { DEFAULT_CHALET_BOUNDS, type ChaletBounds } from '../player/CameraController';
 import { createGltfLoader } from '../core/GltfLoader';
@@ -34,7 +36,7 @@ const WALK_PLAYER_RADIUS = 0.32;
 // Matches gallery() in art/blender/build_chalet.py. The upper landing is behind the cutout.
 const STAIRS = { minX: 5.35, maxX: 6.85, bottomZ: -0.8, topZ: -4.6, height: 3.55 };
 const ROOM = { minX: -6.85, maxX: 6.85, minZ: -5.95, maxZ: 5.95 };
-const YARD = { minX: -16.5, maxX: 16.5, minZ: -21.5, maxZ: 12.8 };
+const YARD = { minX: -32.5, maxX: 32.5, minZ: -55.5, maxZ: 12.8 };
 const RACK_Z = -17.5;
 
 interface CourtyardAnimalLeg {
@@ -190,6 +192,7 @@ export class ChaletWorld {
   private readonly cameraOccluders: { object: THREE.Object3D; box: THREE.Box3 }[] = [];
   private readonly sightLine = new THREE.Ray();
   private readonly sightHit = new THREE.Vector3();
+  private village: HobbitonVillage | null = null;
   private yardBoxColliders: BoxCollider2D[] = [];
   private yardCircleColliders: CircleCollider2D[] = [];
   private readonly courtyardAnimals: CourtyardAnimal[] = [];
@@ -797,27 +800,25 @@ export class ChaletWorld {
     const inFootprint = Math.abs(x) < 7.85 && z > -6.85 && z < 6.85;
     if (inFootprint) return -0.22;
 
+    if (villageFloor(x, z, 0.1)) return -0.18;
     const distToPath = Math.abs(x);
     const onPath = z <= -6.5 && z >= -20.5 && distToPath < 2.2;
     if (onPath) {
       return -0.04 + (distToPath / 2.2) * 0.06;
     }
 
-    // Gentle flat walkable courtyard meadow encircling the chalet (front, sides & rear panoramic terrace)
-    const inWalkableRing = Math.abs(x) < 17.5 && z > -22.5 && z < 14.0;
-    if (inWalkableRing) {
-      const softUndulation =
-        Math.sin(x * 0.22 + z * 0.16) * 0.09 +
-        Math.cos(x * 0.15 - z * 0.24) * 0.07;
-      return Math.max(-0.04, softUndulation * 0.6);
-    }
-
-    const radial = Math.hypot(x * 0.78, (z + 6) * 0.72);
-    const bowl = Math.max(0, (radial - 15.5) * 0.11);
-    const drift =
-      Math.sin(x * 0.24 + z * 0.17) * 0.32 +
-      Math.cos(x * 0.13 - z * 0.28) * 0.24;
-    return Math.max(-0.05, bowl + drift * 0.7);
+    const wave = Math.sin(x * 0.22 + z * 0.16) * 0.09 + Math.cos(x * 0.15 - z * 0.24) * 0.07;
+    // Keep the original courtyard and arena heights, fading into the village street.
+    const yardWeight = THREE.MathUtils.smoothstep(z, -21, -18);
+    const roadDistance = Math.min(
+      Math.abs(x) - 4.5, Math.hypot(x, z + 42) - 12,
+      Math.abs(z + (x < 0 ? 30 : 28)) - 1.65,
+    );
+    const ripple = (0.03 + wave * 0.18) * THREE.MathUtils.smoothstep(roadDistance, 0, 3);
+    const meadow = THREE.MathUtils.lerp(ripple, Math.max(-0.04, wave * 0.6), yardWeight);
+    const radial = Math.hypot(Math.max(0, Math.abs(x) - 33), Math.max(0, -58 - z, z - 14));
+    return meadow + radial * THREE.MathUtils.smoothstep(radial, 0, 12) *
+      (0.18 + 0.05 * Math.sin(x * 0.21 + z * 0.15));
   }
 
   /**
@@ -1652,12 +1653,11 @@ export class ChaletWorld {
     const yard = new THREE.Group();
     yard.name = 'SnowyAlpineYard';
 
-    // Sculpted snowy courtyard terrain spanning all 360° around the chalet: X in [-42, 42], Z in [-43, 27]
-    const segX = 68;
-    const segZ = 68;
-    const geo = this.trackGeo(new THREE.PlaneGeometry(84, 70, segX, segZ));
+    const segX = 96;
+    const segZ = 96;
+    const geo = this.trackGeo(new THREE.PlaneGeometry(144, 144, segX, segZ));
     geo.rotateX(-Math.PI / 2);
-    geo.translate(0, 0, -8);
+    geo.translate(0, 0, -22);
 
     const pos = geo.getAttribute('position') as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
@@ -1666,7 +1666,9 @@ export class ChaletWorld {
       const x = pos.getX(i);
       const z = pos.getZ(i);
 
-      const h = this.getYardSnowHeight(x, z);
+      // Sink the full triangle crossing a floor edge, including its outer vertex.
+      const terrain = this.getYardSnowHeight(x, z);
+      const h = villageFloor(x, z, 1.5) ? Math.min(-0.025, terrain) : terrain;
       const inFootprint = Math.abs(x) < 7.85 && z > -6.85 && z < 6.85;
       const distToPath = Math.abs(x);
       const onPath = z <= -6.5 && z >= -20.5 && distToPath < 2.2;
@@ -2009,9 +2011,6 @@ export class ChaletWorld {
       [-10.5, -7.2, 1.05],
       [-11.2, -10.5, 1.25],
       [-9.0, -15.5, 1.15],
-      [-6.5, -21.8, 1.3],
-      [-2.2, -23.8, 1.1],
-      [2.8, -23.5, 1.22],
       [7.2, -18.5, 1.18],
       [9.8, -14.0, 1.3],
       [11.0, -9.0, 1.1],
@@ -2020,8 +2019,10 @@ export class ChaletWorld {
       [14.2, -13.2, 1.35],
       [-12.5, -2.0, 1.2],
       [12.8, -1.5, 1.25],
-      [-15.5, -20.0, 1.45],
-      [15.0, -20.5, 1.4],
+      [-30, -16, 1.45], [-31, -24, 1.25], [-30, -34, 1.6], [-31, -46, 1.3],
+      [30, -20, 1.38], [31, -29, 1.6], [30, -37, 1.12], [30, -46, 1.55],
+      ...Array.from({ length: 14 }, (_, i): [number, number, number] =>
+        [-29 + 4.5 * i, -56 + Math.sin(i * 3.7) * 1.8, 1.28 + 0.4 * Math.cos(i * 2.4)]),
     ];
     const trees = this.buildSpruceCluster(yardTreePositions, spruceScene, 0);
     yard.add(trees);
@@ -2051,7 +2052,24 @@ export class ChaletWorld {
       { x: 8.27, z: -12.5, radius: 0.44 },
     );
     this.group.add(yard);
+    this.buildVillage();
   }
+
+  private buildVillage(): void {
+    this.village = new HobbitonVillage();
+    this.group.add(this.village.group);
+    this.yardBoxColliders.push(...this.village.boxColliders);
+    this.yardCircleColliders.push(...this.village.circleColliders);
+    this.interactables.push(...this.village.interactables);
+  }
+
+  public getVillageZoneInfo(pos: Vec3): VillageZoneInfo {
+    return this.village?.getZoneInfo(pos) ?? { label: 'Заснеженный двор', indoorBounds: null, insideBuilding: null };
+  }
+
+  public triggerPubToast(): void { this.village?.triggerPubToast(); }
+  public triggerGrummWorkshopSpark(): void { this.village?.triggerGrummWorkshopSpark(); }
+  public boostCarousel(): void { this.village?.boostCarousel(); }
 
   private buildFallbackSkiRack(x: number, y: number, z: number): THREE.Group {
     const rack = new THREE.Group();
@@ -2515,6 +2533,7 @@ export class ChaletWorld {
   }
 
   private yardWalkHeight(x: number, z: number): number {
+    if (villageFloor(x, z, 0.1)) return 0;
     // Distance outside the deck rectangle, including rounded transitions at its corners.
     const dx = Math.max(0, Math.abs(x) - 2.68);
     const dz = Math.max(0, -8.95 - z, z + 6.4);
@@ -2783,6 +2802,7 @@ export class ChaletWorld {
       this.hasPlayerPos = true;
     }
 
+    this.village?.update(safeDt, elapsedTime, this.hasPlayerPos ? this.lastPlayerPos : undefined);
     this.fireBoost = Math.max(0, this.fireBoost - safeDt / 18.0);
     if (this.backdropMountains && weather && sunDir) {
       this.backdropMountains.update(weather, sunDir);
@@ -2987,6 +3007,8 @@ export class ChaletWorld {
   }
 
   public dispose(): void {
+    this.village?.dispose();
+    this.village = null;
     this.courtyardAnimals.length = 0;
     if (this.sofaGrinch) {
       this.group.remove(this.sofaGrinch.root);

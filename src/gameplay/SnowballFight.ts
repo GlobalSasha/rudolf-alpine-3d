@@ -559,7 +559,9 @@ export class YardSnowballFight {
   private velX = 0;
   private targetX = YARD_CENTER_X;
   private retarget = 0;
-  private throwTimer = 1.4;
+  private throwTimer = 1.05;
+  private grinchBallState: 'empty' | 'crafting' | 'holding' | 'throwing' = 'empty';
+  private holdTimer = 0;
   private phase = 0;
   private released = false;
   private scooped = false;
@@ -641,6 +643,7 @@ export class YardSnowballFight {
 
   /** Live Grinch position (shared instance — do not mutate). */
   getGrinchPosition(): THREE.Vector3 { return this.grinchPos; }
+  getGrinchBallState(): 'empty' | 'crafting' | 'holding' | 'throwing' { return this.grinchBallState; }
   isActive(): boolean { return this.active; }
 
   startFight(): void {
@@ -653,6 +656,8 @@ export class YardSnowballFight {
     this.active = false;
     this.manual = false;
     this.phase = 0;
+    this.holdTimer = 0;
+    this.grinchBallState = 'empty';
     this.truce = 6;                                                        // no instant proximity re-trigger
   }
 
@@ -663,7 +668,10 @@ export class YardSnowballFight {
     if (this.active) return;
     this.active = true;
     this.awayTimer = 0;
-    this.throwTimer = 1.1 + Math.random() * 0.8;
+    this.throwTimer = 0.85 + Math.random() * 0.55;
+    this.grinchBallState = 'empty';
+    this.holdTimer = 0;
+    this.phase = 0;
     this.retarget = 0;
   }
 
@@ -732,6 +740,8 @@ export class YardSnowballFight {
         this.active = false;
         this.manual = false;
         this.phase = 0;
+        this.holdTimer = 0;
+        this.grinchBallState = 'empty';
       }
     }
     const fighting = this.active && !playerInChalet && dist < 16.5;
@@ -761,37 +771,61 @@ export class YardSnowballFight {
     this.rig.root.position.copy(g);
     this.rig.root.rotation.y = this.yaw;
 
-    // ---- Grinch scoop -> pack -> wind-up & lob (realistic relaxed cadence) --------------------
-    this.throwTimer -= dt;
-    if (fighting && this.hitReact <= 0 && this.phase === 0 && this.throwTimer <= 0) {
-      this.throwTimer = 3.2 + Math.random() * 1.4;
-      this.phase = 0.001;
-      this.released = false;
-      this.scooped = false;
-      this.packPuffsDone = 0;
-    }
-    if (this.phase > 0) {
-      this.phase += dt / GRINCH_WINDUP_TIME;
-      if (!this.scooped && this.phase >= 0.18) {
-        this.scooped = true;
-        // Fluffy ground snow scoop puff right in front of Грумм's hands
-        const sx = g.x + Math.sin(this.yaw) * 0.42;
-        const sz = g.z + Math.cos(this.yaw) * 0.42;
-        this.puffs.burst(sx, this.getGroundY(sx, sz) + 0.08, sz, 8, 1.5);
-      }
-      if (this.packPuffsDone < 2 && this.phase >= 0.38 + this.packPuffsDone * 0.12) {
-        this.packPuffsDone++;
-        this.rig.root.updateWorldMatrix(true, true);
-        this.rig.getThrowHandWorldPosition(this.hand);
-        this.puffs.burst(this.hand.x, this.hand.y, this.hand.z, 4, 0.95);
-      }
-      if (!this.released && this.phase >= FriendlyGrinchRig.YARD_RELEASE_PHASE) {
-        this.released = true;
-        if (fighting && this.launchGrinchBall(playerPos)) {
-          result = this.emit('grinch_throw', 'Грумм бросает снежок!', this.hand.x, this.hand.y, this.hand.z);
+    // ---- Grinch explicit state machine: empty -> crafting -> holding -> throwing --------------------
+    if (fighting && this.hitReact <= 0) {
+      if (this.grinchBallState === 'empty') {
+        this.throwTimer -= dt;
+        if (this.throwTimer <= 0) {
+          this.grinchBallState = 'crafting';
+          this.phase = 0.001;
+          this.released = false;
+          this.scooped = false;
+          this.packPuffsDone = 0;
+        }
+      } else if (this.grinchBallState === 'crafting') {
+        this.phase += dt / GRINCH_WINDUP_TIME;
+        if (!this.scooped && this.phase >= 0.18) {
+          this.scooped = true;
+          const sx = g.x + Math.sin(this.yaw) * 0.42;
+          const sz = g.z + Math.cos(this.yaw) * 0.42;
+          this.puffs.burst(sx, this.getGroundY(sx, sz) + 0.08, sz, 8, 1.5);
+        }
+        if (this.packPuffsDone < 2 && this.phase >= 0.36 + this.packPuffsDone * 0.10) {
+          this.packPuffsDone++;
+          this.rig.root.updateWorldMatrix(true, true);
+          this.rig.getThrowHandWorldPosition(this.hand);
+          this.puffs.burst(this.hand.x, this.hand.y, this.hand.z, 4, 0.95);
+        }
+        if (this.phase >= FriendlyGrinchRig.YARD_CRAFT_END_PHASE) {
+          this.grinchBallState = 'holding';
+          this.phase = 0;
+          this.holdTimer = 1.15 + Math.random() * 0.95;
+        }
+      } else if (this.grinchBallState === 'holding') {
+        this.holdTimer -= dt;
+        if (this.holdTimer <= 0) {
+          this.grinchBallState = 'throwing';
+          this.phase = 0.58;
+          this.released = false;
+        }
+      } else if (this.grinchBallState === 'throwing') {
+        this.phase += dt / GRINCH_WINDUP_TIME;
+        if (!this.released && this.phase >= FriendlyGrinchRig.YARD_RELEASE_PHASE) {
+          this.released = true;
+          if (this.launchGrinchBall(playerPos)) {
+            result = this.emit('grinch_throw', 'Грумм бросает снежок!', this.hand.x, this.hand.y, this.hand.z);
+          }
+        }
+        if (this.phase >= 1) {
+          this.grinchBallState = 'empty';
+          this.phase = 0;
+          this.throwTimer = 1.0 + Math.random() * 1.1;
         }
       }
-      if (this.phase >= 1) this.phase = 0;
+    } else if (!fighting) {
+      this.grinchBallState = 'empty';
+      this.phase = 0;
+      this.holdTimer = 0;
     }
 
     // ---- Snowballs -----------------------------------------------------------------
@@ -818,6 +852,8 @@ export class YardSnowballFight {
             this.hitReact = 0.9;
             this.staggerGuard = 2.4;
             this.phase = 0;
+            this.holdTimer = 0;
+            this.grinchBallState = 'empty';
             this.throwTimer = Math.min(this.throwTimer, 1.15);
           }
           this.puffs.burst(p.x, p.y, p.z, 30, 4.8);
@@ -853,6 +889,7 @@ export class YardSnowballFight {
     const o = this.rigOpts;
     o.playerPos = playerPos;
     o.throwPhase = this.phase;
+    o.holdingSnowball = this.grinchBallState === 'holding';
     o.hitReactTimer = this.hitReact;
     o.laugh = Math.min(1, this.laugh * 1.5);
     const actualVx = (g.x - prevX) / Math.max(dt, 1e-4);

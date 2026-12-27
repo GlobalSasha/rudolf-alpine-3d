@@ -83,6 +83,10 @@ describe('Shredders PS5 snowpark rails, grind physics & cinematic camera', () =>
       const surface = new TrackSurface(track);
       const railsA = planRails(surface, track, [], []);
       const railsB = planRails(surface, track, [], []);
+      if (track.theme === 'cloud_freeride') {
+        expect(railsA).toEqual([]);
+        continue;
+      }
       expect(railsA.length).toBeGreaterThanOrEqual(2);
       expect(railsA.map((r) => r.id)).toEqual(railsB.map((r) => r.id));
       totalRails += railsA.length;

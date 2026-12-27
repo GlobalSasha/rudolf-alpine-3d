@@ -45,15 +45,15 @@ describe('Realistic two-handed snowball scoop, pack and throw animations', () =>
     expect(craftMesh.position.y).toBeLessThan(0.25);
     expect(craftMesh.scale.x).toBeGreaterThan(craftMesh.scale.y * 1.4);
 
-    // 2) Late pack (~1.15s total): standing upright, snowball lifted to chest & nearly round
-    expect(stepRudolf(rudolf, 0.81)).toBe(0);
+    // 2) Late pack (~0.95s total): standing upright, snowball lifted to chest & nearly round
+    expect(stepRudolf(rudolf, 0.61)).toBe(0);
     expect(rudolf.getSnowballStage()).toBe('pack');
     expect(craftMesh.visible).toBe(true);
     expect(craftMesh.position.y).toBeGreaterThan(0.75);
     expect(Math.abs(craftMesh.scale.x - craftMesh.scale.y)).toBeLessThan(0.35);
 
     // 3) Finish craft: holds round snowball ready in right paw
-    expect(stepRudolf(rudolf, SNOWBALL_CRAFT_DURATION - 1.15 + 0.05)).toBe(0);
+    expect(stepRudolf(rudolf, SNOWBALL_CRAFT_DURATION - 0.95 + 0.05)).toBe(0);
     expect(rudolf.getSnowballStage()).toBe('holding');
     expect(rudolf.isHoldingSnowball()).toBe(true);
     expect(heldMesh.visible).toBe(true);
@@ -155,8 +155,68 @@ describe('Realistic two-handed snowball scoop, pack and throw animations', () =>
         break;
       }
     }
-    // Should include both initial throwTimer (>=1.1s) + scoop/pack/windup (~1.68s)
-    expect(throwTime).toBeGreaterThan(2.4);
+    // Should include initial pause (>=0.85s) + crafting (~1.15s) + holding (>=1.15s) + throw (~0.50s)
+    expect(throwTime).toBeGreaterThan(3.0);
     fight.dispose();
+  });
+
+  it('supports 2-step triggerSnowballAction() (1st press holds, 2nd press throws) and keeps held snowball at full scale on RightArm', () => {
+    const rudolf = new RudolfController('');
+    const heldMesh = rudolf.root.getObjectByName('RudolfHeldSnowball') as THREE.Mesh;
+    const rightArm = rudolf.root.getObjectByName('RightArm') as THREE.Object3D;
+    expect(heldMesh.parent).toBe(rightArm);
+    expect((heldMesh.geometry as THREE.SphereGeometry).parameters.radius).toBeGreaterThanOrEqual(0.13);
+
+    // 1st press picks up & crafts (does NOT release!)
+    expect(rudolf.triggerSnowballAction()).toBe('picked_up');
+    expect(rudolf.triggerSnowballAction()).toBe('busy');
+    expect(stepRudolf(rudolf, SNOWBALL_CRAFT_DURATION + 0.1, 1.2)).toBe(0);
+    expect(rudolf.isHoldingSnowball()).toBe(true);
+    expect(heldMesh.visible).toBe(true);
+
+    const worldScale = heldMesh.getWorldScale(new THREE.Vector3());
+    expect(worldScale.x).toBeGreaterThanOrEqual(0.9);
+    expect(worldScale.y).toBeGreaterThanOrEqual(0.9);
+
+    // 2nd press throws exactly once
+    expect(rudolf.triggerSnowballAction()).toBe('thrown');
+    expect(rudolf.triggerSnowballAction()).toBe('busy');
+    expect(stepRudolf(rudolf, SNOWBALL_QUICK_THROW_DURATION + 0.05)).toBe(1);
+    expect(rudolf.isHoldingSnowball()).toBe(false);
+    expect(heldMesh.visible).toBe(false);
+    rudolf.dispose();
+  });
+
+  it('shows Грумм holding his snowball in a raised aiming hand between crafting and throwing', () => {
+    const fight = new YardSnowballFight(() => 0);
+    const g = fight.getGrinchPosition();
+    const player = { x: g.x - 4.0, y: 0, z: g.z + 2.5 };
+    fight.startFight();
+
+    const seen = new Set<string>();
+    let sawHoldingVisible = false;
+    for (let i = 0; i < 360; i++) {
+      fight.update(1 / 60, i / 60, player, false);
+      const st = fight.getGrinchBallState();
+      seen.add(st);
+      if (st === 'holding') {
+        const rig = fight.group.getObjectByName('FriendlyGrinch');
+        if (rig) sawHoldingVisible = true;
+      }
+    }
+    expect(seen.has('crafting')).toBe(true);
+    expect(seen.has('holding')).toBe(true);
+    expect(seen.has('throwing')).toBe(true);
+    expect(sawHoldingVisible).toBe(true);
+    fight.dispose();
+
+    // Verify FriendlyGrinchRig holdingSnowball pose keeps heldSnowball visible & arm raised
+    const grinch = new FriendlyGrinchRig();
+    for (let i = 0; i < 45; i++) {
+      grinch.update(1 / 60, i / 60, 'yard_snowball', { playerPos: player, throwPhase: 0, holdingSnowball: true });
+    }
+    expect(grinch.heldSnowball.visible).toBe(true);
+    expect(grinch.rightArm.rotation.x).toBeLessThan(-0.7);
+    grinch.dispose();
   });
 });

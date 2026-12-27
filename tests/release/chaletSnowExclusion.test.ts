@@ -62,3 +62,20 @@ describe('Chalet snow & blizzard exclusion volume', () => {
     expect(CHALET_SNOW_EXCLUSION.minZ).toBeLessThan(DEFAULT_CHALET_BOUNDS.minZ);
   });
 });
+
+describe('Village roof and doorway snow masks', () => {
+  it.each([
+    [-14, 0, -30], [-13.8, 1.24, -33.2], [-18.5, 1.5, -30], [-11.12, 1, -26.89], [-14, 5.4, -30],
+    [15, 0, -28], [15.2, 1.7, -31], [18.2, 2, -28], [17.12, 1.4, -25.517], [15, 5.1, -28],
+    [-19.8, -0.5, -35.3], [-8.2, 5.4, -24.7], [10.2, -0.5, -32.55], [19.8, 5.1, -23.45],
+  ])('keeps indoor sample (%s, %s, %s) dry', (x, y, z) => {
+    expect(isInsideChaletSnowExclusion(x, y, z)).toBe(true);
+  });
+
+  it.each([
+    [-8.19, 1.6, -30], [10.19, 1.2, -28], [0, 1.7, -22], [0, 2, -42], [-7.4, 3, -43.9],
+    [-14, 5.41, -30], [15, 5.11, -28], [15, 2, -23.44], [-14, 2, -24.69],
+  ])('keeps outdoor sample (%s, %s, %s) snowy', (x, y, z) => {
+    expect(isInsideChaletSnowExclusion(x, y, z)).toBe(false);
+  });
+});

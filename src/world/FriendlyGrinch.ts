@@ -22,6 +22,8 @@ export interface FriendlyGrinchUpdateOpts {
   playerPos?: Vec3;
   /** 0 = idle. 0→RELEASE_PHASE wind-up (snowball visible), then throw and follow-through up to 1. */
   throwPhase?: number;
+  /** True while Грумм holds a freshly packed snowball visibly raised and aims before throwing. */
+  holdingSnowball?: boolean;
   /** Seconds left of the dizzy flail/giggle wobble after being hit by a snowball. */
   hitReactTimer?: number;
   /** 0..1 belly-laugh intensity (after a throw). */
@@ -54,7 +56,7 @@ const FOREARM = 0.27;
 const WAVE_RADIUS = 3.2;
 const FOOT_SPLAY = 0.48;
 const LOW_SEAT = 0.45;
-const BALL_RADIUS = 0.095;
+const BALL_RADIUS = 0.138;
 /** Eyelid tilt around the eye centres, rad. Shut, the upper lids meet the fixed lower ones. */
 const LIDS_OPEN = -0.7;
 const LIDS_SHUT = 0.6;
@@ -987,7 +989,7 @@ function buildMaterials() {
     brass: new THREE.MeshStandardMaterial({ color: 0xe3ad3f, roughness: 0.3, metalness: 0.85 }),
     eye: new THREE.MeshStandardMaterial({ roughness: 0.1, ...(canPaint ? { map: paintEye() } : {}) }),
     glint: new THREE.MeshBasicMaterial({ color: 0xffffff }),
-    snow: new THREE.MeshStandardMaterial({ color: 0xf6fbff, roughness: 0.7, emissive: 0x9fd8ff, emissiveIntensity: 0.18 }),
+    snow: new THREE.MeshStandardMaterial({ color: 0xf7fbff, roughness: 0.56, emissive: 0x76c4ff, emissiveIntensity: 0.30 }),
     steam: new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.28, depthWrite: false }),
   };
 }
@@ -1003,6 +1005,8 @@ let sharedKit: ReturnType<typeof buildKit> | null = null;
 export class FriendlyGrinchRig {
   /** Throw phase at which the snowball leaves the hand on slope ambushes. */
   static readonly RELEASE_PHASE = 0.6;
+  /** Throw phase at which Грумм finishes scooping + packing in the yard and switches to holding. */
+  static readonly YARD_CRAFT_END_PHASE = 0.56;
   /** Throw phase at which the snowball leaves the hand after full yard scoop + pack. */
   static readonly YARD_RELEASE_PHASE = 0.82;
 
@@ -1104,9 +1108,9 @@ export class FriendlyGrinchRig {
     buildArm(this.leftArm, this.leftForearm, this.leftHand, 1);
     buildArm(this.rightArm, this.rightForearm, this.rightHand, -1);
 
-    // The ball lies against the right palm, its far side where the left palm meets it while packing
+    // The ball sits clearly out on the right palm, visible from both front and back angles
     this.heldSnowball = put(this.rightHand, kit.snowball, mat.snow, true);
-    this.heldSnowball.position.set(0.108, -0.115, 0.008);
+    this.heldSnowball.position.set(0.118, -0.115, 0.045);
     this.heldSnowball.scale.setScalar(BALL_RADIUS);
     this.heldSnowball.visible = false;
 
@@ -1309,7 +1313,7 @@ export class FriendlyGrinchRig {
 
     // ---- Cheerful wave (right hand, palm to the front) ----
     this.waveAmount +=
-      ((wantWave && throwPhase <= 0 && hit < 0.1 ? 1 : 0) - this.waveAmount) * (1 - Math.exp(-dt * 7));
+      ((wantWave && throwPhase <= 0 && !opts?.holdingSnowball && hit < 0.1 ? 1 : 0) - this.waveAmount) * (1 - Math.exp(-dt * 7));
     const wave = this.waveAmount;
     if (wave > 0.001) {
       rArmX += (-0.25 - rArmX) * wave;
@@ -1435,6 +1439,18 @@ export class FriendlyGrinchRig {
         hipsY += (-0.025 * wind + 0.02 * whip) * active;
         showBall = throwPhase > 0.04 && throwPhase < FriendlyGrinchRig.RELEASE_PHASE && hit < 0.1;
       }
+    } else if (mode === 'yard_snowball' && opts?.holdingSnowball && hit < 0.1) {
+      // Ready-aim stance: right hand raised clearly to the side/front holding the frosty snowball!
+      const bob = Math.sin(t * 3.4) * 0.05;
+      rArmX += (-1.18 + bob - rArmX) * 0.9;
+      rArmZ += (-0.42 - rArmZ) * 0.9;
+      rElbow += (-0.85 - rElbow) * 0.9;
+      rForeZ *= 0.2;
+      rTwist *= 0.2;
+      torsoY += -0.16;
+      lArmX += (-0.32 - lArmX) * 0.5;
+      lArmZ += (0.22 - lArmZ) * 0.5;
+      showBall = true;
     }
     this.heldSnowball.visible = showBall;
     this.heldSnowball.scale.set(

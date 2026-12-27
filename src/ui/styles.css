@@ -1853,6 +1853,13 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   background: rgba(242, 179, 90, 0.45);
 }
 
+.alpine-touch-btn.snowball-ready {
+  background: linear-gradient(135deg, rgba(245, 182, 72, 0.92), rgba(226, 128, 44, 0.92));
+  border-color: rgba(255, 240, 195, 0.95);
+  color: #162338;
+  box-shadow: 0 0 18px rgba(255, 200, 96, 0.55), inset 0 1px 4px rgba(255, 255, 255, 0.45);
+}
+
 .touch-ui :is(.alpine-controls-hint, .alpine-ride-hints, .ny-menu-footer, .alpine-prompt .alpine-keycap) {
   display: none;
 }

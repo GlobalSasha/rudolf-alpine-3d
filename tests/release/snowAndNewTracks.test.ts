@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { TRACK_LIST, TRACKS } from '../../src/data/tracks';
+import { planRails, planTrackFeatures } from '../../src/world/SlopeWorld';
 import { TrackSurface } from '../../src/world/Surface';
 
 describe('Astra 6.3 velvety snow overhaul & new panoramic tracks', () => {
@@ -18,8 +19,8 @@ describe('Astra 6.3 velvety snow overhaul & new panoramic tracks', () => {
     expect(src).toContain('clamp(vSnowUv.y, 0.0, 1.0)');
   });
 
-  it('registers Golden Valley (Blue golden-hour village) and Taiga Glade (Red forest corridor)', () => {
-    expect(TRACK_LIST).toHaveLength(16);
+  it('registers Golden Valley (Blue golden-hour village), Taiga Glade (Red forest corridor), Cloud Freeride (powder), and Aurora Night', () => {
+    expect(TRACK_LIST).toHaveLength(18);
 
     const gv = TRACKS.golden_valley;
     expect(gv.name).toBe('Золотая долина');
@@ -41,5 +42,29 @@ describe('Astra 6.3 velvety snow overhaul & new panoramic tracks', () => {
       expect(Number.isFinite(mid.height)).toBe(true);
       expect(Number.isFinite(mid.normal.y)).toBe(true);
     }
+
+    // Pure high-mountain powder freeride above the clouds (zero lifts, houses, rails, or arcade gates)
+    const fr = TRACKS.cloud_freeride;
+    expect(fr.name).toBe('Облачный гребень');
+    expect(fr.difficulty).toBe('Blue');
+    expect(fr.theme).toBe('cloud_freeride');
+    expect(fr.turns.some((p) => p.steepness >= 1.45)).toBe(true);
+    expect(fr.turns.some((p) => p.steepness <= 1.05)).toBe(true);
+    const frSurface = new TrackSurface(fr);
+    expect(frSurface.sampleSurface(frSurface.sampleSurface(0, 400).centerX, 400).snowType).toBe('powder');
+    expect(frSurface.getObstaclesNear(400, 300).some((o) => o.kind === 'gate_post')).toBe(false);
+    expect(planTrackFeatures(frSurface, fr, [])).toEqual([]);
+    expect(planRails(frSurface, fr, frSurface.getGifts(), [])).toEqual([]);
+
+    // Gentle, scenic starry night trail under Aurora Borealis
+    const an = TRACKS.aurora_night;
+    expect(an.name).toBe('Ночная сказка');
+    expect(an.difficulty).toBe('Green');
+    expect(an.theme).toBe('night_aurora');
+    expect(an.twilight).toBe(true);
+    expect(an.baseHalfWidth).toBeGreaterThanOrEqual(25);
+    expect(an.iceZones).toHaveLength(0);
+    const anSurface = new TrackSurface(an);
+    expect(Number.isFinite(anSurface.sampleSurface(0, an.length * 0.5).height)).toBe(true);
   });
 });

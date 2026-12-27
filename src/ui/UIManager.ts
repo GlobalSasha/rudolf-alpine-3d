@@ -469,8 +469,8 @@ const HINT_COPY: Record<HintContext, { keyboard: string; touch: string }> = {
     touch: 'Стик — ходьба, кнопка — действие. Выход во двор — через дверь.',
   },
   yard: {
-    keyboard: 'Тропинка с фонарями ведёт к лыжам. E — действие, Пробел — снежок.',
-    touch: 'Тропинка с фонарями ведёт к лыжам. Кнопки — действие и снежок.',
+    keyboard: 'Тропинка с фонарями ведёт к лыжам. Пробел — взять снежок, ещё раз — бросить.',
+    touch: 'Тропинка с фонарями ведёт к лыжам. Кнопка снежка: 1-й раз — взять, 2-й — бросить.',
   },
   riding: {
     keyboard: 'A/D — поворот, W — разгон, S — тормоз, Shift — ускорение, Пробел — прыжок, Esc — пауза.',
@@ -935,9 +935,9 @@ export class UIManager {
     const { active, rank, totalStars } = state;
     const content = `<span class="club-avatar">${escapeUI(active.avatar)}</span>
       <span class="club-identity"><b>${escapeUI(active.name)}</b><small>Ранг ${rank.rank}</small></span>
-      <span class="club-wallet">🍪 ${active.cookies} <strong>★ ${totalStars}/48</strong></span>`;
+      <span class="club-wallet">🍪 ${active.cookies} <strong>★ ${totalStars}/${TRACK_LIST.length * 3}</strong></span>`;
     this.root.querySelectorAll('[data-role="profile"]').forEach(el => { el.innerHTML = content; });
-    this.q('[data-role="total-stars"]').textContent = `★ ${totalStars} / 48`;
+    this.q('[data-role="total-stars"]').textContent = `★ ${totalStars} / ${TRACK_LIST.length * 3}`;
     if (this.isGearSelectOpen()) {
       this.renderTrackCards();
       this.requestGhostOptions();
@@ -1146,6 +1146,10 @@ export class UIManager {
     this.promptKeyEl.textContent = prompt.keyHint;
     this.promptTextEl.textContent = prompt.label;
     this.promptEl.classList.remove('alpine-hidden');
+  }
+
+  public setYardSnowballState(state: 'idle' | 'crafting' | 'holding'): void {
+    this.touchControls?.setSnowballState(state);
   }
 
   public setCountdown(label: string | null): void {
@@ -1771,7 +1775,7 @@ export class UIManager {
               <span class="alpine-location-name" data-role="location-label">Шале Рудольфа</span>
             </div>
             <div class="alpine-controls-hint">
-              WASD — ходьба · Мышь — обзор · E — действие · Пробел — снежки во дворе · 1/2/3 — погода
+              WASD — ходьба · Мышь — обзор · E — действие · Пробел — взять/бросить снежок · 1/2/3 — погода
             </div>
           </div>
 
@@ -1984,7 +1988,7 @@ export class UIManager {
                   })
                   .join('')}
               </div>
-              <span class="gs-counter" data-role="total-stars">★ 0 / 48</span>
+              <span class="gs-counter" data-role="total-stars">★ 0 / ${TRACK_LIST.length * 3}</span>
               <span class="gs-counter" data-role="slide-counter">1 / ${TRACK_LIST.length}</span>
             </div>
             <div class="gs-shell">

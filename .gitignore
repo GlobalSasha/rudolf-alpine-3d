@@ -22,3 +22,4 @@ macos-dist/
 *.dmg
 
 .omx/
+store-assets/trailer/*.mp4

@@ -456,6 +456,10 @@ describe('Arcade turbo gates, bonus slalom & snowmen on the piste', () => {
       const surface = new TrackSurface(track);
       const gifts = surface.getGifts();
       const features = planTrackFeatures(surface, track, gifts);
+      if (track.theme === 'cloud_freeride') {
+        expect(features, track.id).toEqual([]);
+        continue;
+      }
       expect(planTrackFeatures(surface, track, gifts), track.id).toEqual(features);
       expect(new Set(features.map((f) => f.id)).size).toBe(features.length);
       const count = (kind: string) => features.filter((f) => f.kind === kind).length;
@@ -497,7 +501,11 @@ describe('Arcade turbo gates, bonus slalom & snowmen on the piste', () => {
     for (const track of TRACK_LIST) {
       const base = new TrackSurface(track);
       const surface = withArcadeFeatures(base, planTrackFeatures(base, track, base.getGifts()), planMegaJumps(track));
-      expect(surface.getFeatures?.().length).toBeGreaterThan(0);
+      if (track.theme !== 'cloud_freeride') {
+        expect(surface.getFeatures?.().length).toBeGreaterThan(0);
+      } else {
+        expect(surface.getFeatures?.().length).toBe(0);
+      }
       expect(surface.getTunnels?.()).toEqual(base.getTunnels());
       const r = createInitialRiderState('snowboard', surface);
       for (let i = 0; i < 1800; i++) {

@@ -38,6 +38,12 @@ unzip -l rudolf-alpine-release.apk | grep -E '\.glb\.bin|baseColor_' || echo "CL
   - `tablet7_foldable.png` (`768×840` @ 2×)
   - `tablet10_landscape.png` (`1180×820` @ 2×)
 
+### Видео-трейлеры (30 с, H.264 + AAC 48 kHz stereo, русские титры)
+- **`store-assets/trailer/rudolf-alpine-trailer-16x9-1080p60.mp4`** — `1920×1080`, `60 fps`, `yuv420p`, `~30.0 с`, звук `-16.3 dB mean / -1.4 dB peak` — для **RuStore**, **Google Play** (YouTube) и промо-страниц.
+- **`store-assets/trailer/rudolf-alpine-trailer-9x16-1080p60.mp4`** — `1080×1920`, `60 fps`, `yuv420p`, `~30.0 с`, безопасная зона титров под **YouTube Shorts / Reels / Telegram**.
+- Структура (гибрид): 3D-интро в Blender 5.2.1 EEVEE → двор шале и снежки с Груммом → Sunnegga с отрядом пингвинов → «Звёздный Альпбург» → дуэль с Груммом на закате → ледяной тоннель на санках и праздничные шахматы → финальный пэкшот с иконкой и плашками RuStore / Google Play / Web.
+- *Примечание:* файлы `store-assets/trailer/*.mp4` добавлены в `.gitignore`, чтобы не раздувать репозиторий; исходники готовы для прямой загрузки в консоли магазинов.
+
 ## 4. Метаданные для карточек магазинов
 
 ### RuStore (RU)

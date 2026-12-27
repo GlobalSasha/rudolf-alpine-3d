@@ -39,7 +39,9 @@ export type TrackId =
   | 'aiguille_midi'
   | 'starspire'
   | 'golden_valley'
-  | 'taiga_glade';
+  | 'taiga_glade'
+  | 'cloud_freeride'
+  | 'aurora_night';
 
 export type FlipKind =
   | 'none' | 'backflip' | 'frontflip' | 'misty'
@@ -251,7 +253,7 @@ export interface TrackDefinition {
   jumps: TrackJump[];
   iceZones: Array<{ zStart: number; zEnd: number }>;
   tunnels?: TrackTunnel[];
-  theme?: 'magic_town' | 'golden_valley' | 'taiga_glade';
+  theme?: 'magic_town' | 'golden_valley' | 'taiga_glade' | 'cloud_freeride' | 'night_aurora';
   twilight?: boolean;
   goldenHour?: boolean;
   rooftops?: Array<{ zStart: number; zTop: number; zEnd: number; xOffset: number; width: number; height: number }>;
@@ -541,7 +543,8 @@ export interface RunResult {
 }
 
 export interface InteractablePrompt {
-  id: 'fireplace' | 'sofa' | 'cocoa' | 'tangerines' | 'chess' | 'door_exit' | 'door_enter' | 'ski_rack' | 'snowballs';
+  id: 'fireplace' | 'sofa' | 'cocoa' | 'tangerines' | 'chess' | 'door_exit' | 'door_enter' | 'ski_rack' | 'snowballs'
+    | 'pub_ale' | 'grumm_workbench' | 'carousel';
   label: string;
   keyHint: string;
 }

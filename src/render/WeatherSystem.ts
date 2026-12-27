@@ -1,3 +1,5 @@
+import { VILLAGE_SNOW_EXCLUSIONS, containsXZ } from '../world/VillageLayout';
+export { VILLAGE_SNOW_EXCLUSIONS } from '../world/VillageLayout';
 import * as THREE from 'three';
 import type { Vec3, WeatherKind, WeatherState } from '../core/Contracts';
 import type { AlpineSky } from './Sky';
@@ -77,6 +79,9 @@ export function isInsideChaletSnowExclusion(x: number, y: number, z: number): bo
     y >= b.minY &&
     y <= b.ridgeY - b.roofSlope * ax;
   if (insideMainShell) return true;
+  for (const room of VILLAGE_SNOW_EXCLUSIONS) {
+    if (y >= room.minY && y <= room.maxY && containsXZ(room, x, z)) return true;
+  }
   return (
     ax <= b.porchHalfX &&
     z >= b.porchMinZ &&
@@ -129,7 +134,10 @@ void main() {
     worldPos.z <= ${CHALET_SNOW_EXCLUSION.porchMaxZ.toFixed(2)} &&
     worldPos.y >= ${CHALET_SNOW_EXCLUSION.minY.toFixed(2)} &&
     worldPos.y <= ${CHALET_SNOW_EXCLUSION.porchMaxY.toFixed(2)};
-  bool insideChalet = uChaletExclude > 0.5 && (insideMainShell || insidePorch);
+  bool insideVillage = ${VILLAGE_SNOW_EXCLUSIONS.map(b => `(
+    all(greaterThanEqual(worldPos.xyz, vec3(${b.minX}, ${b.minY}, ${b.minZ}))) &&
+    all(lessThanEqual(worldPos.xyz, vec3(${b.maxX}, ${b.maxY}, ${b.maxZ}))))`).join(' || ')};
+  bool insideChalet = uChaletExclude > 0.5 && (insideMainShell || insidePorch || insideVillage);
 
   // Density gate so light sun flurries show fewer flakes than snow/blizzard
   float activeGate = step(aSeed.x, clamp(uSnowfall * 1.05, 0.0, 1.0));
@@ -196,6 +204,7 @@ export class WeatherSystem {
   private readonly clearGroundColor = new THREE.Color(0x466891);
   private readonly stormGroundColor = new THREE.Color(0x3a4d66);
   private twilight = false;
+  private nightAurora = false;
   private goldenHour = false;
   private chaletExclusionEnabled = true;
   private shadowTexelSize = 0;
@@ -284,6 +293,12 @@ export class WeatherSystem {
     this.setWeather(this.target.kind, true);
   }
 
+  public setNightAurora(enabled: boolean): void {
+    if (this.nightAurora === enabled) return;
+    this.nightAurora = enabled;
+    this.setWeather(this.target.kind, true);
+  }
+
   public setGoldenHour(enabled: boolean): void {
     if (this.goldenHour === enabled) return;
     this.goldenHour = enabled;
@@ -292,7 +307,16 @@ export class WeatherSystem {
 
   public setWeather(kind: WeatherKind, immediate = false): void {
     this.target = cloneWeatherState(WEATHER_PRESETS[kind]);
-    if (this.twilight) {
+    if (this.twilight && this.nightAurora) {
+      // Magical cozy starry night under Aurora Borealis: deep indigo shadows so golden trail lamps pop!
+      this.target.skyTopHex = 0x050b20;
+      this.target.skyHorizonHex = 0x1a2d5a;
+      this.target.sunColorHex = 0x9ec6ff;
+      this.target.ambientColorHex = 0x3d60a8;
+      this.target.sunIntensity = 0.46;
+      this.target.fogDensity = Math.max(0.0011, Math.min(this.target.fogDensity, 0.0017));
+      this.target.sparkleStrength = 1.0;
+    } else if (this.twilight) {
       // Preserve wind and snowfall choices while keeping the night palette.
       this.target.skyTopHex = 0x101b43;
       this.target.skyHorizonHex = 0x858ab3;
@@ -386,6 +410,7 @@ export class WeatherSystem {
     // Update directional sun light & texel-snapped shadow frustum
     if (sky) {
       sky.setTwilight(this.twilight);
+      sky.setAurora(this.twilight && this.nightAurora ? 1.0 : 0.0);
       sky.setGoldenHour(this.goldenHour && !this.twilight);
       this.sunDir.copy(sky.getSunDirection());
     }
@@ -429,7 +454,10 @@ export class WeatherSystem {
     this.hemiLight.groundColor.copy(this.clearGroundColor).lerp(this.stormGroundColor, storm);
     this.hemiLight.intensity = THREE.MathUtils.lerp(0.56, 0.70, this.current.sunIntensity);
 
-    if (this.twilight) {
+    if (this.twilight && this.nightAurora) {
+      this.hemiLight.groundColor.setHex(0x1f3562);
+      this.hemiLight.intensity = 0.58;
+    } else if (this.twilight) {
       this.hemiLight.groundColor.setHex(0xcbb0a1);
       this.hemiLight.intensity = 0.90;
     } else if (this.goldenHour) {

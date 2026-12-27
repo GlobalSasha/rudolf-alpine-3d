@@ -31,6 +31,7 @@ uniform float uStormFactor;
 uniform float uTime;
 uniform float uCloudTime;
 uniform bool uTwilight;
+uniform float uAurora;
 
 varying vec3 vWorldDir;
 
@@ -106,9 +107,10 @@ vec3 twilightSky(vec3 dir) {
   float separation = length(dir - moonDir);
   vec3 pearl = vec3(0.69, 0.83, 1.0);
   vec2 uv = dir.xz / (1.0 + elev);
-  float stars = winterStars(uv, 116.0, 0.87, 0.112) * 0.8
-              + winterStars(uv + 0.31, 48.0, 0.92, 0.085) * 2.3;
-  sky += pearl * stars * smoothstep(0.07, 0.30, elev);
+  float starBoost = mix(1.0, 1.55, uAurora);
+  float stars = (winterStars(uv, 116.0, 0.87, 0.112) * 0.8
+              + winterStars(uv + 0.31, 48.0, 0.92, 0.085) * 2.3) * starBoost;
+  sky += pearl * stars * smoothstep(0.05, 0.26, elev);
 
   // The lunar disc, forward scatter and 22-degree ice halo sit behind the cloud deck.
   float halo = 1.0 - smoothstep(0.0, 0.028, abs(separation - 0.382));
@@ -119,11 +121,33 @@ vec3 twilightSky(vec3 dir) {
     sky += vec3(1.0, 0.97, 0.88) * (2.1 - maria) * (1.0 - smoothstep(0.037, 0.039, separation));
   }
 
+  // Living Aurora Borealis curtains shimmering smoothly across the starry night sky
+  if (uAurora > 0.01 && elev > 0.05) {
+    vec2 ap = dir.xz / (elev + 0.32);
+    float band1 = sin(ap.x * 1.45 + skyNoise(vec2(ap.x * 0.7, uTime * 0.04)) * 2.4 + uTime * 0.08);
+    float dist1 = abs(ap.y - 1.15 - band1 * 0.55);
+    float rays1 = 0.55 + 0.45 * sin(ap.x * 18.0 + uTime * 0.42 + skyNoise(ap * 2.2) * 5.5);
+    float curtain1 = exp(-dist1 * dist1 * 5.2) * rays1 * smoothstep(0.06, 0.22, elev) * (1.0 - smoothstep(0.58, 0.85, elev));
+
+    float band2 = sin(ap.x * 1.12 - skyNoise(vec2(ap.x * 0.55 + 4.1, uTime * 0.032)) * 2.1 - uTime * 0.06);
+    float dist2 = abs(ap.y - 0.48 - band2 * 0.42);
+    float rays2 = 0.50 + 0.50 * sin(ap.x * 14.0 - uTime * 0.35 + skyNoise(ap * 1.8 + 7.3) * 4.8);
+    float curtain2 = exp(-dist2 * dist2 * 6.5) * rays2 * smoothstep(0.08, 0.28, elev) * (1.0 - smoothstep(0.62, 0.88, elev));
+
+    float hGrad = smoothstep(0.08, 0.56, elev);
+    vec3 emerald = vec3(0.14, 0.96, 0.68);
+    vec3 azure = vec3(0.22, 0.62, 1.0);
+    vec3 violet = vec3(0.68, 0.34, 0.96);
+    vec3 aurCol1 = mix(emerald, mix(azure, violet, smoothstep(0.35, 1.0, hGrad)), hGrad);
+    vec3 aurCol2 = mix(vec3(0.10, 0.86, 0.82), violet, smoothstep(0.15, 0.85, hGrad));
+    sky += (aurCol1 * curtain1 * 0.78 + aurCol2 * curtain2 * 0.54) * uAurora;
+  }
+
   if (elev > 0.012) {
     vec2 p = dir.xz / (elev + 0.20) * vec2(0.92, 1.42);
     p += vec2(0.006, -0.003) * uCloudTime;
     float density = skyFbm4(p);
-    float cover = smoothstep(0.43, 0.69, density + 0.09 * uStormFactor);
+    float cover = smoothstep(0.43 + 0.18 * uAurora, 0.69 + 0.16 * uAurora, density + 0.09 * uStormFactor);
     float rim = 4.0 * cover * (1.0 - cover);
     float sunset = max(0.0, dir.z * 0.66 + dir.x * 0.74) * (1.0 - smoothstep(0.06, 0.4, elev));
     vec3 belly = mix(vec3(0.028, 0.041, 0.095), uHorizonColor * 0.74, 1.0 - cover);
@@ -316,6 +340,7 @@ export class AlpineSky {
       uTime: { value: 0.0 },
       uCloudTime: { value: 0.0 },
       uTwilight: { value: false },
+      uAurora: { value: 0.0 },
     };
 
     this.material = new THREE.ShaderMaterial({
@@ -384,6 +409,10 @@ export class AlpineSky {
 
   public setTwilight(enabled: boolean): void {
     this.material.uniforms.uTwilight.value = enabled;
+  }
+
+  public setAurora(strength: number): void {
+    this.material.uniforms.uAurora.value = THREE.MathUtils.clamp(strength, 0, 1);
   }
 
   public setGoldenHour(enabled: boolean): void {

@@ -29,6 +29,7 @@ import { SlopeGrinchAmbush, type SlopeAmbushEvent } from '../gameplay/SnowballFi
 import type { MovingObstacle } from '../gameplay/RideMoments';
 import { PenguinSkiSquad, type PenguinSquadEvent } from './PenguinSkiSquad';
 import { IceReflectionLayer } from '../render/IceReflection';
+import { LightPools, radialTexture, type LightPool } from '../render/LightPools';
 
 interface GiftVisual {
   id: string;
@@ -198,6 +199,9 @@ export function planTrackFeatures(
     return true;
   };
 
+  if (track.theme === 'cloud_freeride') {
+    return features;
+  }
   if (track.theme === 'magic_town') {
     for (const z of [230, 468, 1250, 1460]) place('turbo_gate', z, 0, 3.4, 5);
     for (const z of [1605, 1628, 1652]) place('slalom_gate', z, z === 1628 ? -0.18 : 0.18, 2, 2.5);
@@ -232,6 +236,9 @@ export function planTrackFeatures(
 
 export function planRails(surface: SurfaceSampler, track: TrackDefinition, gifts: GiftItem[], features: TrackFeature[]) {
   const rails: SlopeRail[] = [];
+  if (track.theme === 'cloud_freeride') {
+    return rails;
+  }
   if (track.theme === 'magic_town') {
     return [155, 895, 1575].map((zStart, i): SlopeRail => {
       const a = surface.sampleSurface(0, zStart);
@@ -484,6 +491,12 @@ export class SlopeWorld {
   private grinchAmbush: SlopeGrinchAmbush | null = null;
   private penguinSquad: PenguinSkiSquad | null = null;
   private iceReflections: IceReflectionLayer | null = null;
+  private cloudSea: THREE.InstancedMesh | null = null;
+  private cloudSeaData: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; phase: number; drift: number }> = [];
+  private readonly cloudDummy = new THREE.Object3D();
+  private nightTrailGroup: THREE.Group | null = null;
+  private nightLightPools: LightPools | null = null;
+  private nightMotes: THREE.Points | null = null;
   private iceReflectionsEnabled = false;
   private fastTerrain = false;
   private built = false;
@@ -660,19 +673,25 @@ export class SlopeWorld {
 
     // 3. Load optional GLB assets from shared cache (zero repeat fetch/parse on track switches!)
     const town = this.track.theme === 'magic_town';
+    const isFreeride = this.track.theme === 'cloud_freeride';
+    const isNightAurora = this.track.theme === 'night_aurora';
     const [spruceRoot, propsRoot, wildlifeRoot, penguinsRoot, townGlb, chaletsRoot] = await Promise.all([
       SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=9', 'tree'),
       SlopeWorld.loadCachedGltf('./assets/props.glb?v=7', 'props'),
-      town ? null : SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=4'),
+      town || isFreeride ? null : SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=4'),
       SlopeWorld.loadCachedGltf('./assets/penguins.glb?v=3'),
       town ? SlopeWorld.loadCachedGltf('./assets/magic_town.glb?v=4', 'town') : null,
-      town ? null : SlopeWorld.loadCachedGltf('./assets/alpine_chalets.glb?v=3', 'chalets'),
+      town || isFreeride ? null : SlopeWorld.loadCachedGltf('./assets/alpine_chalets.glb?v=3', 'chalets'),
     ]);
 
     // 4. Instanced forest + rocks + slalom gates + mountain/ice tunnels + wildlife spectators + piste markers + jump kickers + living resort props + finish arch
     if (town) {
       this.town = new MagicTownWorld(this.track, this.surface, townGlb, spruceRoot);
       this.group.add(this.town.root);
+    } else if (isFreeride) {
+      // Pure wild high-mountain powder freeride: zero lifts, zero huts, zero fences, zero piste markers, zero Grumm ambush!
+      this.buildObstaclesAndForest(spruceRoot, propsRoot);
+      this.buildCloudSea();
     } else {
       this.buildObstaclesAndForest(spruceRoot, propsRoot);
       if (this.track.theme === 'golden_valley') {
@@ -692,6 +711,10 @@ export class SlopeWorld {
 
       this.grinchAmbush = new SlopeGrinchAmbush(this.surface, this.track);
       this.group.add(this.grinchAmbush.group);
+
+      if (isNightAurora) {
+        this.buildNightTrailLights();
+      }
     }
     this.buildArcadeFeatures();
     this.buildRails();
@@ -1700,9 +1723,12 @@ export class SlopeWorld {
         // R = piste mask (1 inside trackHalfWidth, smooth fade into powder)
         // G = ice mask (1 on ice zones)
         // B = snow AO (subtle darkening in concave hollows & outer banks)
+        const isFreerideTerrain = this.track.theme === 'cloud_freeride';
         const pisteEdge = s.trackHalfWidth;
-        const pisteMask = 1.0 - THREE.MathUtils.smoothstep(s.distanceToCenter, pisteEdge * 0.82, pisteEdge * 1.18);
-        const iceMask = s.snowType === 'ice' ? 1.0 : 0.0;
+        const pisteMask = isFreerideTerrain
+          ? 0.0
+          : 1.0 - THREE.MathUtils.smoothstep(s.distanceToCenter, pisteEdge * 0.82, pisteEdge * 1.18);
+        const iceMask = isFreerideTerrain ? 0.0 : s.snowType === 'ice' ? 1.0 : 0.0;
         const hollowAO = THREE.MathUtils.clamp(0.95 - Math.max(0, s.curvature) * 1.4, 0.72, 1.0);
         const bankAO = THREE.MathUtils.clamp(1.0 - Math.max(0, (s.distanceToCenter - pisteEdge) / 65) * 0.16, 0.82, 1.0);
 
@@ -1711,10 +1737,9 @@ export class SlopeWorld {
         colors[vPtr + 2] = hollowAO * bankAO;
 
         // Local corduroy mask encoded in UV.y (Astra 6.3 P1):
-        // Open piste stays soft velvety snow (0..0.20), occasional fresh patches 0.35..0.52,
-        // kicker approaches/ramps 0.65..0.85, powder/ice 0.
+        // Freeride stays 100% untouched deep powder (0); open piste stays soft velvety snow (0..0.20).
         let groomWeight = 0;
-        if (pisteMask > 0.15 && iceMask < 0.5) {
+        if (!isFreerideTerrain && pisteMask > 0.15 && iceMask < 0.5) {
           const seedPhase = (this.track.seed % 997) * 0.017;
           const patchWave =
             0.5 +
@@ -1778,15 +1803,350 @@ export class SlopeWorld {
 
   private buildMountainRange(): void {
     const len = this.track.length;
+    const isFreeride = this.track.theme === 'cloud_freeride';
     this.mountainRange = new AlpineMountainRange({
       length: len,
-      verticalDrop: this.track.verticalDrop,
+      verticalDrop: isFreeride ? Math.round(this.track.verticalDrop * 1.16) : this.track.verticalDrop,
       seed: this.track.seed,
-      valleyHalfWidth: 108,
+      valleyHalfWidth: isFreeride ? 128 : 108,
       sampleCenterX: (z) => this.surface.sampleSurface(0, THREE.MathUtils.clamp(z, 0, len)).centerX,
       sampleBaseY: (z) => this.surface.sampleSurface(0, THREE.MathUtils.clamp(z, 0, len)).height,
     });
     this.group.add(this.mountainRange.group);
+  }
+
+  /**
+   * Lush drifting sea of soft, feathered volumetric-feel alpine clouds suspended below & around
+   * the high-altitude freeride ridge (`cloud_freeride`). Zero hard edges, single draw call.
+   */
+  private buildCloudSea(): void {
+    const len = this.track.length;
+    let rng = (this.track.seed ^ 0x5c10d9) >>> 0;
+    const next = () => {
+      rng = (rng * 1664525 + 1013904223) >>> 0;
+      return rng / 0xffffffff;
+    };
+
+    const geo = this.trackGeo(new THREE.PlaneGeometry(1, 1));
+    const mat = this.trackMat(
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: {
+          uTime: { value: 0 },
+        },
+        vertexShader: /* glsl */ `
+          attribute float aSeed;
+          attribute float aOpacity;
+          varying vec2 vUv;
+          varying float vSeed;
+          varying float vOpacity;
+          void main() {
+            vUv = uv;
+            vSeed = aSeed;
+            vOpacity = aOpacity;
+            // Camera-facing billboard anchored at instance center using instance scale X/Y
+            vec3 center = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+            float sx = length(instanceMatrix[0].xyz);
+            float sy = length(instanceMatrix[1].xyz);
+            vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+            vec3 up    = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+            vec3 worldPos = center + right * (position.x * sx) + up * (position.y * sy);
+            gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          varying vec2 vUv;
+          varying float vSeed;
+          varying float vOpacity;
+          float chash(vec2 p) {
+            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+          }
+          float cnoise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            vec2 u = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(chash(i), chash(i + vec2(1.0, 0.0)), u.x),
+              mix(chash(i + vec2(0.0, 1.0)), chash(i + vec2(1.0, 1.0)), u.x),
+              u.y
+            );
+          }
+          float cfbm(vec2 p) {
+            return cnoise(p) * 0.56 + cnoise(p * 2.07 + 13.7) * 0.30 + cnoise(p * 4.19 - 7.3) * 0.14;
+          }
+          void main() {
+            vec2 q = vUv * 2.0 - 1.0;
+            // Broad flat cumulus silhouette with soft billowy top
+            float radial = length(q * vec2(0.95, 1.32));
+            float n = cfbm(vUv * 3.8 + vec2(vSeed * 17.3, vSeed * 9.1));
+            float density = smoothstep(0.98, 0.28, radial - (n - 0.5) * 0.55);
+            if (density < 0.01) discard;
+            // Warm sunlit crown fading into cool alpine-blue cloud belly
+            float lightMix = clamp(vUv.y * 0.85 + n * 0.32 - 0.08, 0.0, 1.0);
+            vec3 belly = vec3(0.66, 0.78, 0.94);
+            vec3 crown = vec3(1.0, 0.99, 0.97);
+            vec3 col = mix(belly, crown, smoothstep(0.18, 0.82, lightMix));
+            gl_FragColor = vec4(col, density * vOpacity);
+          }
+        `,
+      }),
+    );
+
+    const data: typeof this.cloudSeaData = [];
+    // Soft rolling valley cloud banks sitting cleanly below & beyond the overlooks (never blocking the piste!)
+    for (let z = -20; z < len + 520; z += 48) {
+      const sample = this.surface.sampleSurface(0, THREE.MathUtils.clamp(z, 0, len));
+      const baseY = sample.height - (z > len ? (z - len) * 0.14 : 0);
+      for (const side of [-1, 1]) {
+        for (let k = 0; k < 2; k++) {
+          const distX = sample.trackHalfWidth + 46 + k * 62 + next() * 38;
+          const x = sample.centerX + side * distX;
+          const y = baseY - (10 + k * 14 + next() * 14);
+          data.push({
+            x,
+            y,
+            z: z + (next() - 0.5) * 34,
+            sx: 95 + next() * 90,
+            sy: 38 + next() * 28,
+            sz: 1,
+            ry: 0,
+            phase: next() * Math.PI * 2,
+            drift: 0.7 + next() * 1.1,
+          });
+        }
+      }
+      // Dreamy high-altitude cumulus bands drifting across the distant mountain vista
+      if (z > 80 && z < len - 80 && Math.floor(z / 48) % 3 === 0) {
+        const s2 = this.surface.sampleSurface(0, THREE.MathUtils.clamp(z + 320, 0, len));
+        data.push({
+          x: s2.centerX + (next() - 0.5) * 240,
+          y: s2.height + 34 + next() * 36,
+          z: z + 320,
+          sx: 150 + next() * 110,
+          sy: 48 + next() * 30,
+          sz: 1,
+          ry: 0,
+          phase: next() * Math.PI * 2,
+          drift: 1.0 + next() * 0.9,
+        });
+      }
+    }
+    // Sweeping distant horizon cloud carpet beyond the finish ridge
+    const endSample = this.surface.sampleSurface(0, len);
+    for (let i = 0; i < 40; i++) {
+      data.push({
+        x: endSample.centerX + (next() - 0.5) * 580,
+        y: endSample.height - 14 - next() * 44,
+        z: len + 90 + next() * 460,
+        sx: 140 + next() * 120,
+        sy: 46 + next() * 34,
+        sz: 1,
+        ry: 0,
+        phase: next() * Math.PI * 2,
+        drift: 0.6 + next() * 1.0,
+      });
+    }
+
+    const seeds = new Float32Array(data.length);
+    const opacities = new Float32Array(data.length);
+    for (let i = 0; i < data.length; i++) {
+      seeds[i] = next();
+      opacities[i] = 0.42 + next() * 0.28;
+    }
+    geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+    geo.setAttribute('aOpacity', new THREE.InstancedBufferAttribute(opacities, 1));
+
+    const mesh = new THREE.InstancedMesh(geo, mat, data.length);
+    mesh.name = 'CloudSea';
+    mesh.frustumCulled = false;
+    mesh.renderOrder = -2;
+    this.cloudSeaData = data;
+    for (let i = 0; i < data.length; i++) {
+      const c = data[i]!;
+      this.cloudDummy.position.set(c.x, c.y, c.z);
+      this.cloudDummy.rotation.set(0, 0, 0);
+      this.cloudDummy.scale.set(c.sx, c.sy, 1);
+      this.cloudDummy.updateMatrix();
+      mesh.setMatrixAt(i, this.cloudDummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    this.cloudSea = mesh;
+    this.group.add(mesh);
+  }
+
+  /**
+   * Magical night-trail illumination for `aurora_night`: wrought-iron alpine lamps along both edges,
+   * warm golden `LightPools` hugging snow normals, festive overhead string-light arches & twinkling motes.
+   */
+  private buildNightTrailLights(): void {
+    const group = new THREE.Group();
+    group.name = 'NightTrailLights';
+
+    const lampPositions: Array<{ x: number; y: number; z: number; yaw: number; side: number }> = [];
+    const pools: LightPool[] = [];
+    const len = this.track.length;
+
+    for (let z = 24; z < len - 36; z += 42) {
+      const center = this.surface.sampleSurface(0, z);
+      const ahead = this.surface.sampleSurface(0, Math.min(len, z + 6));
+      const yaw = Math.atan2(ahead.centerX - center.centerX, 6);
+      for (const side of [-1, 1]) {
+        const x = center.centerX + side * (center.trackHalfWidth + 1.8);
+        const s = this.surface.sampleSurface(x, z);
+        lampPositions.push({ x, y: s.height, z, yaw: side < 0 ? yaw : yaw + Math.PI, side });
+        // Warm golden oasis pool hugging the snow just inside each lamp
+        const px = center.centerX + side * (center.trackHalfWidth - 1.6);
+        const ps = this.surface.sampleSurface(px, z);
+        pools.push({
+          x: px,
+          y: ps.height + 0.06,
+          z,
+          radius: 8.2,
+          radiusZ: 9.0,
+          normal: ps.normal,
+        });
+      }
+    }
+
+    if (lampPositions.length > 0) {
+      // Single InstancedMesh for dark forged iron poles + bracket arm
+      const poleParts: THREE.BufferGeometry[] = [];
+      const shaft = new THREE.CylinderGeometry(0.065, 0.11, 4.1, 7);
+      shaft.translate(0, 2.05, 0);
+      poleParts.push(shaft);
+      const arm = new THREE.BoxGeometry(0.85, 0.07, 0.07);
+      arm.translate(0.42, 3.92, 0);
+      poleParts.push(arm);
+      const cap = new THREE.ConeGeometry(0.28, 0.22, 6);
+      cap.translate(0.76, 3.84, 0);
+      poleParts.push(cap);
+      const poleGeo = this.trackGeo(mergeGeometries(poleParts, false)!);
+      for (const p of poleParts) p.dispose();
+      const poleMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x202736, roughness: 0.55, metalness: 0.65 }));
+      const poles = new THREE.InstancedMesh(poleGeo, poleMat, lampPositions.length);
+      poles.name = 'NightTrailLampPoles';
+
+      const glassGeo = this.trackGeo(new THREE.CylinderGeometry(0.14, 0.10, 0.34, 6));
+      glassGeo.translate(0.76, 3.58, 0);
+      const glassMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xffd27d, toneMapped: false }));
+      const globes = new THREE.InstancedMesh(glassGeo, glassMat, lampPositions.length);
+      globes.name = 'NightTrailLampGlobes';
+
+      const dummy = new THREE.Object3D();
+      lampPositions.forEach((lp, i) => {
+        dummy.position.set(lp.x, lp.y - 0.12, lp.z);
+        dummy.rotation.set(0, lp.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        poles.setMatrixAt(i, dummy.matrix);
+        globes.setMatrixAt(i, dummy.matrix);
+      });
+      poles.instanceMatrix.needsUpdate = true;
+      globes.instanceMatrix.needsUpdate = true;
+      group.add(poles, globes);
+    }
+
+    // Warm golden festive string-light arches spanning high above 4 scenic points
+    const archZs = [220, 560, 920, 1260].filter((z) => z < len - 80);
+    const bulbsPerArch = 15;
+    const bulbGeo = this.trackGeo(new THREE.SphereGeometry(0.16, 8, 6));
+    const bulbMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
+    const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, archZs.length * bulbsPerArch);
+    bulbs.name = 'NightFestiveGarlands';
+    const bulbColors = [0xffcf6e, 0x5ef2d6, 0xff7088, 0xfff3c4];
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    let bi = 0;
+    const wireMat = this.trackMat(new THREE.LineBasicMaterial({ color: 0x3b4d6d, transparent: true, opacity: 0.72 }));
+
+    for (const az of archZs) {
+      const center = this.surface.sampleSurface(0, az);
+      const halfW = center.trackHalfWidth + 1.8;
+      const linePts: THREE.Vector3[] = [];
+      for (let k = 0; k < bulbsPerArch; k++) {
+        const u = k / (bulbsPerArch - 1);
+        const x = center.centerX + THREE.MathUtils.lerp(-halfW, halfW, u);
+        const sag = 1.4 * Math.sin(u * Math.PI);
+        const y = center.height + 8.6 - sag;
+        linePts.push(new THREE.Vector3(x, y + 0.14, az));
+        dummy.position.set(x, y, az);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        bulbs.setMatrixAt(bi, dummy.matrix);
+        color.setHex(bulbColors[k % bulbColors.length]!);
+        bulbs.setColorAt(bi, color);
+        bi++;
+      }
+      const wireGeo = this.trackGeo(new THREE.BufferGeometry().setFromPoints(linePts));
+      group.add(new THREE.Line(wireGeo, wireMat));
+    }
+    bulbs.instanceMatrix.needsUpdate = true;
+    if (bulbs.instanceColor) bulbs.instanceColor.needsUpdate = true;
+    group.add(bulbs);
+
+    if (pools.length > 0) {
+      const lp = new LightPools(pools);
+      lp.material.color.setHex(0xffa838);
+      lp.material.opacity = 0.54;
+      this.nightLightPools = lp;
+      group.add(lp);
+    }
+
+    // Soft floating starlight/aurora snow motes twinkling along the track
+    const moteCount = 240;
+    const motePositions = new Float32Array(moteCount * 3);
+    const moteColors = new Float32Array(moteCount * 3);
+    let mrng = (this.track.seed ^ 0xa0147) >>> 0;
+    const mnext = () => {
+      mrng = (mrng * 1664525 + 1013904223) >>> 0;
+      return mrng / 0xffffffff;
+    };
+    const mPalette = [0xffdf8e, 0x6fffe0, 0xa8d8ff];
+    for (let i = 0; i < moteCount; i++) {
+      const mz = 15 + mnext() * (len - 30);
+      const mc = this.surface.sampleSurface(0, mz);
+      const mx = mc.centerX + (mnext() - 0.5) * (mc.trackHalfWidth * 2.2);
+      const ms = this.surface.sampleSurface(mx, mz);
+      motePositions[i * 3] = mx;
+      motePositions[i * 3 + 1] = ms.height + 1.2 + mnext() * 9.5;
+      motePositions[i * 3 + 2] = mz;
+      color.setHex(mPalette[i % mPalette.length]!);
+      moteColors[i * 3] = color.r;
+      moteColors[i * 3 + 1] = color.g;
+      moteColors[i * 3 + 2] = color.b;
+    }
+    const moteGeo = this.trackGeo(new THREE.BufferGeometry());
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
+    moteGeo.setAttribute('color', new THREE.BufferAttribute(moteColors, 3));
+    const moteTex =
+      typeof document === 'undefined'
+        ? null
+        : radialTexture(32, [
+            [0, 'rgba(255,255,255,1)'],
+            [0.35, 'rgba(255,255,255,0.65)'],
+            [1, 'rgba(255,255,255,0)'],
+          ]);
+    if (moteTex) this.disposableTextures.push(moteTex);
+    const moteMat = this.trackMat(
+      new THREE.PointsMaterial({
+        size: 0.52,
+        map: moteTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        sizeAttenuation: true,
+      }),
+    );
+    const motes = new THREE.Points(moteGeo, moteMat);
+    motes.name = 'NightAuroraMotes';
+    this.nightMotes = motes;
+    group.add(motes);
+
+    this.nightTrailGroup = group;
+    this.group.add(group);
   }
 
   private buildObstaclesAndForest(
@@ -1869,8 +2229,9 @@ export class SlopeWorld {
     // - On 'golden_valley': sweeping pine ridges framing the sunlit chalet village valley.
     const isTaiga = this.track.theme === 'taiga_glade';
     const isGoldenValley = this.track.theme === 'golden_valley';
-    const stepZ = isTaiga ? 6.2 : 9.5;
-    const layers = isTaiga ? 4 : 3;
+    const isFreeride = this.track.theme === 'cloud_freeride';
+    const stepZ = isTaiga ? 6.2 : isFreeride ? 22.0 : 9.5;
+    const layers = isTaiga ? 4 : isFreeride ? 1 : 3;
     const cliffOutcrops: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; rx: number; rz: number }> = [];
     const snowMounds: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }> = [];
     for (let z = -14; z < this.track.length + 55; z += stepZ) {
@@ -1878,6 +2239,8 @@ export class SlopeWorld {
         for (let l = 0; l < layers; l++) {
           const tz = z + (nextRand() - 0.5) * (isTaiga ? 5.2 : 8.2);
           if (isInsideTunnelBuffer(tz, 14)) continue;
+          // High-altitude freeride keeps the upper mountain treeless above the cloud line!
+          if (isFreeride && tz < this.track.length * 0.56) continue;
           // Leave open sunlit clearings on Golden Valley flanks where timber chalets cluster
           if (isGoldenValley && l === 0 && tz > 240 && tz < 1460 && ((Math.floor(tz / 110) + (side > 0 ? 1 : 0)) % 2 === 0)) {
             continue;
@@ -1885,7 +2248,9 @@ export class SlopeWorld {
           const tCenter = this.surface.sampleSurface(0, THREE.MathUtils.clamp(tz, 0, this.track.length));
           const offset = isTaiga
             ? tCenter.trackHalfWidth + 3.4 + l * 8.2 + nextRand() * 6.5
-            : tCenter.trackHalfWidth + 16.5 + l * 13.0 + nextRand() * 14.5;
+            : isFreeride
+              ? tCenter.trackHalfWidth + 24.0 + nextRand() * 26.0
+              : tCenter.trackHalfWidth + 16.5 + l * 13.0 + nextRand() * 14.5;
           const x = tCenter.centerX + side * offset;
           const s = this.surface.sampleSurface(x, tz);
           // Taiga glade is dominated by towering snow-laden spruces & firs
@@ -1906,7 +2271,7 @@ export class SlopeWorld {
         }
 
         // Lush snowy mugo bushes + natural wind-sculpted snow pillows along the off-piste treeline
-        if (nextRand() < 0.62) {
+        if (!isFreeride && nextRand() < 0.62) {
           const bz = z + (nextRand() - 0.5) * 7;
           if (!isInsideTunnelBuffer(bz, 12)) {
             const bCenter = this.surface.sampleSurface(0, THREE.MathUtils.clamp(bz, 0, this.track.length));
@@ -4192,6 +4557,24 @@ export class SlopeWorld {
     if (this.resortProps) {
       this.resortProps.update(safeDt, elapsedTime);
     }
+    if (this.cloudSea && this.cloudSeaData.length > 0) {
+      for (let i = 0; i < this.cloudSeaData.length; i++) {
+        const c = this.cloudSeaData[i]!;
+        const driftX = Math.sin(elapsedTime * 0.055 * c.drift + c.phase) * 7.5;
+        const bobY = Math.cos(elapsedTime * 0.11 + c.phase) * 0.85;
+        this.cloudDummy.position.set(c.x + driftX, c.y + bobY, c.z);
+        this.cloudDummy.rotation.set(0, c.ry, 0);
+        this.cloudDummy.scale.set(c.sx, c.sy, c.sz);
+        this.cloudDummy.updateMatrix();
+        this.cloudSea.setMatrixAt(i, this.cloudDummy.matrix);
+      }
+      this.cloudSea.instanceMatrix.needsUpdate = true;
+    }
+    if (this.nightMotes) {
+      const mMat = this.nightMotes.material as THREE.PointsMaterial;
+      mMat.opacity = 0.68 + 0.22 * Math.sin(elapsedTime * 1.9);
+      this.nightMotes.position.y = Math.sin(elapsedTime * 0.65) * 0.45;
+    }
 
     // Animate Alpine wildlife spectators (gentle idle watching + excited cheer hops as Rudolf races past!)
     if (this.wildlifeSpectators.length > 0) {
@@ -4434,6 +4817,21 @@ export class SlopeWorld {
       this.penguinSquad.dispose();
       this.penguinSquad = null;
     }
+    if (this.cloudSea) {
+      this.group.remove(this.cloudSea);
+      this.cloudSea.dispose();
+      this.cloudSea = null;
+      this.cloudSeaData.length = 0;
+    }
+    if (this.nightLightPools) {
+      this.nightLightPools.dispose();
+      this.nightLightPools = null;
+    }
+    if (this.nightTrailGroup) {
+      this.group.remove(this.nightTrailGroup);
+      this.nightTrailGroup = null;
+    }
+    this.nightMotes = null;
 
     for (const bp of this.burstParticles) {
       this.group.remove(bp.mesh);

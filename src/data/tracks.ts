@@ -492,11 +492,69 @@ export const TRACKS: Record<TrackId, TrackDefinition> = {
     ],
     iceZones: [{ zStart: 820, zEnd: 910 }],
   },
+  cloud_freeride: {
+    id: 'cloud_freeride', name: 'Облачный гребень',
+    subtitle: 'Чистый фрирайд по глубокому пухляку с высокой горы над морем облаков — без домов и канаток, с крутыми сбросами и панорамами',
+    inspiration: 'Высокогорный фрирайд · Пухляк над облаками · Дикие вершины',
+    difficulty: 'Blue', length: 1920, verticalDrop: 520, baseHalfWidth: 32,
+    defaultWeather: 'sun', seed: 0xc10d, giftCount: 62, theme: 'cloud_freeride',
+    turns: turns([
+      [0, 0, 32, 1.34],        // exhilarating summit drop-in across deep powder
+      [0.08, -14, 34, 1.18],
+      [0.14, -22, 30, 1.50],   // red steep drop #1
+      [0.24, 12, 31, 1.46],
+      [0.34, 30, 34, 0.94],    // sweeping blue powder bowl
+      [0.44, 6, 35, 1.02],
+      [0.52, -26, 29, 1.54],   // red steep drop #2
+      [0.63, 8, 32, 1.50],
+      [0.74, 28, 34, 0.98],    // wide sunset ridge traverse
+      [0.86, -8, 34, 0.92],
+      [1, 0, 36, 0.72],
+    ]),
+    cliffOverlooks: [
+      { zStart: 220, zEnd: 520, side: 1, depth: 52 },
+      { zStart: 860, zEnd: 1220, side: -1, depth: 56 },
+      { zStart: 1360, zEnd: 1620, side: 1, depth: 44 },
+    ],
+    jumps: [
+      { zStart: 310, zPeak: 342, zEnd: 368, xOffset: -4, width: 22, height: 1.9 },
+      { zStart: 690, zPeak: 722, zEnd: 748, xOffset: 6, width: 24, height: 2.2 },
+      { zStart: 1030, zPeak: 1064, zEnd: 1092, xOffset: -5, width: 20, height: 2.5 },
+      { zStart: 1390, zPeak: 1422, zEnd: 1448, xOffset: 4, width: 22, height: 2.1 },
+      { zStart: 1680, zPeak: 1712, zEnd: 1736, xOffset: 0, width: 24, height: 1.8 },
+    ],
+    iceZones: [],
+  },
+  aurora_night: {
+    id: 'aurora_night', name: 'Ночная сказка',
+    subtitle: 'Спокойная широкая ночная трасса под северным сиянием, полной луной и цепочкой тёплых золотых фонарей в заснеженном лесу',
+    inspiration: 'Ночные Альпы · Северное сияние · Фонарная аллея',
+    difficulty: 'Green', length: 1480, verticalDrop: 255, baseHalfWidth: 26.5,
+    defaultWeather: 'snow', seed: 0x0a14, giftCount: 48, theme: 'night_aurora', twilight: true,
+    turns: turns([
+      [0, 0, 27, 0.78],
+      [0.14, 14, 27, 0.88],
+      [0.28, -16, 26, 0.94],
+      [0.44, 18, 28, 0.86],
+      [0.58, -14, 27, 0.96],
+      [0.72, 16, 27, 0.88],
+      [0.86, -8, 27, 0.80],
+      [1, 0, 28, 0.74],
+    ]),
+    jumps: [
+      { zStart: 320, zPeak: 350, zEnd: 374, xOffset: 0, width: 19, height: 1.5 },
+      { zStart: 760, zPeak: 790, zEnd: 814, xOffset: 3, width: 19, height: 1.8 },
+      { zStart: 1160, zPeak: 1190, zEnd: 1214, xOffset: -2, width: 19, height: 1.45 },
+    ],
+    iceZones: [],
+  },
 };
 
 export const TRACK_LIST: TrackDefinition[] = [
   TRACKS.sunnegga,
+  TRACKS.aurora_night,
   TRACKS.vallee_blanche,
+  TRACKS.cloud_freeride,
   TRACKS.golden_valley,
   TRACKS.arlberg,
   TRACKS.matterhorn,

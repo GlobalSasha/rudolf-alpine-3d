@@ -7,9 +7,9 @@ import { MagicTownWorld } from '../../src/world/MagicTownWorld';
 import { TrackSurface } from '../../src/world/Surface';
 
 describe('MagicTownWorld (Звёздный Альпбург)', () => {
-  it('registers 16 tracks (48 max trophies) with starspire as a Green zigzag castle-to-square track', () => {
-    expect(TRACK_LIST).toHaveLength(16);
-    expect(countTrophies(() => 1_000_000)).toBe(48);
+  it('registers 18 tracks (54 max trophies) with starspire as a Green zigzag castle-to-square track', () => {
+    expect(TRACK_LIST).toHaveLength(18);
+    expect(countTrophies(() => 1_000_000)).toBe(54);
 
     const track = TRACKS.starspire;
     expect(track.name).toBe('Звёздный Альпбург');

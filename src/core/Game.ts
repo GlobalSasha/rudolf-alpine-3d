@@ -3,6 +3,7 @@ import type {
   GameMode,
   GearType,
   GiftItem,
+  InteractablePrompt,
   HatId,
   RiderState,
   RunMode,
@@ -216,6 +217,7 @@ export class Game {
   private savedSession: SavedSession | null = null;
   private soundEnabled = true;
   private settings: GameSettings = loadSettings();
+  private lastVillageLocation = '';
   private walkPos = new THREE.Vector3(-0.35, 0, -1.85);
   private walkYaw = 0; // Facing +Z toward panoramic window
 
@@ -569,6 +571,7 @@ export class Game {
       this.pendingFinishOutcome = undefined;
       this.ui.setFinishCinematic(false);
     }
+    this.lastVillageLocation = next === 'YARD' ? 'Заснеженный двор' : '';
     this.mode = next;
     this.paused = false;
     this.ui.setPaused(false);
@@ -578,7 +581,7 @@ export class Game {
     if (next === 'CHALET') {
       this.ui.setChaletLocation('Альпийское шале');
     } else if (next === 'YARD') {
-      this.ui.setChaletLocation('Заснеженный двор');
+      this.ui.setChaletLocation(this.lastVillageLocation);
     }
   }
 
@@ -881,6 +884,7 @@ export class Game {
       // Hide chalet while skiing the mountain
       this.chaletWorld.group.visible = false;
       this.weather.setTwilight(this.activeTrack.twilight === true);
+      this.weather.setNightAurora(this.activeTrack.theme === 'night_aurora');
       this.weather.setGoldenHour(this.activeTrack.goldenHour === true);
       this.weather.setChaletExclusion(false);
       this.weather.setWeather(this.activeTrack.defaultWeather, true);
@@ -1044,6 +1048,7 @@ export class Game {
     this.chaletWorld.group.visible = true;
     this.postFX.invalidateSceneCache();
     this.weather.setTwilight(false);
+    this.weather.setNightAurora(false);
     this.weather.setGoldenHour(false);
     this.weather.setChaletExclusion(true);
 
@@ -1297,7 +1302,10 @@ export class Game {
 
         // Check nearest interactable
         const nearest = this.chaletWorld.findNearestInteractable(this.walkPos, inChalet);
-        this.ui.setInteractionPrompt(nearest);
+        const holdingSnowball = !inChalet && this.rudolf.isHoldingSnowball();
+        this.ui.setInteractionPrompt(
+          nearest ?? (holdingSnowball ? { id: 'snowballs', label: 'Бросить снежок', keyHint: 'Пробел' } : null),
+        );
 
         // Consume even with nothing in reach, so a stray press can't fire at the next object.
         const interactPressed = this.input.consumeInteract();
@@ -1305,9 +1313,14 @@ export class Game {
           this.handleInteraction(nearest.id);
         }
 
-        // Yard Snowball Fight: press Space outside the chalet to scoop, pack & throw a snowball at Грумм!
+        // Yard Snowball Fight (2-step): 1st press picks up & packs a snowball in hand; 2nd press throws it at Грумм!
         if (!inChalet && this.input.consumeJump()) {
-          if (this.rudolf.triggerSnowballThrow()) {
+          const act = this.rudolf.triggerSnowballAction();
+          if (act === 'picked_up') {
+            this.chaletWorld.startYardSnowballFight();
+            this.audio.playUIClick();
+            this.ui.showToast(`Рудольф берёт снежок! Нажмите ${isTouchDevice() ? '«Бросить!»' : 'Пробел'} ещё раз`, 2200);
+          } else if (act === 'thrown') {
             this.chaletWorld.startYardSnowballFight();
           }
         }
@@ -1315,6 +1328,16 @@ export class Game {
     } else {
       this.ui.setInteractionPrompt(null);
     }
+    const sbStage = this.rudolf.getSnowballStage();
+    this.ui.setYardSnowballState(
+      inChalet
+        ? 'idle'
+        : this.rudolf.isHoldingSnowball()
+          ? 'holding'
+          : sbStage === 'scoop' || sbStage === 'pack'
+            ? 'crafting'
+            : 'idle',
+    );
 
     const yardSnowballEv = this.chaletWorld.updateYardSnowballFight(
       dt,
@@ -1372,8 +1395,14 @@ export class Game {
         this.audio.playJump();
       }
     }
-    this.chaletWorld.updateWalkFootprints(this.walkPos, this.walkYaw, speed, inChalet);
-    if (!inChalet && speed > 0.25) {
+    const zone = inChalet ? null : this.chaletWorld.getVillageZoneInfo(this.walkPos);
+    if (zone && this.mode === 'YARD' && zone.label !== this.lastVillageLocation) {
+      this.lastVillageLocation = zone.label;
+      this.ui.setChaletLocation(zone.label);
+    }
+    const indoors = inChalet || Boolean(zone?.indoorBounds);
+    this.chaletWorld.updateWalkFootprints(this.walkPos, this.walkYaw, speed, indoors);
+    if (!indoors && speed > 0.25) {
       this.snowDeform.stampFootstep(this.walkPos.x, this.walkPos.z);
       this.snowDeform.bindUniforms(this.snowUniforms);
     }
@@ -1383,13 +1412,14 @@ export class Game {
     this.cameraCtrl.updateChalet(dt, {
       playerPos: this.walkPos,
       playerYaw: this.walkYaw,
-      isInside: inChalet,
+      isInside: indoors,
+      isMainChalet: inChalet,
       isSitting: this.isSitting,
       walkSpeed: speed,
       walkInputX: walkX,
       walkInputZ: walkZ,
       isUserOrbiting: this.input.isPointerDragging(),
-      chaletBounds: this.chaletWorld.getChaletBounds(),
+      chaletBounds: zone?.indoorBounds ?? this.chaletWorld.getChaletBounds(),
       sofaCamera: {
         position: sofaPose.cameraPos,
         lookAt: sofaPose.cameraLookAt,
@@ -1398,11 +1428,21 @@ export class Game {
     this.chaletWorld.updateCameraOcclusion(this.camera.position, this.walkPos);
   }
 
-  private handleInteraction(
-    id: 'fireplace' | 'sofa' | 'cocoa' | 'tangerines' | 'chess' | 'door_exit' | 'door_enter' | 'ski_rack' | 'snowballs',
-  ): void {
+  private handleInteraction(id: InteractablePrompt['id']): void {
     if (this.soundEnabled) this.audio.unlock();
-    if (id === 'chess') {
+    if (id === 'pub_ale') {
+      this.chaletWorld.triggerPubToast();
+      this.audio.playCocoaSip();
+      this.ui.showToast('С Новым годом! Гости паба «Зелёный олень» дружно поднимают кружки эля!');
+    } else if (id === 'grumm_workbench') {
+      this.chaletWorld.triggerGrummWorkshopSpark();
+      this.audio.playUIClick();
+      this.ui.showToast('Мастерская Грумма: деревянные игрушки, чертежи и банки со светлячками!');
+    } else if (id === 'carousel') {
+      this.chaletWorld.boostCarousel();
+      this.audio.playGiftPickup(2, false);
+      this.ui.showToast('Карусель закружилась быстрее!');
+    } else if (id === 'chess') {
       this.audio.playUIClick();
       this.ui.setInteractionPrompt(null);
       this.chessModal.show();
@@ -1449,10 +1489,15 @@ export class Game {
       this.ui.setInteractionPrompt(null);
       this.setMode('GEAR_SELECT');
     } else if (id === 'snowballs') {
-      this.rudolf.triggerSnowballPickup();
-      this.chaletWorld.startYardSnowballFight();
-      this.audio.playUIClick();
-      this.ui.showToast(`Рудольф лепит снежок! Нажмите ${isTouchDevice() ? '«Снежок»' : 'Пробел'}, чтобы бросить в Грумма`);
+      if (this.rudolf.isHoldingSnowball()) {
+        this.audio.playUIClick();
+        this.ui.showToast(`Снежок уже в руке — нажмите ${isTouchDevice() ? '«Бросить!»' : 'Пробел'}, чтобы бросить!`, 2000);
+      } else if (!this.rudolf.isCraftingOrThrowingSnowball()) {
+        this.rudolf.triggerSnowballPickup();
+        this.chaletWorld.startYardSnowballFight();
+        this.audio.playUIClick();
+        this.ui.showToast(`Рудольф берёт снежок! Нажмите ${isTouchDevice() ? '«Бросить!»' : 'Пробел'} ещё раз`, 2200);
+      }
     }
   }
 

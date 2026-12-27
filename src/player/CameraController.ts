@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VILLAGE_ROOMS } from '../world/VillageLayout';
 import type { GameMode, RiderState, Vec3 } from '../core/Contracts';
 
 export interface ChaletBounds {
@@ -14,6 +15,7 @@ export interface ChaletCameraOptions {
   playerPos: Vec3;
   playerYaw: number;
   isInside: boolean;
+  isMainChalet?: boolean;
   isSitting: boolean;
   walkSpeed?: number;
   walkInputX?: number;
@@ -36,6 +38,7 @@ export const DEFAULT_CHALET_BOUNDS: Readonly<Required<ChaletBounds>> = {
   minX: -6.95, maxX: 6.95, minZ: -6.1, maxZ: 6.1, minY: 0.75, maxY: 6.8,
 };
 
+const VILLAGE_WALLS = Object.values(VILLAGE_ROOMS);
 const YARD_WALL = { minX: -7.85, maxX: 7.85, minZ: -6.85, maxZ: 6.95, minY: -0.5, maxY: 8.2 };
 
 // Opaque volumes along the camera arm. The two rear boxes leave the stairwell open.
@@ -265,7 +268,7 @@ export class CameraController {
       }
 
       if (options.isInside) {
-        this.clampInsideChalet(this.desiredPos, options.chaletBounds);
+        this.clampInsideChalet(this.desiredPos, options.chaletBounds, options.isMainChalet);
       }
 
       dampVec3(this.currentPos, this.posVelocity, this.desiredPos, 0.55, safeDt);
@@ -344,9 +347,11 @@ export class CameraController {
           b.maxZ - 0.22,
         );
         armDist = clamp(Math.min(baseDistance, maxT - 0.22), 1.35, baseDistance);
-        for (const [x0, x1, y0, y1, z0, z1] of INTERIOR_OBSTACLES) {
-          const hit = this.intersectOutsideBox(pivotX, pivotY, pivotZ, dirX, dirY, dirZ, x0, x1, y0, y1, z0, z1);
-          armDist = Math.min(armDist, Math.max(0.23, hit - 0.24));
+        if (options.isMainChalet !== false) {
+          for (const [x0, x1, y0, y1, z0, z1] of INTERIOR_OBSTACLES) {
+            const hit = this.intersectOutsideBox(pivotX, pivotY, pivotZ, dirX, dirY, dirZ, x0, x1, y0, y1, z0, z1);
+            armDist = Math.min(armDist, Math.max(0.23, hit - 0.24));
+          }
         }
       } else {
         // Outside in the yard: prevent camera from clipping inside the chalet exterior building box!
@@ -364,6 +369,11 @@ export class CameraController {
         if (chaletHit < baseDistance) {
           armDist = clamp(chaletHit - 0.28, 1.85, baseDistance);
         }
+        for (const b of VILLAGE_WALLS) {
+          const hit = this.intersectOutsideBox(pivotX, pivotY, pivotZ, dirX, dirY, dirZ,
+            b.minX, b.maxX, 0, b.maxY + 0.65, b.minZ, b.maxZ);
+          armDist = Math.min(armDist, Math.max(0.18, hit - 0.38));
+        }
       }
 
       // Smart high-angle peek when pressed close to a wall: lift slightly & widen FOV so you see over Rudolf's hat!
@@ -377,7 +387,7 @@ export class CameraController {
       );
 
       if (options.isInside) {
-        this.clampInsideChalet(this.desiredPos, options.chaletBounds);
+        this.clampInsideChalet(this.desiredPos, options.chaletBounds, options.isMainChalet);
       } else {
         this.desiredPos.y = Math.max(options.playerPos.y + 0.85, this.desiredPos.y);
         this.keepOutsideChalet(this.desiredPos);
@@ -402,16 +412,18 @@ export class CameraController {
 
     // Also constrain the spring itself after a teleport or a rapid orbit near the porch.
     if (options.isInside) {
-      this.clampInsideChalet(this.currentPos, options.chaletBounds);
-      const { x, z } = this.currentPos;
-      const underDeck = (z < -2.35 && (x < 5.35 || z < -4.6)) || (x < -3.98 && z < 3.75);
-      const player = options.playerPos;
-      if (x >= 5.35 && player.x >= 5.35 && player.z >= -4.6 && player.z <= -0.8) {
-        // Looking down the flight puts the camera uphill, above the higher treads.
-        const treadHeight = 3.55 * clamp((-0.8 - z) / 3.8, 0, 1);
-        this.currentPos.y = Math.max(this.currentPos.y, treadHeight + 0.55);
-      } else if (underDeck && player.y < 1.15) {
-        this.currentPos.y = Math.min(this.currentPos.y, 2.82);
+      this.clampInsideChalet(this.currentPos, options.chaletBounds, options.isMainChalet);
+      if (options.isMainChalet !== false) {
+        const { x, z } = this.currentPos;
+        const underDeck = (z < -2.35 && (x < 5.35 || z < -4.6)) || (x < -3.98 && z < 3.75);
+        const player = options.playerPos;
+        if (x >= 5.35 && player.x >= 5.35 && player.z >= -4.6 && player.z <= -0.8) {
+          // Looking down the flight puts the camera uphill, above the higher treads.
+          const treadHeight = 3.55 * clamp((-0.8 - z) / 3.8, 0, 1);
+          this.currentPos.y = Math.max(this.currentPos.y, treadHeight + 0.55);
+        } else if (underDeck && player.y < 1.15) {
+          this.currentPos.y = Math.min(this.currentPos.y, 2.82);
+        }
       }
     } else {
       // After a large displacement the spring can stick to the opposite wall.
@@ -425,6 +437,17 @@ export class CameraController {
         this.posVelocity.set(0, 0, 0);
       }
       this.keepOutsideChalet(this.currentPos);
+      // The damped position can still be behind a facade on the first frame after exiting.
+      for (const b of VILLAGE_WALLS) {
+        const dx = this.currentPos.x - p.x, dy = this.currentPos.y - p.y - 1.72, dz = this.currentPos.z - p.z;
+        const wall = this.intersectOutsideBox(p.x, p.y + 1.72, p.z, dx, dy, dz,
+          b.minX, b.maxX, 0, b.maxY + 0.65, b.minZ, b.maxZ);
+        if (wall < 1) {
+          const fraction = Math.max(0, wall - 0.25 / Math.max(0.01, Math.hypot(dx, dy, dz)));
+          this.currentPos.set(p.x + dx * fraction, p.y + 1.72 + dy * fraction, p.z + dz * fraction);
+          this.posVelocity.set(0, 0, 0);
+        }
+      }
     }
     this.applyCameraTransform(0);
   }
@@ -728,7 +751,7 @@ export class CameraController {
     return tExit >= 0 && tEnter >= 0 ? tEnter : Infinity;
   }
 
-  private clampInsideChalet(pos: THREE.Vector3, bounds?: ChaletBounds): void {
+  private clampInsideChalet(pos: THREE.Vector3, bounds?: ChaletBounds, main = true): void {
     const b = {
       minX: bounds?.minX ?? DEFAULT_CHALET_BOUNDS.minX,
       maxX: bounds?.maxX ?? DEFAULT_CHALET_BOUNDS.maxX,
@@ -739,9 +762,11 @@ export class CameraController {
     };
 
     pos.x = clamp(pos.x, b.minX, b.maxX);
-    // Stay below the sloped rafters at the low eaves.
-    pos.y = clamp(pos.y, b.minY, Math.min(b.maxY, 7.29 - 0.32 * Math.abs(pos.x)));
     pos.z = clamp(pos.z, b.minZ, b.maxZ);
+    // Village barrel vaults run east-west. Their eaves are lowest near the Z walls.
+    const across = (2 * pos.z - b.minZ - b.maxZ) / (b.maxZ - b.minZ);
+    const ceiling = main ? Math.min(b.maxY, 7.29 - 0.32 * Math.abs(pos.x)) : b.maxY - 0.82 * across ** 2;
+    pos.y = clamp(pos.y, b.minY, ceiling);
   }
 
   private applyCameraTransform(bankRadians: number, dip = 0, pinch = 0, widen = 0): void {

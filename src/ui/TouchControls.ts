@@ -27,6 +27,7 @@ export class TouchControls {
   private mode: GameMode = 'CHALET';
   private started = false;
   private prompt: InteractablePrompt | null = null;
+  private snowballState: 'idle' | 'crafting' | 'holding' = 'idle';
   private lastKey = '';
 
   constructor(host: HTMLElement, input: TouchInput, private readonly onLayoutChange?: () => void) {
@@ -106,6 +107,12 @@ export class TouchControls {
     this.boost.classList.toggle('auto', auto);
   }
 
+  public setSnowballState(state: 'idle' | 'crafting' | 'holding'): void {
+    if (this.snowballState === state) return;
+    this.snowballState = state;
+    this.render();
+  }
+
   public dispose(): void {
     this.coarse.removeEventListener('change', this.detect);
     window.removeEventListener('resize', this.detect);
@@ -137,8 +144,15 @@ export class TouchControls {
             ...(this.prompt ? (['interact'] as const) : []),
             ...(this.mode === 'YARD' ? (['jump'] as const) : []),
           ];
-    const jumpLabel = this.mode === 'YARD' ? 'Снежок' : BUTTON_LABELS.jump;
-    const key = `${visible}|${shown.join()}|${jumpLabel}`;
+    const jumpLabel =
+      this.mode === 'YARD'
+        ? this.snowballState === 'holding'
+          ? 'Бросить!'
+          : this.snowballState === 'crafting'
+            ? 'Лепит...'
+            : 'Взять снежок'
+        : BUTTON_LABELS.jump;
+    const key = `${visible}|${shown.join()}|${jumpLabel}|${this.snowballState}`;
     if (key === this.lastKey) return;
     this.lastKey = key;
 
@@ -151,7 +165,9 @@ export class TouchControls {
       el.classList.toggle('alpine-hidden', !show);
       if (!show) this.input.setTouchButton(button, false);
     }
-    this.buttons.get('jump')!.textContent = jumpLabel;
+    const jumpBtn = this.buttons.get('jump')!;
+    jumpBtn.textContent = jumpLabel;
+    jumpBtn.classList.toggle('snowball-ready', this.mode === 'YARD' && this.snowballState === 'holding');
     if (!visible) {
       this.stickPointer = null;
       this.knobEl.style.transform = '';

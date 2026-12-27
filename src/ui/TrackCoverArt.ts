@@ -95,6 +95,7 @@ const FOREST: Record<TrackId, number> = {
   matterhorn: 0.12, bellunese: 0.3, saslong: 0.85, taiga_glade: 1.35,
   streif: 0.55, eiger: 0.2, lauberhorn: 0.45, le_tunnel: 0.12,
   mausefalle: 0.5, bellevarde: 0.25, aiguille_midi: 0.08, starspire: 0.35,
+  cloud_freeride: 0.08, aurora_night: 0.65,
 };
 
 const clamp = (v: number, min = 0, max = 1): number => Math.max(min, Math.min(max, v));
@@ -590,12 +591,61 @@ function paintCover(c: CanvasRenderingContext2D, track: TrackDefinition, W: numb
     if (h > treeline || sheer > 1.1 || !seen(x, z) || !clear(tx, ty - s * 0.5, s * 0.55 + ribbon)) continue;
     props.push({ depth: towards(x, z), paint: () => spruce(tx, ty, s) });
   }
-  const homes: Array<[number, number]> = [[0.13, 1.04], [0.2, 0.99], [-0.14, 1.05]];
+  const isFreeride = track.theme === 'cloud_freeride';
+  const isNightAurora = track.theme === 'night_aurora';
+  const homes: Array<[number, number]> = isFreeride ? [] : [[0.13, 1.04], [0.2, 0.99], [-0.14, 1.05]];
   if (track.theme === 'golden_valley') {
     homes.push([0.28, 1.05], [0.3, 0.94], [-0.23, 1], [-0.29, 1.06], [0.37, 1.01], [-0.33, 0.93]);
   }
   if (castle) {
     for (let i = 16; i < STEPS; i += 8) homes.push([route.x[i] + (i % 16 ? 0.07 : -0.07), i / STEPS]);
+  }
+  if (isFreeride) {
+    // Soft luminous sea of clouds hugging the flanks beneath the high mountain ridge
+    for (let i = 0; i < 14; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const cx = side * mix(0.28, 0.52, random());
+      const cz = mix(0.18, 1.08, random());
+      const [px, py] = project(cx, cz, Math.max(0.02, relief.at(cx, cz) - 0.12));
+      const r = S * mix(0.075, 0.14, random());
+      props.push({
+        depth: towards(cx, cz) - 0.2,
+        paint: () => {
+          const g = c.createRadialGradient(px, py, r * 0.15, px, py, r);
+          g.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+          g.addColorStop(0.65, 'rgba(232, 244, 255, 0.62)');
+          g.addColorStop(1, 'rgba(210, 232, 255, 0)');
+          c.fillStyle = g;
+          c.beginPath();
+          c.ellipse(px, py, r * 1.45, r * 0.52, 0, 0, Math.PI * 2);
+          c.fill();
+        },
+      });
+    }
+  }
+  if (isNightAurora) {
+    // Glowing golden lantern trail flanking the gentle night run
+    for (let i = 10; i < STEPS - 6; i += 10) {
+      for (const side of [-1, 1]) {
+        const lx = route.x[i] + side * 0.055;
+        const lz = i / STEPS;
+        const [px, py] = project(lx, lz, relief.at(lx, lz) + 0.018);
+        const r = Math.max(5, S * 0.032);
+        props.push({
+          depth: towards(lx, lz) + 0.02,
+          paint: () => {
+            const g = c.createRadialGradient(px, py, 0.5, px, py, r);
+            g.addColorStop(0, 'rgba(255, 240, 175, 1)');
+            g.addColorStop(0.32, 'rgba(255, 190, 88, 0.72)');
+            g.addColorStop(1, 'rgba(255, 170, 64, 0)');
+            c.fillStyle = g;
+            c.beginPath();
+            c.arc(px, py, r, 0, Math.PI * 2);
+            c.fill();
+          },
+        });
+      }
+    }
   }
   homes.forEach(([x, z], i) => {
     const s = Math.max(6, S * 0.038);
