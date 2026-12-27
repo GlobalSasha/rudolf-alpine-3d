@@ -356,9 +356,9 @@ def wall_art(root, iron):
             y = 2.45+.127*math.sin(1.11*i+.2)+(j-(count-1)/2)*.416
             radius = min(.181, r+.009*math.cos(j*2.7+i))
             cylinder(art, f"Disc_{i}_{j}", (7.25-.012*(j%3),y,z), radius, .033,
-                     brass, (0,PI/2,0), .006, 40)
+                     brass, (0,PI/2,0), .004, 16)
             cylinder(art, f"Halo_{i}_{j}", (7.303,y,z), radius*1.14, .008,
-                     halo, (0,PI/2,0), n=40)
+                     halo, (0,PI/2,0), n=16)
     batch(art, "Disc_")
 
 

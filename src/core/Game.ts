@@ -152,6 +152,8 @@ export class Game {
   private readonly camRightTmp = new THREE.Vector3();
   private readonly moveDirTmp = new THREE.Vector3();
   private readonly handOriginTmp = new THREE.Vector3();
+  private evidenceCamLock: { pos: THREE.Vector3; lookAt: THREE.Vector3; fov: number } | null = null;
+  private evidenceLookDev: 'clay' | 'shiny' | 'roughness' | null = null;
   private fastTerrainEnabled = false;
   private godRaysEnabled = false;
   private iceReflectionsEnabled = false;
@@ -583,8 +585,109 @@ export class Game {
       }
     }
 
+    // Opt-in graphics diagnostics: fixed evidence cameras, tonemapping, env scale, LookDev overrides
+    if (params.get('hidehud') === '1') {
+      this.uiRoot.style.display = 'none';
+    }
+    const tonemapParam = params.get('tonemap');
+    if (tonemapParam === 'agx') {
+      this.renderer.toneMapping = THREE.AgXToneMapping;
+    } else if (tonemapParam === 'neutral') {
+      this.renderer.toneMapping = THREE.NeutralToneMapping;
+    } else if (tonemapParam === 'aces') {
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    }
+    const envParam = Number(params.get('env'));
+    if (Number.isFinite(envParam) && envParam > 0) {
+      this.sky.setEnvIntensityScale(envParam);
+    }
+    const camParam = params.get('cam');
+    if (camParam) {
+      let lock: { pos: THREE.Vector3; lookAt: THREE.Vector3; fov: number } | null = null;
+      if (camParam === 'hero_closeup') {
+        this.walkPos.set(0, 0, -10.5);
+        this.walkYaw = 0.42;
+        this.rudolf.setTransform(this.walkPos, this.walkYaw);
+        this.chaletWorld.setZoneVisibility(false, this.walkPos);
+        lock = { pos: new THREE.Vector3(1.35, 1.55, -8.1), lookAt: new THREE.Vector3(0.0, 1.08, -10.5), fov: 44 };
+      } else if (camParam === 'chalet_interior') {
+        lock = { pos: new THREE.Vector3(4.2, 2.35, -4.6), lookAt: new THREE.Vector3(-2.8, 1.45, 2.6), fov: 52 };
+      } else if (camParam === 'village_square') {
+        this.walkPos.set(0, 0, -23.5);
+        this.walkYaw = Math.PI;
+        this.rudolf.setTransform(this.walkPos, this.walkYaw);
+        this.chaletWorld.setZoneVisibility(false, this.walkPos);
+        lock = { pos: new THREE.Vector3(0.8, 2.8, -20.8), lookAt: new THREE.Vector3(-0.4, 3.8, -42.0), fov: 62 };
+      } else if (camParam === 'pub_closeup') {
+        this.walkPos.set(-3.5, 0, -22.0);
+        this.walkYaw = Math.PI * 0.75;
+        this.rudolf.setTransform(this.walkPos, this.walkYaw);
+        this.chaletWorld.setZoneVisibility(false, this.walkPos);
+        lock = { pos: new THREE.Vector3(-4.8, 2.1, -21.5), lookAt: new THREE.Vector3(-12.5, 2.0, -29.0), fov: 46 };
+      } else if ((camParam === 'slope_day' || camParam === 'slope_night') && this.riderState) {
+        const rp = this.riderState.position;
+        this.riderState.speed = 0;
+        lock = {
+          pos: new THREE.Vector3(rp.x, rp.y + 2.8, rp.z - 10.6),
+          lookAt: new THREE.Vector3(rp.x, rp.y + 2.45, rp.z + 14.0),
+          fov: 64,
+        };
+      }
+      if (lock) {
+        this.evidenceCamLock = lock;
+        this.camera.position.copy(lock.pos);
+        this.camera.fov = lock.fov;
+        this.camera.updateProjectionMatrix();
+        this.camera.lookAt(lock.lookAt);
+      }
+    }
+    const lookdevParam = params.get('lookdev');
+    if (lookdevParam === 'clay' || lookdevParam === 'shiny' || lookdevParam === 'roughness') {
+      this.evidenceLookDev = lookdevParam;
+      this.applyLookDevOverride(lookdevParam);
+    }
+
     this.lastFrameTime = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  private applyLookDevOverride(mode: 'clay' | 'shiny' | 'roughness'): void {
+    const clayMat = new THREE.MeshStandardMaterial({ color: 0x808080, roughness: 0.85, metalness: 0.0 });
+    const shinyMat = new THREE.MeshStandardMaterial({ color: 0x777777, roughness: 0.16, metalness: 0.25 });
+    const roughCache = new Map<THREE.Material, THREE.MeshBasicMaterial>();
+
+    this.scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (obj.name === 'AlpineSkyDome' || /mountain|backdrop/i.test(obj.name)) {
+        if (mode === 'roughness') obj.visible = false;
+        return;
+      }
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const nextMats = mats.map((raw) => {
+        if (!raw || raw instanceof THREE.ShaderMaterial) return raw;
+        if (raw.side === THREE.BackSide || raw.depthWrite === false) return raw;
+        if (raw.transparent && raw.opacity < 0.52) return raw;
+        // Preserve alpha-cutout pine foliage cards so LookDev never renders invisible cutouts as solid rectangles
+        if (raw.alphaTest > 0) return raw;
+        if (mode === 'clay') return clayMat;
+        if (mode === 'shiny') return shinyMat;
+        if (!(raw instanceof THREE.MeshStandardMaterial)) return raw;
+        let cached = roughCache.get(raw);
+        if (!cached) {
+          const r = THREE.MathUtils.clamp(raw.roughness, 0, 1);
+          cached = new THREE.MeshBasicMaterial({
+            color: new THREE.Color(r, r, r),
+            map: raw.roughnessMap ?? null,
+          });
+          roughCache.set(raw, cached);
+        }
+        return cached;
+      });
+      obj.material = Array.isArray(obj.material) ? nextMats : nextMats[0]!;
+    });
+    if (this.evidenceLookDev) {
+      this.postFX.invalidateSceneCache();
+    }
   }
 
   private setMode(next: GameMode): void {
@@ -1449,22 +1552,27 @@ export class Game {
     this.chaletWorld.setTableMugVisible(!this.rudolf.isHoldingCocoaMug());
 
     const sofaPose = this.chaletWorld.getSofaSitPose();
-    this.cameraCtrl.updateChalet(dt, {
-      playerPos: this.walkPos,
-      playerYaw: this.walkYaw,
-      isInside: indoors,
-      isMainChalet: inChalet,
-      isSitting: this.isSitting,
-      walkSpeed: speed,
-      walkInputX: walkX,
-      walkInputZ: walkZ,
-      isUserOrbiting: this.input.isPointerDragging(),
-      chaletBounds: zone?.indoorBounds ?? this.chaletWorld.getChaletBounds(),
-      sofaCamera: {
-        position: sofaPose.cameraPos,
-        lookAt: sofaPose.cameraLookAt,
-      },
-    });
+    if (this.evidenceCamLock) {
+      this.camera.position.copy(this.evidenceCamLock.pos);
+      this.camera.lookAt(this.evidenceCamLock.lookAt);
+    } else {
+      this.cameraCtrl.updateChalet(dt, {
+        playerPos: this.walkPos,
+        playerYaw: this.walkYaw,
+        isInside: indoors,
+        isMainChalet: inChalet,
+        isSitting: this.isSitting,
+        walkSpeed: speed,
+        walkInputX: walkX,
+        walkInputZ: walkZ,
+        isUserOrbiting: this.input.isPointerDragging(),
+        chaletBounds: zone?.indoorBounds ?? this.chaletWorld.getChaletBounds(),
+        sofaCamera: {
+          position: sofaPose.cameraPos,
+          lookAt: sofaPose.cameraLookAt,
+        },
+      });
+    }
     this.chaletWorld.updateCameraOcclusion(this.camera.position, this.walkPos);
   }
 
@@ -1575,6 +1683,17 @@ export class Game {
 
   private updateRiding(dt: number): void {
     if (!this.riderState || !this.activeSurface || !this.physicsSurface || !this.activeSlopeWorld) return;
+
+    if (this.evidenceCamLock) {
+      this.riderState.speed = 0;
+      const ws = this.weather.getState();
+      this.rudolf.updateRiding(dt, this.riderState, ws);
+      this.activeSlopeWorld.update(dt, this.elapsedTime, ws, this.sky.getSunDirection(), this.riderState.position);
+      this.updateContactShadow();
+      this.camera.position.copy(this.evidenceCamLock.pos);
+      this.camera.lookAt(this.evidenceCamLock.lookAt);
+      return;
+    }
 
     const rawInput = this.input.getRiderInput();
     // Latch edge-triggered presses so high-refresh frames (>120 Hz) never drop them

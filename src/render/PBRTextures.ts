@@ -106,7 +106,7 @@ const MATERIAL_TUNING: Record<PBRMaterialKind, MaterialTuning> = {
   treeBark: { normalScale: 1.1, uvScale: 0.9, meanRoughness: 0.93 },
   pineNeedles: { normalScale: 0.95, uvScale: 1.35, meanRoughness: 0.86 },
   graniteRock: { normalScale: 1.05, uvScale: 0.55, meanRoughness: 0.88 },
-  reindeerFur: { normalScale: 0.48, uvScale: 2.8, meanRoughness: 0.89 },
+  reindeerFur: { normalScale: 0.16, uvScale: 2.8, meanRoughness: 0.89 },
   knittedWool: { normalScale: 0.88, uvScale: 4.2, meanRoughness: 0.93 },
   wovenFabric: { normalScale: 0.56, uvScale: 2.2, meanRoughness: 0.93 },
   plasterWall: { normalScale: 0.42, uvScale: 0.52, meanRoughness: 0.88 },

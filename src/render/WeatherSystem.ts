@@ -310,10 +310,10 @@ export class WeatherSystem {
     if (this.twilight && this.nightAurora) {
       // Magical cozy starry night under Aurora Borealis: deep indigo shadows so golden trail lamps pop!
       this.target.skyTopHex = 0x050b20;
-      this.target.skyHorizonHex = 0x1a2d5a;
-      this.target.sunColorHex = 0x9ec6ff;
-      this.target.ambientColorHex = 0x3d60a8;
-      this.target.sunIntensity = 0.46;
+      this.target.skyHorizonHex = 0x132248;
+      this.target.sunColorHex = 0x89b8ff;
+      this.target.ambientColorHex = 0x1d3160;
+      this.target.sunIntensity = 0.28;
       this.target.fogDensity = Math.max(0.0011, Math.min(this.target.fogDensity, 0.0017));
       this.target.sparkleStrength = 1.0;
     } else if (this.twilight) {
@@ -455,8 +455,8 @@ export class WeatherSystem {
     this.hemiLight.intensity = THREE.MathUtils.lerp(0.56, 0.70, this.current.sunIntensity);
 
     if (this.twilight && this.nightAurora) {
-      this.hemiLight.groundColor.setHex(0x1f3562);
-      this.hemiLight.intensity = 0.58;
+      this.hemiLight.groundColor.setHex(0x101d3c);
+      this.hemiLight.intensity = 0.34;
     } else if (this.twilight) {
       this.hemiLight.groundColor.setHex(0xcbb0a1);
       this.hemiLight.intensity = 0.90;

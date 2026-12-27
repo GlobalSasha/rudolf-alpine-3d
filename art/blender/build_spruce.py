@@ -295,8 +295,8 @@ def _add_gnarled_branch_limbs(
     """
     limb_idx = 0
 
-    # 1. Lower exposed gnarly alpine deadwood/under-skirt limbs below the lowest bough
-    n_stubs = 4
+    # 1. Remove bare lower radial stubs that poked out awkwardly from the lower trunk
+    n_stubs = 0
     for si in range(n_stubs):
         z0 = start_z * rng.uniform(0.56, 0.92)
         ang = si * (math.tau / n_stubs) + rng.uniform(-0.35, 0.35)
@@ -894,7 +894,7 @@ def _append_berry_cluster(
         bz = cz + drop_z
         br = cluster_radius * rng.uniform(0.19, 0.26)
 
-        res = bmesh.ops.create_uvsphere(bm, u_segments=14, v_segments=10, radius=br)
+        res = bmesh.ops.create_uvsphere(bm, u_segments=5, v_segments=4, radius=br)
         offset = Vector((bx, by, bz))
         for v in res["verts"]:
             v.co += offset
@@ -1028,7 +1028,7 @@ def _build_rowan_winter(
                     yaw=base_ang,
                     droop_pitch=math.radians(10.0),
                     rng=rng,
-                    subdivisions=3,
+                    subdivisions=2,
                 )
 
                 # Vivid crimson rowan berry cluster hanging richly near the arched limb tip!
@@ -1038,7 +1038,7 @@ def _build_rowan_winter(
                     berry_bm,
                     center=berry_center,
                     cluster_radius=cluster_r,
-                    berry_count=15,
+                    berry_count=5,
                     rng=rng,
                 )
                 # Cute little white snow cap perched right on top of the crimson berry bunch!
@@ -1051,7 +1051,7 @@ def _build_rowan_winter(
                     yaw=base_ang,
                     droop_pitch=math.radians(8.0),
                     rng=rng,
-                    subdivisions=3,
+                    subdivisions=2,
                 )
 
                 # Delicate airy hoarfrost twig puff near upper forks

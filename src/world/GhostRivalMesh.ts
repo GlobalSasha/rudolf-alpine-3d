@@ -84,7 +84,9 @@ function silhouette() {
   for (const g of parts) g.dispose();
   const material = new THREE.ShaderMaterial({
     transparent: true,
+    depthTest: true,
     depthWrite: false,
+    depthFunc: THREE.LessEqualDepth,
     opacity: 0.48,
     fog: false,
     vertexColors: true,
@@ -124,9 +126,43 @@ function silhouette() {
   return new THREE.Mesh(geometry, material);
 }
 
+function createSoftContactTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (!ctx || typeof ctx.createRadialGradient !== 'function') return null;
+  const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+  g.addColorStop(0, 'rgba(255,255,255,0.65)');
+  g.addColorStop(0.45, 'rgba(255,255,255,0.32)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 export class GhostRivalMesh {
   readonly root = new THREE.Group();
   private readonly body = silhouette();
+  private readonly bodyDepth = new THREE.Mesh(
+    this.body.geometry,
+    new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true }),
+  );
+  private readonly contactTex = createSoftContactTexture();
+  private readonly contactRing = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.85, 1.85).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({
+      color: 0x1fb8c9,
+      map: this.contactTex,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
   private readonly stars = new StarPool(16);
   private readonly canvas = document.createElement('canvas');
   private readonly map = new THREE.CanvasTexture(this.canvas);
@@ -148,7 +184,10 @@ export class GhostRivalMesh {
     this.canvas.height = 96;
     this.map.colorSpace = THREE.SRGBColorSpace;
     this.badge.scale.set(1.48, 0.37, 1);
-    this.root.add(this.body, this.badge, this.stars.mesh);
+    this.bodyDepth.renderOrder = 1;
+    this.body.renderOrder = 2;
+    this.contactRing.renderOrder = 0;
+    this.root.add(this.bodyDepth, this.body, this.contactRing, this.badge, this.stars.mesh);
     this.root.traverse((obj) => {
       obj.userData.__excludeAO = true;
     });
@@ -160,6 +199,7 @@ export class GhostRivalMesh {
       this.family = family;
       this.body.material.uniforms.family.value = family;
       this.stars.setColors(family ? 0xff7ac6 : 0xffbb27, family ? 0xffdc85 : 0x32f6ff);
+      (this.contactRing.material as THREE.MeshBasicMaterial).color.setHex(family ? 0xff7ac6 : 0x39faff);
     }
     this.label = label;
     const c = this.canvas.getContext('2d')!;
@@ -196,6 +236,10 @@ export class GhostRivalMesh {
     this.body.material.uniforms.time.value += dt;
     this.body.position.copy(pose);
     this.body.rotation.set(pose.inAir ? -0.14 : 0.12, pose.yaw, 0, 'YXZ');
+    this.bodyDepth.position.copy(this.body.position);
+    this.bodyDepth.rotation.copy(this.body.rotation);
+    this.contactRing.position.set(pose.x, pose.y + 0.04, pose.z);
+    (this.contactRing.material as THREE.MeshBasicMaterial).opacity = pose.inAir ? 0.14 : 0.55;
     this.badge.position.set(pose.x, pose.y + 2.78, pose.z);
     this.emission += dt * 38;
     while (this.emission >= 1) {
@@ -217,6 +261,10 @@ export class GhostRivalMesh {
     this.stars.dispose();
     this.body.geometry.dispose();
     this.body.material.dispose();
+    (this.bodyDepth.material as THREE.Material).dispose();
+    this.contactRing.geometry.dispose();
+    (this.contactRing.material as THREE.Material).dispose();
+    this.contactTex?.dispose();
     this.badge.material.dispose();
     this.map.dispose();
   }

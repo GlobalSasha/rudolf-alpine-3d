@@ -232,10 +232,11 @@ def _place(name, mesh, mats, parent, location):
 
 
 def _sculpt(name, mat, parent, *lumps, location=(0.0, 0.0, 0.0)):
-    """One object from any number of (field, voxel) lumps."""
+    """One object from any number of (field, voxel) lumps, tuned for <=35K hero budget."""
     verts, faces = [], []
+    voxel_scale = 2.05 if name in ("Head_SnoutFur", "Antlers_Felt", "Torso_Hips") else 1.88
     for field, voxel in lumps:
-        points, quads = _skin(field, voxel)
+        points, quads = _skin(field, voxel * voxel_scale)
         faces += (quads + len(verts)).tolist()
         verts += points.tolist()
     mesh = bpy.data.meshes.new(name)
@@ -707,7 +708,7 @@ def build_rudolf(output_path: str):
 
     # Subtle stitched smile: a seam down from the nose, a dashed grin along the snout and a dimple at each end
     def on_snout(x, z):
-        return _cast(_head, (x, -0.10, z), (0.0, -1.0, 0.0)) + Vector((0.0, -0.0015, 0.0))
+        return _cast(_head, (x, -0.10, z), (0.0, -1.0, 0.0)) + Vector((0.0, -0.0022, 0.0))
 
     dashes = [[(0.0, 0.128 - 0.082 * (n + part) / 3.0) for part in (0.15, 0.5, 0.85)] for n in range(3)]
     for n in range(9):
@@ -716,7 +717,7 @@ def build_rudolf(output_path: str):
     dashes += [[(side * 0.093, 0.101), (side * 0.100, 0.092), (side * 0.107, 0.083)] for side in (-1, 1)]
     _sew(
         "Head_SmileStitch", [mat_nose_thread], head,
-        *(_thread(*(on_snout(x, z) for x, z in dash), 0.0048, (0.0, -1.0, 0.0)) for dash in dashes),
+        *(_thread(*(on_snout(x, z) for x, z in dash), 0.0038, (0.0, -1.0, 0.0)) for dash in dashes),
     )
 
     # --- SIGNATURE DARK CHARCOAL PLUSH FELT PADDLE ANTLERS (wide 3-lobe moose/reindeer style!) ---

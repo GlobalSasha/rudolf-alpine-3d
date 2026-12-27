@@ -669,8 +669,6 @@ def build_chalet_savoyard(M):
     # Huge rounded overhanging pillowy snowdrifts blanketing BOTH upper roof tiers!
     add_pillowy_snow_roof(r, "MainRoof", 10.4, 7.8, 6.2, 2.8, M['roof_slate'], M['snow_drift'],
                           x_center=0.2, z_center=-0.1, snow_thick=1.65, flare=1.06, icicle_mat=M['icicle'], rafter_mat=M['timber_dark'])
-    add_pillowy_snow_roof(r, "LeftRoof", 4.8, 4.4, 5.9, 1.9, M['roof_slate'], M['snow_drift'],
-                          x_center=-2.6, z_center=1.2, snow_thick=1.15, flare=1.06, icicle_mat=M['icicle'])
 
     # Carved wooden balconies on TWO stepped levels draped with snow-dusted evergreen garlands & warm golden fairy bulbs!
     add_carved_balcony(r, "BalcLow", 1.8, 2.75, 4.45, 6.6, 1.45, M['wood_timber'], M['timber_dark'],

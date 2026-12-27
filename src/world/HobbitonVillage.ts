@@ -341,20 +341,39 @@ export class HobbitonVillage {
       for (const u of [radius + 0.19, w - 0.21]) {
         m.post(g, dark, [s * u, rise(u) / 2, d], 0.182, rise(u), 0.86);
       }
-      // Low natural snowdrifts & stone corner quoins outside the walls (below window sills)
-      for (const u of [-0.62, 0, 0.62]) {
-        const high = s === (pub ? -1 : 1) ? 0.58 : 0.72;
-        m.ball(g, 0x55623c, [s * (w + 0.72), -0.18, d * u], [0.95, high, d * 0.56], undefined, 'solid');
-        m.ball(g, snow, [s * (w + 0.74), -0.02, d * u], [0.92, high * 0.85, d * 0.54], undefined, 'snow');
+      // Continuous horizontal wall-plate beam under eaves so diagonal bracing joins cleanly into structure
+      m.block(g, dark, [s * (w + 0.08), eave - 0.06, 0], [0.18, 0.16, d * 2 + 0.2], undefined, false, 'wood');
+      // Continuous organic ground snowdrift hugging the stone foundation (replaces chained ellipsoid loaves!)
+      {
+        const driftLen = d * 2 + 0.5;
+        const driftGeo = new THREE.BoxGeometry(1.15, 0.58, driftLen, 6, 4, 24);
+        const dp = driftGeo.attributes.position as THREE.BufferAttribute;
+        for (let k = 0; k < dp.count; k++) {
+          const lx = dp.getX(k);
+          const ly = dp.getY(k);
+          const lz = dp.getZ(k);
+          const nx = lx / 0.575;
+          const nz = lz / (driftLen * 0.5);
+          const endFade = Math.max(0.15, 1.0 - Math.pow(Math.abs(nz), 3.0));
+          const wallSide = s < 0 ? (nx > 0 ? 1.0 : Math.max(0, 1.0 + nx)) : (nx < 0 ? 1.0 : Math.max(0, 1.0 - nx));
+          if (ly > 0) {
+            const wave = 0.09 * Math.sin(lz * 1.4 + s * 1.1) + 0.05 * Math.cos(lz * 3.1 - lx * 2.2);
+            dp.setY(k, Math.max(0.02, (0.34 + wave) * endFade * wallSide));
+          } else {
+            dp.setY(k, -0.06);
+          }
+        }
+        driftGeo.computeVertexNormals();
+        m.custom(g, driftGeo, snow, [s * (w + 0.56), 0, 0], undefined, 'snow');
       }
-      // Half-timbered alpine X-bracing & protruding stone corner quoins for rich facade relief
+      // Stone corner quoins & properly joined half-timbered diagonal braces
       for (const cz of [-d + 0.18, d - 0.18]) {
         for (let q = 0; q < 5; q++) {
           m.block(g, stone[q % 5], [s * w, 0.35 + q * 0.56, cz], [0.34, 0.38, 0.34 + (q % 2) * 0.12], undefined, true, 'stone');
         }
       }
-      m.rod(g, dark, [s * (w + 0.11), 0.72, -d + 0.4], [s * (w + 0.11), 2.85, -d + 1.85], 0.075, 1, 'wood');
-      m.rod(g, dark, [s * (w + 0.11), 0.72, d - 0.4], [s * (w + 0.11), 2.85, d - 1.85], 0.075, 1, 'wood');
+      m.rod(g, dark, [s * (w + 0.08), 0.50, -d + 0.18], [s * (w + 0.08), eave - 0.06, -d + 1.75], 0.078, 1, 'wood');
+      m.rod(g, dark, [s * (w + 0.08), 0.50, d - 0.18], [s * (w + 0.08), eave - 0.06, d - 1.75], 0.078, 1, 'wood');
       this.box(x, z + s * (w + 0.9), d * 2, 1.8);
     }
 
@@ -397,14 +416,41 @@ export class HobbitonVillage {
       for (let j = -6; j <= 6; j++) pts.push([w * j / 6, rise(w * j / 6) - 0.057, along]);
       m.curve(g, dark, pts, i === 5 ? 0.184 : 0.124);
       for (const s of [-1, 1]) {
-        m.curve(g, wood, [[s * (w - 0.13), 1.94, along], [s * (w - 0.39), eave - 0.1, along],
-          [s * (w - 1.43), rise(w - 1.43) - 0.1, along]], 0.107);
+        const isFront = i === 5;
+        m.curve(g, wood, [
+          [s * (w - 0.13), isFront ? 0.12 : 1.94, along],
+          [s * (w - 0.16), eave - 0.65, along],
+          [s * (w - 0.39), eave - 0.1, along],
+          [s * (w - 1.43), rise(w - 1.43) - 0.1, along],
+        ], 0.107, 'wood');
+        if (isFront) {
+          // Grounded stone plinth collar so the front decorative arch timber never terminates mid-air
+          m.block(g, stone[2], [s * (w - 0.13), 0.24, along], [0.36, 0.52, 0.36], undefined, true, 'stone');
+        }
       }
     }
-    for (let i = -10; i <= 10; i++) {
-      const u = i * w / 10;
-      m.ball(g, snow, [u, rise(u) + 0.35, d + 0.48], [0.48, 0.2 + 0.09 * Math.cos(i * 5), 0.31]);
-      if (!pub) m.block(g, i % 2 ? 0x335649 : 0x476853, [u, rise(u) + 0.14, d + 0.54], [0.44, 0.21, 0.16], [0, 0, -0.12 * u], true);
+    // Continuous undulating snow lip crowning the front barrel-vault roof eave (no bead/loaf chain!)
+    {
+      const lipShape = new THREE.Shape();
+      const edge = w + 0.47;
+      for (let i = 0; i <= 32; i++) {
+        const u = edge * (i / 16 - 1);
+        const y = rise(u) + 0.26;
+        if (i === 0) lipShape.moveTo(u, y); else lipShape.lineTo(u, y);
+      }
+      for (let i = 32; i >= 0; i--) {
+        const u = edge * (i / 16 - 1);
+        const wave = 0.055 * Math.cos(u * 2.2) + 0.03 * Math.sin(u * 4.7);
+        lipShape.lineTo(u, rise(u) + 0.62 + wave);
+      }
+      lipShape.closePath();
+      m.custom(g, extrude(lipShape, 0.42), snow, [0, 0, d + 0.28], undefined, 'snow');
+    }
+    if (!pub) {
+      for (let i = -10; i <= 10; i++) {
+        const u = i * w / 10;
+        m.block(g, i % 2 ? 0x335649 : 0x476853, [u, rise(u) + 0.14, d + 0.54], [0.44, 0.21, 0.16], [0, 0, -0.12 * u], true);
+      }
     }
     m.rod(g, wood, [0, peak + 0.61, -d - 0.65], [0, peak + 0.61, d + 0.76], 0.165, 1, 'wood');
     m.ball(g, gold, [0, peak + 0.61, d + 0.77], [0.124, 0.124, 0.124], undefined, 'metal');
@@ -415,21 +461,27 @@ export class HobbitonVillage {
     for (const s of [-1, 1]) {
       m.block(g, dark, [s * 0.62, dormY + 1.05, dormZ + 0.15], [1.45, 0.16, 2.05], [0, 0, -s * 0.56], true, 'wood');
       m.block(g, snow, [s * 0.62, dormY + 1.18, dormZ + 0.15], [1.48, 0.16, 2.08], [0, 0, -s * 0.56], true, 'snow');
-      // Overhanging rafter tails & translucent eaves icicles
+      // Overhanging rafter tails & slender translucent eaves icicles pointing DOWN
       for (let rt = -4; rt <= 4; rt++) {
         const rz = (rt / 4) * (d - 0.3);
         m.block(g, dark, [s * (w + 0.38), eave + 0.02, rz], [0.42, 0.12, 0.11], undefined, false, 'wood');
-        if (rt % 2 === 0) {
-          m.post(g, 0xdcf0ff, [s * (w + 0.45), eave - 0.24, rz], 0.036, 0.38, 0.1, undefined, 'ice');
+        const hSeed = Math.abs(Math.sin(rt * 12.7 + s * 3.1));
+        if (hSeed > 0.22) {
+          const icLen = 0.18 + hSeed * 0.28;
+          const icR = 0.015 + hSeed * 0.009;
+          m.post(g, 0xd8f2ff, [s * (w + 0.46), eave - 0.04 - icLen * 0.5, rz], icR, icLen, 0.08, [Math.PI, 0, 0], 'ice');
         }
       }
-      // Porch diagonal timber knee-braces & evergreen doorway planters
-      m.rod(g, dark, [s * (radius + 0.32), 2.1, d + 0.22], [s * (radius + 0.95), 2.85, d + 0.42], 0.075, 1, 'wood');
+      // Grounded evergreen doorway planters (multi-tier spruce shrubs instead of bald spheres!)
       m.block(g, dark, [s * (radius + 0.95), 0.28, d + 0.56], [0.64, 0.56, 0.64], undefined, true, 'wood');
-      m.ball(g, 0x1a5438, [s * (radius + 0.95), 0.72, d + 0.56], [0.36, 0.42, 0.36], undefined, 'solid');
-      m.ball(g, snow, [s * (radius + 0.95), 0.98, d + 0.56], [0.24, 0.14, 0.24], undefined, 'snow');
-      m.bulb(g, [s * (radius + 0.95) + 0.18, 0.80, d + 0.86], 0.024, amber);
-      m.bulb(g, [s * (radius + 0.95) - 0.18, 0.72, d + 0.86], 0.024, cream);
+      const px = s * (radius + 0.95);
+      const pz = d + 0.56;
+      m.post(g, 0x164a30, [px, 0.68, pz], 0.34, 0.34, 0.28, undefined, 'solid');
+      m.post(g, 0x1f5c3d, [px, 0.90, pz], 0.26, 0.32, 0.20, undefined, 'solid');
+      m.post(g, 0x266e48, [px, 1.10, pz], 0.17, 0.28, 0.08, undefined, 'solid');
+      m.post(g, snow, [px, 1.19, pz], 0.12, 0.12, 0.15, undefined, 'snow');
+      m.bulb(g, [px + 0.19, 0.78, pz + 0.24], 0.024, amber);
+      m.bulb(g, [px - 0.17, 0.92, pz + 0.19], 0.024, cream);
     }
     this.window(g, 0, dormY + 0.40, dormZ + 0.86, 0.42, amber, false);
     m.ball(g, 0x53643b, [0, -0.3, -d - 1.14], [w * 1.15, peak + 0.52, 1.23], undefined, 'solid');
@@ -734,17 +786,26 @@ export class HobbitonVillage {
   private street(): void {
     const m = this.m, street = group(this.group, 'VillageStreet');
     const cobbles = [0xc2c8d2, 0xb2bac6, 0x9ea7b4, 0xcdd2db, 0x8f99a8];
-    const pebble = (x: number, z: number, a: number, width: number, depth: number, i: number) => {
+    const hash = (x: number, z: number) => {
+      const h = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+      return h - Math.floor(h);
+    };
+    const pebble = (x: number, z: number, a: number, width: number, depth: number, i: number, edgeFade = 0) => {
       const t = Math.sin(i * 217.1 + x * 19.8 + z * 13.72);
-      m.instance(street, 'Cobblestones', cobbles[Math.abs(i) % 5], [x, 0.004, z],
+      const r = hash(x, z);
+      // Smooth continuous snowdrift edge instead of scattered lone confetti tiles
+      if (edgeFade > 0.32 || (edgeFade > 0 && r < edgeFade * 1.45)) return;
+      const sink = edgeFade > 0 ? edgeFade * 0.032 : 0;
+      m.instance(street, 'Cobblestones', cobbles[Math.abs(i) % 5], [x, 0.004 - sink, z],
         [width, 0.044 + t * 0.007, depth], [0, a + 0.095 * t, 0]);
     };
     for (let i = 0; i < 44; i++) {
       const z = -18.56 - i * 0.387;
-      for (let j = -6; j <= 6; j++) {
+      for (let j = -7; j <= 7; j++) {
         const x = j * 0.467 + 0.175 * (i % 2) + 0.452 * Math.sin(i * 0.185);
         if (Math.hypot(x, z + 42) < 11.57) continue;
-        pebble(x, z, 0, 0.287, 0.236, i * 7 + j);
+        const edgeFade = Math.max(0, (Math.abs(j) - 3.5) / 3.8);
+        pebble(x, z, 0, 0.287, 0.236, i * 7 + j, edgeFade);
       }
     }
     for (const side of [-1, 1]) {
@@ -752,17 +813,19 @@ export class HobbitonVillage {
       for (let i = 0; i < 19; i++) {
         const x = side * (end - 1.14 - 0.441 * i);
         if (Math.abs(x) < 2.98) break;
-        for (let j = -3; j <= 3; j++) {
+        for (let j = -4; j <= 4; j++) {
           const z = (side < 0 ? -30 : -28) + j * 0.37 + Math.sin(i * 0.43) * 0.23;
-          if (Math.hypot(x, z + 42) > 11.57) pebble(x, z, 0, 0.27, 0.218, i * 4 + j);
+          const edgeFade = Math.max(0, (Math.abs(j) - 1.6) / 2.6);
+          if (Math.hypot(x, z + 42) > 11.57) pebble(x, z, 0, 0.27, 0.218, i * 4 + j, edgeFade);
         }
       }
     }
-    for (let ring = 0; ring < 23; ring++) {
+    for (let ring = 0; ring < 25; ring++) {
       const r = 2.11 + ring * 0.42, count = Math.floor(TAU * r / 0.543);
+      const edgeFade = Math.max(0, (ring - 18) / 6.5);
       for (let j = 0; j < count; j++) {
         const a = (j + ring % 2 * 0.5) * TAU / count;
-        pebble(Math.sin(a) * r, -42 + Math.cos(a) * r, a, 0.30, 0.23, ring % 6 === 0 ? 2 : j * 3 + ring);
+        pebble(Math.sin(a) * r, -42 + Math.cos(a) * r, a, 0.30, 0.23, ring % 6 === 0 ? 2 : j * 3 + ring, edgeFade);
       }
     }
     const posts: XYZ[] = [
@@ -781,10 +844,10 @@ export class HobbitonVillage {
       this.lantern(street, x + dx, y - 1.24, z, 1.22);
       this.pools.push({ x: x + dx, y: 0.069, z, radius: 2.63 });
     }
-    for (const [i, j] of [[0, 1], [0, 3], [1, 2], [2, 4], [3, 5], [2, 5], [3, 4], [4, 5], [4, 6], [5, 7], [6, 8], [7, 9], [8, 10], [9, 10]]) {
+    for (const [i, j] of [[0, 1], [0, 2], [1, 3], [2, 4], [3, 5], [4, 6], [5, 7], [6, 8], [7, 9], [8, 10], [9, 10]]) {
       this.festoon(street, posts[i], posts[j], 0.86);
     }
-    for (const i of [4, 5, 6, 7, 8, 9, 10]) this.festoon(street, posts[i], [0, 7.72, -42], 1.34);
+    for (const i of [4, 5, 6, 7, 10]) this.festoon(street, posts[i], [0, 7.72, -42], 1.34);
   }
 
   private tree(parent: THREE.Group, x: number, z: number, scale: number): void {
@@ -1123,8 +1186,8 @@ export class HobbitonVillage {
     }
     // Side barrel & wooden crate cluster beside each stall
     m.post(g, oak, [2.42, 0.42, -0.15], 0.31, 0.84, 0.95, undefined, 'wood');
-    m.ring(g, iron, [2.42, 0.22, -0.15], 0.315, 0.024, horizontal, 'metal');
-    m.ring(g, iron, [2.42, 0.62, -0.15], 0.315, 0.024, horizontal, 'metal');
+    m.ring(g, iron, [2.42, 0.22, -0.15], 0.306, 0.011, horizontal, 'metal');
+    m.ring(g, iron, [2.42, 0.62, -0.15], 0.299, 0.011, horizontal, 'metal');
     m.block(g, wood, [2.46, 0.24, 0.48], [0.48, 0.48, 0.48], [0, 0.26, 0], true, 'wood');
     // Warm glowing interior booth backing & wooden duckboard step so vendors stand solidly on wood!
     m.block(g, 0xffd082, [0, 2.0, -0.88], [3.7, 1.25, 0.04], undefined, false, 'lit');
@@ -1303,26 +1366,33 @@ export class HobbitonVillage {
     const bc = group(props, 'PubBarrels', -7.5, 0, -25.8);
     for (const [ox, oz, h] of [[0, 0, 0.88], [0.68, 0.18, 0.84], [0.30, -0.58, 0.90]]) {
       m.post(bc, oak, [ox, h * 0.5, oz], 0.30, h, 0.94, undefined, 'wood');
-      m.ring(bc, iron, [ox, h * 0.24, oz], 0.306, 0.024, horizontal, 'metal');
-      m.ring(bc, iron, [ox, h * 0.76, oz], 0.306, 0.024, horizontal, 'metal');
+      m.ring(bc, iron, [ox, h * 0.24, oz], 0.295, 0.011, horizontal, 'metal');
+      m.ring(bc, iron, [ox, h * 0.76, oz], 0.286, 0.011, horizontal, 'metal');
       m.ball(bc, snow, [ox, h + 0.02, oz], [0.24, 0.06, 0.24], undefined, 'snow');
     }
     this.circleColliders.push({ x: -7.2, z: -25.8, radius: 0.85 });
 
-    // 6. Snow-dusted fairy-lit evergreen shrub clusters around corners & lampposts
+    // 6. Snow-dusted fairy-lit multi-tier evergreen spruce shrubs (replaces bald green spheres!)
     const shrubs: Array<[number, number, number]> = [
       [-6.8, -24.4, 0.95], [-6.8, -35.6, 1.05], [7.8, -22.9, 0.95], [8.2, -33.2, 1.0],
       [-5.2, -50.6, 1.05], [6.2, -49.8, 1.0], [-1.2, -52.8, 0.92], [1.4, -52.8, 0.92],
     ];
     for (const [sx, sz, sc] of shrubs) {
-      m.ball(props, 0x1b5239, [sx, 0.42 * sc, sz], [0.78 * sc, 0.58 * sc, 0.72 * sc], undefined, 'solid');
-      m.ball(props, 0x246646, [sx + 0.32 * sc, 0.34 * sc, sz - 0.18 * sc], [0.56 * sc, 0.44 * sc, 0.52 * sc], undefined, 'solid');
-      m.ball(props, snow, [sx, 0.82 * sc, sz], [0.58 * sc, 0.18 * sc, 0.52 * sc], undefined, 'snow');
+      const tufts: Array<[number, number, number]> = [[0, 0, 1.0], [0.42, -0.18, 0.72], [-0.36, 0.22, 0.65]];
+      for (const [ox, oz, ts] of tufts) {
+        const s = sc * ts;
+        const tx = sx + ox * sc;
+        const tz = sz + oz * sc;
+        m.post(props, 0x164a30, [tx, 0.24 * s, tz], 0.56 * s, 0.52 * s, 0.34, undefined, 'solid');
+        m.post(props, 0x1e5c3d, [tx, 0.56 * s, tz], 0.42 * s, 0.44 * s, 0.22, undefined, 'solid');
+        m.post(props, 0x266e48, [tx, 0.82 * s, tz], 0.28 * s, 0.34 * s, 0.08, undefined, 'solid');
+        m.post(props, snow, [tx, 0.93 * s, tz], 0.18 * s, 0.15 * s, 0.16, undefined, 'snow');
+      }
       for (let b = 0; b < 5; b++) {
         const a = b * TAU / 5;
-        const bx = sx + Math.cos(a) * 0.62 * sc;
-        const by = (0.48 + (b % 2) * 0.20) * sc;
-        const bz = sz + Math.sin(a) * 0.58 * sc;
+        const bx = sx + Math.cos(a) * 0.46 * sc;
+        const by = (0.38 + (b % 2) * 0.26) * sc;
+        const bz = sz + Math.sin(a) * 0.42 * sc;
         m.bulb(props, [bx, by, bz], 0.025, b % 2 ? amber : cream);
         this.festoonGlowPositions.push(bx, by, bz);
         this.festoonGlowPhases.push(b * 0.23);

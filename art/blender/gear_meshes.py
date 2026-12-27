@@ -182,7 +182,7 @@ def _build_curved_deck_mesh(
             f = bm.faces.new((v00, v10, v11, v01))
             f.material_index = 1
             for loop in f.loops:
-                loop[uv_layer].uv = map_uv(loop.vert.co.x, loop.vert.co.y, mirror_u=True)
+                loop[uv_layer].uv = map_uv(loop.vert.co.x, loop.vert.co.y, mirror_u=is_ski)
 
     # Slot 2: Left & Right sidewalls + Nose & Tail tip caps
     last_ix = len(u_fracs) - 1

@@ -183,9 +183,9 @@ export class VillageModel {
       ice: new THREE.MeshStandardMaterial({
         vertexColors: true,
         transparent: true,
-        opacity: 0.72,
-        roughness: 0.12,
-        metalness: 0.12,
+        opacity: 0.62,
+        roughness: 0.08,
+        metalness: 0.10,
       }),
       wood: new THREE.MeshStandardMaterial({
         vertexColors: true,
@@ -193,7 +193,7 @@ export class VillageModel {
         normalMap: woodTex?.normalMap ?? null,
         roughnessMap: woodTex?.roughnessMap ?? null,
         normalScale: new THREE.Vector2(0.65, 0.65),
-        roughness: 0.84,
+        roughness: 0.62,
       }),
       stone: new THREE.MeshStandardMaterial({
         vertexColors: true,
@@ -201,7 +201,7 @@ export class VillageModel {
         normalMap: stoneTex?.normalMap ?? null,
         roughnessMap: stoneTex?.roughnessMap ?? null,
         normalScale: new THREE.Vector2(0.75, 0.75),
-        roughness: 0.90,
+        roughness: 0.88,
       }),
       plaster: new THREE.MeshStandardMaterial({
         vertexColors: true,
@@ -209,7 +209,7 @@ export class VillageModel {
         normalMap: plasterTex?.normalMap ?? null,
         roughnessMap: plasterTex?.roughnessMap ?? null,
         normalScale: new THREE.Vector2(0.48, 0.48),
-        roughness: 0.86,
+        roughness: 0.84,
       }),
       metal: new THREE.MeshStandardMaterial({
         vertexColors: true,
@@ -218,7 +218,8 @@ export class VillageModel {
       }),
       snow: new THREE.MeshStandardMaterial({
         vertexColors: true,
-        roughness: 0.76,
+        roughnessMap: rockTex?.roughnessMap ?? null,
+        roughness: 0.78,
         metalness: 0.04,
       }),
       solid: new THREE.MeshStandardMaterial({

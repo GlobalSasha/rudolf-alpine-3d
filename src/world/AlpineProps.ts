@@ -1545,23 +1545,23 @@ export class AlpineResortProps {
       beam.castShadow = true;
       house.add(beam);
     }
-    // Festive evergreen garland with glowing fairy bulbs draped along front & back header beam
+    // Festive evergreen garland with glowing fairy bulbs draped along front & back header beam (clear of countdown board!)
     for (const dz of [-1.52, 1.52]) {
       const gPts: THREE.Vector3[] = [];
       for (let k = -6; k <= 6; k++) {
         const u = k / 6;
-        gPts.push(new THREE.Vector3(u * (pierX - 0.2), 4.92 - (1 - u * u) * 0.28, dz));
+        gPts.push(new THREE.Vector3(u * (pierX - 0.2), 5.02 - (1 - u * u) * 0.16, dz));
       }
       const gMesh = new THREE.Mesh(
-        this.trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(gPts), 24, 0.14, 6, false)),
+        this.trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(gPts), 24, 0.11, 6, false)),
         pineGarlandMat,
       );
       house.add(gMesh);
-      const bGeo = this.trackGeo(new THREE.SphereGeometry(0.08, 6, 5));
+      const bGeo = this.trackGeo(new THREE.SphereGeometry(0.075, 6, 5));
       for (let k = -5; k <= 5; k += 2) {
         const u = k / 6;
         const b = new THREE.Mesh(bGeo, warmGlowMat);
-        b.position.set(u * (pierX - 0.2), 4.78 - (1 - u * u) * 0.28, dz + Math.sign(dz) * 0.12);
+        b.position.set(u * (pierX - 0.2), 4.90 - (1 - u * u) * 0.16, dz + Math.sign(dz) * 0.11);
         house.add(b);
       }
     }
@@ -1655,13 +1655,13 @@ export class AlpineResortProps {
     bannerFront.position.set(0, 5.55, 1.52);
     house.add(bannerFront);
 
-    // --- 3E. Racing Countdown Display Board ---
+    // --- 3E. Racing Countdown Display Board (cleanly centered below header garland) ---
     const boardHousing = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(3.4, 0.88, 0.36)),
+      this.trackGeo(new THREE.BoxGeometry(3.4, 0.84, 0.34)),
       metalDarkMat,
     );
     boardHousing.name = 'Metal_CountdownHousing';
-    boardHousing.position.set(0, 4.35, -1.25);
+    boardHousing.position.set(0, 4.28, -1.36);
     boardHousing.castShadow = true;
     house.add(boardHousing);
 
@@ -1671,38 +1671,50 @@ export class AlpineResortProps {
         color: 0xffffff,
         ...(countdownTex ? { map: countdownTex, emissiveMap: countdownTex } : {}),
         emissive: new THREE.Color(0xffaa33),
-        emissiveIntensity: 1.35,
+        emissiveIntensity: 1.5,
         roughness: 0.25,
       }),
     );
-    const displayPlaneGeo = this.trackGeo(new THREE.PlaneGeometry(3.15, 0.68));
+    const displayPlaneGeo = this.trackGeo(new THREE.PlaneGeometry(3.15, 0.66));
     const displayBack = new THREE.Mesh(displayPlaneGeo, countdownMat);
     displayBack.name = 'Display_CountdownBack';
-    displayBack.position.set(0, 4.35, -1.44);
+    displayBack.position.set(0, 4.28, -1.55);
     displayBack.rotation.y = Math.PI;
     house.add(displayBack);
 
     const displayFront = new THREE.Mesh(displayPlaneGeo, countdownMat);
     displayFront.name = 'Display_CountdownFront';
-    displayFront.position.set(0, 4.35, -1.06);
+    displayFront.position.set(0, 4.28, -1.17);
     house.add(displayFront);
 
-    // 3 glowing race start indicator lamps beneath countdown board (red / amber / green)
+    // 3 glowing race start indicator lamps beneath countdown board (housed in dark bezels + mounts)
     const lampColors = [0xff3b30, 0xffb703, 0x22c55e];
-    const lampGeo = this.trackGeo(new THREE.SphereGeometry(0.11, 10, 8));
+    const lampGeo = this.trackGeo(new THREE.SphereGeometry(0.105, 14, 10));
+    const bezelGeo = this.trackGeo(new THREE.CylinderGeometry(0.145, 0.145, 0.14, 16));
+    bezelGeo.rotateX(Math.PI / 2);
+    const lampMountGeo = this.trackGeo(new THREE.BoxGeometry(0.06, 0.20, 0.08));
     for (let i = 0; i < lampColors.length; i++) {
+      const lx = (i - 1) * 0.42;
+      const strut = new THREE.Mesh(lampMountGeo, metalDarkMat);
+      strut.position.set(lx, 3.88, -1.36);
+      house.add(strut);
+
+      const bezel = new THREE.Mesh(bezelGeo, metalDarkMat);
+      bezel.position.set(lx, 3.74, -1.36);
+      house.add(bezel);
+
       const lampMat = this.trackMat(
         new THREE.MeshStandardMaterial({
           color: lampColors[i],
           emissive: new THREE.Color(lampColors[i]),
-          emissiveIntensity: 1.8,
+          emissiveIntensity: 1.85,
           roughness: 0.2,
         }),
       );
       this.startPulseMats.push(lampMat);
       const lamp = new THREE.Mesh(lampGeo, lampMat);
       lamp.name = `Glow_CountdownLamp_${i}`;
-      lamp.position.set((i - 1) * 0.42, 3.82, -1.32);
+      lamp.position.set(lx, 3.74, -1.42);
       house.add(lamp);
     }
 
@@ -1710,20 +1722,36 @@ export class AlpineResortProps {
     // Positioned at z = +2.45m local (approx z = -0.55m world, framing Rudolf's start line!)
     const wandZ = 2.45;
     const wandPostGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 1.25, 0.18));
-    const wandSegGeo = this.trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.24, 8));
+    const wandBaseGeo = this.trackGeo(new THREE.BoxGeometry(0.32, 0.06, 0.32));
+    const wandCapGeo = this.trackGeo(new THREE.BoxGeometry(0.20, 0.05, 0.22));
+    const wandHingeGeo = this.trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.14, 12));
+    const wandSegGeo = this.trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.24, 10));
     wandSegGeo.rotateZ(Math.PI / 2);
 
     for (const side of [-1, 1]) {
+      const base = new THREE.Mesh(wandBaseGeo, metalDarkMat);
+      base.position.set(side * 1.48, 0.03, wandZ);
+      base.receiveShadow = true;
+      house.add(base);
+
       const post = new THREE.Mesh(wandPostGeo, metalDarkMat);
       post.name = 'Metal_StartWandPost';
-      post.position.set(side * 1.48, 0.56, wandZ);
+      post.position.set(side * 1.48, 0.625, wandZ);
       post.castShadow = true;
       house.add(post);
+
+      const cap = new THREE.Mesh(wandCapGeo, metalDarkMat);
+      cap.position.set(side * 1.48, 1.27, wandZ);
+      house.add(cap);
+
+      const hinge = new THREE.Mesh(wandHingeGeo, metalDarkMat);
+      hinge.position.set(side * 1.38, 0.86, wandZ);
+      house.add(hinge);
 
       // Hinged striped red-and-white wand bar angling gently inward & open so Rudolf has clear chute
       const wandArm = new THREE.Group();
       wandArm.name = 'Paint_StartWandBar';
-      wandArm.position.set(side * 1.4, 0.86, wandZ);
+      wandArm.position.set(side * 1.36, 0.86, wandZ);
       wandArm.rotation.y = side * 0.58; // Angled forward toward downhill start!
       for (let s = 0; s < 4; s++) {
         const seg = new THREE.Mesh(wandSegGeo, s % 2 === 0 ? wandRedMat : wandWhiteMat);
@@ -1733,11 +1761,21 @@ export class AlpineResortProps {
       house.add(wandArm);
     }
 
-    // --- 3G. Warm Hanging Alpine Lanterns ---
-    const lanternFrameGeo = this.trackGeo(new THREE.CylinderGeometry(0.22, 0.16, 0.44, 6, 1, true));
+    // --- 3G. Warm Hanging Alpine Lanterns (open iron cage + glowing glass + warm ground pool) ---
     const lanternCapGeo = this.trackGeo(new THREE.ConeGeometry(0.28, 0.2, 6));
-    const lanternCoreGeo = this.trackGeo(new THREE.CylinderGeometry(0.13, 0.11, 0.34, 6));
-    const chainGeo = this.trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 1.35, 6));
+    const lanternRimGeo = this.trackGeo(new THREE.TorusGeometry(0.19, 0.018, 6, 6));
+    const lanternBotRimGeo = this.trackGeo(new THREE.TorusGeometry(0.15, 0.016, 6, 6));
+    const lanternStrutGeo = this.trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.42, 6));
+    const lanternCoreGeo = this.trackGeo(new THREE.CylinderGeometry(0.17, 0.135, 0.38, 6));
+    const chainGeo = this.trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 1.35, 6));
+    const litLanternMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffe49e,
+        emissive: new THREE.Color(0xffb84d),
+        emissiveIntensity: 2.6,
+        roughness: 0.22,
+      }),
+    );
 
     for (const side of [-1, 1]) {
       for (const dz of [-1.25, 1.25]) {
@@ -1755,16 +1793,31 @@ export class AlpineResortProps {
         cap.position.y = 0.24;
         lantern.add(cap);
 
-        const cage = new THREE.Mesh(lanternFrameGeo, metalDarkMat);
-        cage.name = 'Metal_LanternFrame';
-        lantern.add(cage);
+        const topRim = new THREE.Mesh(lanternRimGeo, metalDarkMat);
+        topRim.rotation.x = Math.PI / 2;
+        topRim.position.y = 0.18;
+        lantern.add(topRim);
 
-        const core = new THREE.Mesh(lanternCoreGeo, warmGlowMat);
+        const botRim = new THREE.Mesh(lanternBotRimGeo, metalDarkMat);
+        botRim.rotation.x = Math.PI / 2;
+        botRim.position.y = -0.19;
+        lantern.add(botRim);
+
+        for (let m = 0; m < 6; m++) {
+          const ang = (m / 6) * Math.PI * 2;
+          const strut = new THREE.Mesh(lanternStrutGeo, metalDarkMat);
+          strut.position.set(Math.cos(ang) * 0.17, 0, Math.sin(ang) * 0.17);
+          strut.rotation.z = -Math.cos(ang) * 0.09;
+          strut.rotation.x = Math.sin(ang) * 0.09;
+          lantern.add(strut);
+        }
+
+        const core = new THREE.Mesh(lanternCoreGeo, litLanternMat);
         core.name = 'Glow_StartLantern';
         lantern.add(core);
 
         house.add(lantern);
-        this.poolAt(house, lantern.position.x, dz, 2.35);
+        this.poolAt(house, lantern.position.x, dz, 3.1);
       }
     }
   }

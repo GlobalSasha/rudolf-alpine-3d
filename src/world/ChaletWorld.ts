@@ -206,9 +206,9 @@ export class ChaletWorld {
     this.group = new THREE.Group();
     this.group.name = 'ChaletWorld';
 
-    // Cozy flickering fireplace light
-    this.fireLight = new THREE.PointLight(0xff8c38, 6.5, 16, 1.6);
-    this.fireLight.position.set(this.fireplaceOrigin.x + 0.23, 0.88, this.fireplaceOrigin.z);
+    // Cozy flickering fireplace light (kept low & compact so it never bleeds through ceiling flue!)
+    this.fireLight = new THREE.PointLight(0xff8432, 7.6, 8.2, 1.85);
+    this.fireLight.position.set(this.fireplaceOrigin.x + 0.23, 0.62, this.fireplaceOrigin.z);
     this.fireLight.castShadow = false;
     this.group.add(this.fireLight);
 
@@ -395,6 +395,8 @@ export class ChaletWorld {
           ensureModelUVs(obj, 0.39);
           mat.map = wood.map;
           mat.normalMap = wood.normalMap;
+          mat.roughnessMap = wood.roughnessMap;
+          mat.roughness = 0.44;
           mat.normalScale.set(0.28, 0.28);
           mat.color.multiplyScalar(1.55);
         } else if (mat.name === 'Slate_Monolith' || mat.name === 'Granite_Bench') {
@@ -402,13 +404,39 @@ export class ChaletWorld {
           ensureModelUVs(obj, 0.68);
           mat.normalMap = rock.normalMap;
           mat.roughnessMap = rock.roughnessMap;
+          mat.roughness = mat.name === 'Slate_Monolith' ? 0.68 : 0.42;
           mat.normalScale.setScalar(mat.name === 'Slate_Monolith' ? 0.14 : 0.25);
         } else if (mat.name === 'Plaster_Wall') {
           const plaster = getPBRTextureSet('plasterWall');
           ensureModelUVs(obj, 0.52);
           mat.normalMap = plaster.normalMap;
           mat.roughnessMap = plaster.roughnessMap;
+          mat.roughness = 0.86;
           mat.normalScale.setScalar(0.36);
+        } else if (/Wood_Warm|Timber|Cladding|Rafter|Board|Beam|Chair_Wood|DiningTable/i.test(mat.name || obj.name)) {
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            mat.roughness = 0.56;
+            mat.metalness = 0.05;
+            if (/Cladding/i.test(obj.name) || /Dark_Timber|Oak_Timber|Timber_Honey/i.test(mat.name || '')) {
+              mat.color.lerp(new THREE.Color(0x6e4d35), 0.72);
+            }
+          }
+        } else if (/Black_Steel|Steel|Iron|Mullion|Dark_Metal|Frame/i.test(mat.name || obj.name)) {
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            mat.roughness = 0.34;
+            mat.metalness = 0.58;
+          }
+        } else if (/Sofa|Fabric|Rug|Carpet|Curtain|Pillow|Wool|Boucle/i.test(mat.name || obj.name)) {
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            mat.roughness = 0.92;
+            mat.metalness = 0.0;
+          }
+        } else if (/glass/i.test(mat.name || obj.name) && mat.transparent) {
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            mat.roughness = Math.max(mat.roughness, 0.48);
+            mat.metalness = 0.0;
+            mat.envMapIntensity = 0.35;
+          }
         }
         // The photo grain runs along V. Follow the length of the horizontal timbers.
         if (/^(Rafter_|Cladding|Board|Window_Header|Window_Sill)/.test(obj.name)) {
@@ -1983,7 +2011,7 @@ export class ChaletWorld {
       const sledDisplay = sledTpl.clone(true);
       sledDisplay.name = 'YardDisplaySled';
       sledDisplay.visible = true;
-      sledDisplay.scale.setScalar(1.06);
+      sledDisplay.scale.setScalar(1.42);
       sledDisplay.rotation.set(0, 0.42, 0);
       sledDisplay.position.set(0, 0, 0);
       sledDisplay.traverse((o) => {
@@ -2883,8 +2911,8 @@ export class ChaletWorld {
       Math.sin(elapsedTime * 11.3) * 0.45 +
       Math.sin(elapsedTime * 19.7 + 1.4) * 0.3 +
       Math.cos(elapsedTime * 7.1) * 0.25;
-    this.fireLight.intensity = 6.2 + this.fireBoost * 5.8 + flicker * (0.9 + this.fireBoost * 0.6);
-    this.fireLight.distance = 15.5 + this.fireBoost * 5.5;
+    this.fireLight.intensity = 5.8 + this.fireBoost * 4.5 + flicker * (0.7 + this.fireBoost * 0.5);
+    this.fireLight.distance = 8.2 + this.fireBoost * 2.2;
 
     // Warm living pulse on exterior porch sconce & chalet facade windows
     if (this.porchLight) {

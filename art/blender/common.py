@@ -44,12 +44,19 @@ def add_subsurf(obj: bpy.types.Object, levels: int = 2):
     return mod
 
 
-def add_bevel(obj: bpy.types.Object, width: float = 0.02, segments: int = 3):
+def add_bevel(obj: bpy.types.Object, width: float = 0.02, segments: int = 2, harden_normals: bool = True):
     mod = obj.modifiers.new(name="Bevel", type='BEVEL')
     mod.width = width
     mod.segments = segments
     mod.limit_method = 'ANGLE'
     mod.angle_limit = math.radians(30.0)
+    mod.harden_normals = harden_normals
+    return mod
+
+
+def add_weighted_normal(obj: bpy.types.Object, keep_sharp: bool = True):
+    mod = obj.modifiers.new(name="WeightedNormal", type='WEIGHTED_NORMAL')
+    mod.keep_sharp = keep_sharp
     return mod
 
 

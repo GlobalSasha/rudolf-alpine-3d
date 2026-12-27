@@ -223,14 +223,16 @@ def _create_trailhead_arrow_sign(
 
 def _add_bow(parent, z_top: float, scale: float, mat):
     """Build a sculpted 3D multi-loop gift bow on top of a gift box."""
-    # Center knot
+    # Center knot (low-poly clean rounded knot, << 10k tris)
     create_ellipsoid(
         f"{parent.name}_BowKnot",
         radii=(0.075 * scale, 0.075 * scale, 0.055 * scale),
         location=(0.0, 0.0, z_top + 0.04 * scale),
         mat=mat,
         parent=parent,
-        subsurf=2,
+        segments=10,
+        rings=8,
+        subsurf=0,
     )
     # 4 sculpted ribbon loops
     for i in range(4):
@@ -243,7 +245,7 @@ def _add_bow(parent, z_top: float, scale: float, mat):
             (dx * 1.45, dy * 1.45, z_top + 0.08 * scale, 0.038 * scale),
             (dx * 0.35, dy * 0.35, z_top + 0.02 * scale, 0.024 * scale),
         ]
-        create_tapered_curve_tube(f"{parent.name}_BowLoop_{i}", pts, mat=mat, parent=parent)
+        create_tapered_curve_tube(f"{parent.name}_BowLoop_{i}", pts, mat=mat, parent=parent, bevel_res=2, curve_res=4)
 
 
 def _build_granite_crag_piece(

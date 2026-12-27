@@ -124,8 +124,8 @@ export function buildChaletFestiveDecor(
   );
   starGoldCollar.position.y = -0.18;
 
-  redStarLight = new THREE.PointLight(0xff3b47, 5.2, 6.5, 1.7);
-  redStarLight.position.set(0, 0.04, 0);
+  redStarLight = new THREE.PointLight(0xff3b47, 0.9, 2.2, 2.0);
+  redStarLight.position.set(-0.22, -0.05, -0.18);
   redStarGroup.add(starMeshA, starMeshB, starGoldCollar, redStarLight);
   root.add(redStarGroup);
 
@@ -1309,8 +1309,8 @@ export function buildChaletFestiveDecor(
       // Gentle ruby glow pulse on the glowing red Christmas tree star
       if (redStarMat && redStarLight) {
         const pulse = 0.88 + 0.16 * Math.sin(elapsedTime * 2.8);
-        redStarMat.emissiveIntensity = 3.1 * pulse;
-        redStarLight.intensity = 4.6 * pulse;
+        redStarMat.emissiveIntensity = 2.6 * pulse;
+        redStarLight.intensity = 1.6 * pulse;
       }
 
       // Rise aromatic steam wisps continuously from the hot stuffed holiday duck

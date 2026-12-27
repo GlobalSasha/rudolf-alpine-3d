@@ -320,10 +320,11 @@ export class AlpineSky {
   private readonly envMaterial: THREE.ShaderMaterial;
   private envRT: THREE.WebGLRenderTarget | null = null;
   private hdrEnvRT: THREE.WebGLRenderTarget | null = null;
+  private envIntensityScale = 1.0;
   private disposed = false;
 
-  private lastEnvKind: WeatherState['kind'] | null = null;
-  private readonly envCache = new Map<WeatherState['kind'], THREE.WebGLRenderTarget>();
+  private lastEnvKind: WeatherState['kind'] | 'twilight' | null = null;
+  private readonly envCache = new Map<WeatherState['kind'] | 'twilight', THREE.WebGLRenderTarget>();
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     this.scene = scene;
@@ -395,10 +396,14 @@ export class AlpineSky {
         hdrTex.dispose();
 
         this.hdrEnvRT = pmremRT;
+        if (this.lastEnvKind === 'twilight' || this.material.uniforms.uTwilight.value) {
+          this.scene.environmentIntensity = 0.30 * this.envIntensityScale;
+          return;
+        }
         this.envRT = pmremRT;
         this.scene.environment = pmremRT.texture;
         const activeKind = this.lastEnvKind ?? 'snow';
-        this.scene.environmentIntensity = WEATHER_ENV_INTENSITY[activeKind];
+        this.scene.environmentIntensity = WEATHER_ENV_INTENSITY[activeKind] * this.envIntensityScale;
       },
       undefined,
       () => {
@@ -413,6 +418,10 @@ export class AlpineSky {
 
   public setAurora(strength: number): void {
     this.material.uniforms.uAurora.value = THREE.MathUtils.clamp(strength, 0, 1);
+  }
+
+  public setEnvIntensityScale(scale: number): void {
+    this.envIntensityScale = THREE.MathUtils.clamp(scale, 0.1, 3.0);
   }
 
   public setGoldenHour(enabled: boolean): void {
@@ -451,13 +460,31 @@ export class AlpineSky {
     }
 
     // Dynamically tune IBL intensity by weather so real Alpine sky reflections match mood
-    const targetEnvIntensity = WEATHER_ENV_INTENSITY[weather.kind];
+    const isTwilight = Boolean(u.uTwilight.value);
+    const targetEnvIntensity =
+      (isTwilight ? 0.30 : WEATHER_ENV_INTENSITY[weather.kind]) * this.envIntensityScale;
     const intensityLerp = 1 - Math.exp(-Math.min(dt, 0.1) * 3.5);
     this.scene.environmentIntensity = THREE.MathUtils.lerp(
       this.scene.environmentIntensity,
       targetEnvIntensity,
       intensityLerp,
     );
+
+    // On twilight/aurora tracks, never leak the daytime alpine_env.hdr onto night snow!
+    if (isTwilight) {
+      if (this.lastEnvKind !== 'twilight') {
+        this.lastEnvKind = 'twilight';
+        const cached = this.envCache.get('twilight');
+        if (cached) {
+          this.envRT = cached;
+          this.scene.environment = cached.texture;
+        } else {
+          this.syncEnvUniforms();
+          this.regenerateEnvironment('twilight');
+        }
+      }
+      return;
+    }
 
     if (this.hdrEnvRT) {
       this.lastEnvKind = weather.kind;
@@ -469,7 +496,7 @@ export class AlpineSky {
     }
 
     // Procedural PMREM fallback: cache per discrete weather kind (eliminates mid-frame stalls)
-    if (!u.uTwilight.value && weather.kind !== this.lastEnvKind) {
+    if (weather.kind !== this.lastEnvKind) {
       this.lastEnvKind = weather.kind;
       const cached = this.envCache.get(weather.kind);
       if (cached) {
@@ -494,9 +521,11 @@ export class AlpineSky {
     dst.uStormFactor.value = src.uStormFactor.value;
     dst.uTime.value = src.uTime.value;
     dst.uCloudTime.value = src.uCloudTime.value;
+    dst.uTwilight.value = src.uTwilight.value;
+    dst.uAurora.value = src.uAurora.value;
   }
 
-  private regenerateEnvironment(kind?: WeatherState['kind']): void {
+  private regenerateEnvironment(kind?: WeatherState['kind'] | 'twilight'): void {
     const rt = this.pmremGenerator.fromScene(this.envScene, 0.04);
     this.envRT = rt;
     this.scene.environment = rt.texture;

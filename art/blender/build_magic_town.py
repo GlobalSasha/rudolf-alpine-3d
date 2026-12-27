@@ -958,7 +958,7 @@ def build_grand_christmas_tree(M):
                 (ca * r2, tier_y + 0.15, sa * r2, thick),
                 (ca * r3, tier_y - 0.55, sa * r3, thick * 0.42),
                 (ca * (r3 + 0.45), tier_y - 0.28, sa * (r3 + 0.45), thick * 0.14),
-            ], M['pine_leaf'], bevel_res=2, curve_res=3)
+            ], M['pine_leaf'], bevel_res=1, curve_res=2)
             # Pillowy snow cushion resting organically on top of each bough!
             add_oval(
                 root,
