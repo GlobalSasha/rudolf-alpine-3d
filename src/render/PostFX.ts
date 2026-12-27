@@ -209,6 +209,8 @@ export class PostFXPipeline {
   private camera: THREE.Camera;
   private maxPixelRatio: number;
   private directRender: boolean;
+  private lastSceneCalls = 0;
+  private lastSceneTriangles = 0;
   private profileGtao = false;
   private sceneGtaoEnabled = true;
   private readonly sunProj = new THREE.Vector3();
@@ -253,6 +255,12 @@ export class PostFXPipeline {
     this.composer.setSize(width, height);
 
     this.renderPass = new RenderPass(this.scene, this.camera);
+    const origRender = this.renderPass.render.bind(this.renderPass);
+    this.renderPass.render = (renderer, writeBuffer, readBuffer, deltaTime, maskActive) => {
+      origRender(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+      this.lastSceneCalls = renderer.info.render.calls;
+      this.lastSceneTriangles = renderer.info.render.triangles;
+    };
     this.composer.addPass(this.renderPass);
 
     // Real-time GTAO ambient occlusion at quarter resolution for fast 60 FPS Retina contact shadows
@@ -407,6 +415,13 @@ export class PostFXPipeline {
       const effH = Math.max(1, Math.floor(safeH * pixelRatio));
       this.colorGradePass.uniforms.uTexelSize.value.set(1 / effW, 1 / effH);
     }
+  }
+
+  public getSceneStats(): { calls: number; triangles: number } {
+    if (this.directRender || !this.composer) {
+      return { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles };
+    }
+    return { calls: this.lastSceneCalls, triangles: this.lastSceneTriangles };
   }
 
   public render(): void {

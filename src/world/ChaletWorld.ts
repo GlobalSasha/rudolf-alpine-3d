@@ -197,6 +197,9 @@ export class ChaletWorld {
   private village: HobbitonVillage | null = null;
   private yardBoxColliders: BoxCollider2D[] = [];
   private yardCircleColliders: CircleCollider2D[] = [];
+  private readonly interiorEnvMaterials: THREE.MeshStandardMaterial[] = [];
+  private interiorEnvRT: THREE.WebGLRenderTarget | null = null;
+  private propContactShadows: THREE.InstancedMesh | null = null;
   private readonly courtyardAnimals: CourtyardAnimal[] = [];
   private backdropMountains: AlpineMountainRange | null = null;
   private loaded = false;
@@ -399,6 +402,7 @@ export class ChaletWorld {
           mat.roughness = 0.44;
           mat.normalScale.set(0.28, 0.28);
           mat.color.multiplyScalar(1.55);
+          this.interiorEnvMaterials.push(mat);
         } else if (mat.name === 'Slate_Monolith' || mat.name === 'Granite_Bench') {
           const rock = getPBRTextureSet('graniteRock');
           ensureModelUVs(obj, 0.68);
@@ -423,8 +427,10 @@ export class ChaletWorld {
           }
         } else if (/Black_Steel|Steel|Iron|Mullion|Dark_Metal|Frame/i.test(mat.name || obj.name)) {
           if (mat instanceof THREE.MeshStandardMaterial) {
-            mat.roughness = 0.34;
-            mat.metalness = 0.58;
+            mat.roughness = 0.28;
+            mat.metalness = 1.0;
+            mat.envMapIntensity = 0.85;
+            this.interiorEnvMaterials.push(mat);
           }
         } else if (/Sofa|Fabric|Rug|Carpet|Curtain|Pillow|Wool|Boucle/i.test(mat.name || obj.name)) {
           if (mat instanceof THREE.MeshStandardMaterial) {
@@ -436,6 +442,7 @@ export class ChaletWorld {
             mat.roughness = Math.max(mat.roughness, 0.48);
             mat.metalness = 0.0;
             mat.envMapIntensity = 0.35;
+            this.interiorEnvMaterials.push(mat);
           }
         }
         // The photo grain runs along V. Follow the length of the horizontal timbers.
@@ -2116,6 +2123,123 @@ export class ChaletWorld {
     this.yardBoxColliders.push(...this.village.boxColliders);
     this.yardCircleColliders.push(...this.village.circleColliders);
     this.interactables.push(...this.village.interactables);
+    this.buildPropContactShadows();
+  }
+
+  /**
+   * One-shot local PMREM reflection probe matching the cozy chalet interior (walnut walls,
+   * espresso floor, warm amber hearth glow, and cool alpine window opening) so interior
+   * steel/wood/glass reflect the room instead of the outdoor sky dome (B1.4).
+   */
+  public applyInteriorReflectionProbe(renderer: THREE.WebGLRenderer): void {
+    if (this.interiorEnvRT || this.interiorEnvMaterials.length === 0) return;
+    if (typeof document === 'undefined') return;
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const room = new THREE.Scene();
+    const back = THREE.BackSide;
+    const shell = new THREE.Mesh(
+      new THREE.BoxGeometry(10, 6, 10),
+      new THREE.MeshBasicMaterial({ color: 0x3b2a1e, side: back }),
+    );
+    room.add(shell);
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(10, 10),
+      new THREE.MeshBasicMaterial({ color: 0x1c140e }),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -2.99;
+    room.add(floor);
+    const ceiling = new THREE.Mesh(
+      new THREE.PlaneGeometry(10, 10),
+      new THREE.MeshBasicMaterial({ color: 0x523c2a }),
+    );
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.y = 2.99;
+    room.add(ceiling);
+    const hearth = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.2, 2.2),
+      new THREE.MeshBasicMaterial({ color: 0xffa452 }),
+    );
+    hearth.position.set(-4.98, -1.2, 0.2);
+    hearth.rotation.y = Math.PI / 2;
+    room.add(hearth);
+    const windowGlow = new THREE.Mesh(
+      new THREE.PlaneGeometry(7.2, 3.8),
+      new THREE.MeshBasicMaterial({ color: 0x99c6f5 }),
+    );
+    windowGlow.position.set(0, 0.2, 4.98);
+    windowGlow.rotation.y = Math.PI;
+    room.add(windowGlow);
+    this.interiorEnvRT = pmrem.fromScene(room, 0.04);
+    pmrem.dispose();
+    room.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.geometry.dispose();
+        (o.material as THREE.Material).dispose();
+      }
+    });
+    for (const mat of this.interiorEnvMaterials) {
+      mat.envMap = this.interiorEnvRT.texture;
+      mat.needsUpdate = true;
+    }
+  }
+
+  /**
+   * Single batched InstancedMesh placing soft dark-blue contact AO pools beneath yard
+   * lanterns, barrels, bushes, trees, and village props so objects stay grounded even
+   * on mobile/medium tiers where GTAO is disabled (B2.4).
+   */
+  private buildPropContactShadows(): void {
+    if (this.propContactShadows) {
+      this.group.remove(this.propContactShadows);
+      this.propContactShadows.dispose();
+      this.propContactShadows = null;
+    }
+    if (this.yardCircleColliders.length === 0 || typeof document === 'undefined') return;
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d');
+    if (!ctx || typeof ctx.createRadialGradient !== 'function') return;
+    const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+    g.addColorStop(0, 'rgba(18, 34, 68, 0.44)');
+    g.addColorStop(0.55, 'rgba(24, 42, 78, 0.20)');
+    g.addColorStop(1, 'rgba(24, 42, 78, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.disposableTextures.push(tex);
+    const geo = this.trackGeo(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
+    const mat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -4,
+      }),
+    );
+    const mesh = new THREE.InstancedMesh(geo, mat, this.yardCircleColliders.length);
+    mesh.name = 'PropContactShadows';
+    mesh.userData.__excludeAO = true;
+    mesh.receiveShadow = false;
+    mesh.castShadow = false;
+    mesh.renderOrder = 1;
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < this.yardCircleColliders.length; i++) {
+      const col = this.yardCircleColliders[i]!;
+      const diam = Math.max(0.75, Math.min(4.2, col.radius * 3.1));
+      dummy.position.set(col.x, 0.025, col.z);
+      dummy.scale.set(diam, 1, diam);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    this.propContactShadows = mesh;
+    this.group.add(mesh);
   }
 
   public setZoneVisibility(inChalet: boolean, playerPos?: Vec3): void {
@@ -3102,6 +3226,14 @@ export class ChaletWorld {
   }
 
   public dispose(): void {
+    this.interiorEnvRT?.dispose();
+    this.interiorEnvRT = null;
+    this.interiorEnvMaterials.length = 0;
+    if (this.propContactShadows) {
+      this.group.remove(this.propContactShadows);
+      this.propContactShadows.dispose();
+      this.propContactShadows = null;
+    }
     this.village?.dispose();
     this.village = null;
     this.courtyardAnimals.length = 0;

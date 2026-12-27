@@ -5,9 +5,9 @@ import type { WeatherState } from '../core/Contracts';
 const ALPINE_HDRI_URL = './assets/textures/alpine_env.hdr';
 
 const WEATHER_ENV_INTENSITY: Record<WeatherState['kind'], number> = {
-  sun: 0.76,
-  snow: 0.72,
-  blizzard: 0.45,
+  sun: 0.48,
+  snow: 0.56,
+  blizzard: 0.42,
 };
 
 const SKY_VERTEX_SHADER = /* glsl */ `

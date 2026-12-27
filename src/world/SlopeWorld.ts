@@ -576,6 +576,8 @@ export class SlopeWorld {
   private readonly treeSpeciesGroups: TreeSpeciesGroup[] = [];
   private readonly treeChunkLods: TreeChunkLod[] = [];
   private lastTreeFocusZ = 0;
+  private readonly tunnelLightAnchors: Array<{ x: number; y: number; z: number; color: number; intensity: number }> = [];
+  private tunnelPoolLights: THREE.PointLight[] = [];
   private readonly treeRecords: TreeInstanceRecord[] = [];
   private readonly activeTreeShakes: ActiveTreeShake[] = [];
   private readonly shakeDummy = new THREE.Object3D();
@@ -1318,9 +1320,24 @@ export class SlopeWorld {
       for (const li of lightIndices) {
         const st = stations[Math.min(steps, Math.max(0, li))];
         const lightColor = isIce ? 0x7de4ff : 0xffb85c;
-        const pt = new THREE.PointLight(lightColor, isIce ? 26 : 34, 48, 1.5);
-        pt.position.set(st.cx, st.yBase + st.h * 0.72, st.z);
+        this.tunnelLightAnchors.push({
+          x: st.cx,
+          y: st.yBase + st.h * 0.72,
+          z: st.z,
+          color: lightColor,
+          intensity: isIce ? 26 : 34,
+        });
+      }
+    }
+    // Pool to exactly 2 reusable PointLights so NUM_POINT_LIGHTS stays constant across all tracks (B9.3)
+    if (this.tunnelLightAnchors.length > 0 && this.tunnelPoolLights.length === 0) {
+      const poolCount = Math.min(2, this.tunnelLightAnchors.length);
+      for (let p = 0; p < poolCount; p++) {
+        const anchor = this.tunnelLightAnchors[p]!;
+        const pt = new THREE.PointLight(anchor.color, anchor.intensity, 48, 1.5);
+        pt.position.set(anchor.x, anchor.y, anchor.z);
         this.group.add(pt);
+        this.tunnelPoolLights.push(pt);
       }
     }
   }
@@ -4706,6 +4723,29 @@ export class SlopeWorld {
       this.delivery.update(dt);
     }
     this.updateTreeChunkLods(riderPos ? riderPos.z : this.lastTreeFocusZ);
+    if (this.tunnelPoolLights.length > 0 && this.tunnelLightAnchors.length > this.tunnelPoolLights.length) {
+      const fz = riderPos ? riderPos.z : 0;
+      let best0 = -1, best0D = Infinity, best1 = -1, best1D = Infinity;
+      for (let i = 0; i < this.tunnelLightAnchors.length; i++) {
+        const d = Math.abs(this.tunnelLightAnchors[i]!.z - fz);
+        if (d < best0D) {
+          best1 = best0; best1D = best0D;
+          best0 = i; best0D = d;
+        } else if (d < best1D) {
+          best1 = i; best1D = d;
+        }
+      }
+      const chosen = [best0, best1];
+      for (let p = 0; p < this.tunnelPoolLights.length; p++) {
+        const idx = chosen[p]!;
+        if (idx < 0) continue;
+        const a = this.tunnelLightAnchors[idx]!;
+        const pt = this.tunnelPoolLights[p]!;
+        pt.position.set(a.x, a.y, a.z);
+        pt.color.setHex(a.color);
+        pt.intensity = a.intensity;
+      }
+    }
     if (this.mountainRange && weather && sunDir) {
       this.mountainRange.update(weather, sunDir);
     }

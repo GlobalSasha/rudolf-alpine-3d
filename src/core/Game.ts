@@ -20,6 +20,7 @@ import { getViewportSize, isIOSDevice, isTouchDevice, toggleFullscreen } from '.
 import { InputManager } from './Input';
 import { AssetProgress, CHALET_ASSET_BYTES } from './AssetProgress';
 import { TRACK_LIST, TRACKS } from '../data/tracks';
+import { computeImpactEnergy, SURFACE_IMPACTS } from '../data/surfaceImpacts';
 import { TrackSurface } from '../world/Surface';
 import {
   activateMagnet,
@@ -38,6 +39,7 @@ import { updateHeroRim } from '../render/HeroRim';
 import { SnowTrails } from '../render/SnowTrails';
 import { AlpineSky } from '../render/Sky';
 import { PostFXPipeline } from '../render/PostFX';
+import { createTechGym, type TechGymHandle, type TechGymId } from '../debug/TechGyms';
 import {
   detectGpuTier,
   getRenderTuning,
@@ -154,6 +156,10 @@ export class Game {
   private readonly handOriginTmp = new THREE.Vector3();
   private evidenceCamLock: { pos: THREE.Vector3; lookAt: THREE.Vector3; fov: number } | null = null;
   private evidenceLookDev: 'clay' | 'shiny' | 'roughness' | null = null;
+  private activeTechGym: TechGymHandle | null = null;
+  private readonly prevRiderPos = new THREE.Vector3();
+  private hasPrevRiderPos = false;
+  private visualHitStopTimer = 0;
   private fastTerrainEnabled = false;
   private godRaysEnabled = false;
   private iceReflectionsEnabled = false;
@@ -519,6 +525,7 @@ export class Game {
       this.chaletWorld.load(this.snowUniforms, progress),
       this.rudolf.loadModel('./assets/rudolf.glb?v=8'),
     ]);
+    this.chaletWorld.applyInteriorReflectionProbe(this.renderer);
     // Silently warm slope GLB models in background on desktop only; mobile loads on demand to stay cool and lean
     if (!this.isIOS && !this.isTouch) {
       window.setTimeout(() => SlopeWorld.preloadAssets(), 1500);
@@ -645,6 +652,81 @@ export class Game {
     if (lookdevParam === 'clay' || lookdevParam === 'shiny' || lookdevParam === 'roughness') {
       this.evidenceLookDev = lookdevParam;
       this.applyLookDevOverride(lookdevParam);
+    }
+
+    // Opt-in diagnostic probe (read-only snapshot of live renderer counters)
+    (window as unknown as Record<string, unknown>).__PERF_PROBE__ = () => {
+      const sceneStats = this.postFX.getSceneStats();
+      return {
+        mode: this.mode,
+        calls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        sceneCalls: sceneStats.calls,
+        sceneTriangles: sceneStats.triangles,
+        points: this.renderer.info.render.points,
+        lines: this.renderer.info.render.lines,
+        geometries: this.renderer.info.memory.geometries,
+        textures: this.renderer.info.memory.textures,
+        programs: this.renderer.info.programs?.length ?? 0,
+        exposure: +this.renderer.toneMappingExposure.toFixed(4),
+        toneMapping: this.renderer.toneMapping,
+        pixelRatio: this.renderer.getPixelRatio(),
+        directRender: this.postFX.isDirectRender(),
+        shadowMapType: this.renderer.shadowMap.type,
+        shadowMapSize: this.weather.sunLight.shadow.mapSize.x,
+        shadowHalfExtent: this.weather.sunLight.shadow.camera.right,
+        shadowBias: this.weather.sunLight.shadow.bias,
+        shadowNormalBias: this.weather.sunLight.shadow.normalBias,
+        shadowRadius: this.weather.sunLight.shadow.radius,
+        sunIntensity: +this.weather.sunLight.intensity.toFixed(3),
+        hemiIntensity: +this.weather.hemiLight.intensity.toFixed(3),
+        fogDensity: this.weather.fog.density,
+      };
+    };
+
+    // Opt-in tech gyms (?gym=shadows|materials|lighting) — zero impact when absent
+    const gymParam = params.get('gym') as TechGymId | null;
+    if (gymParam === 'shadows' || gymParam === 'materials' || gymParam === 'lighting') {
+      this.uiRoot.style.display = 'none';
+      this.chaletWorld.group.visible = false;
+      this.rudolf.root.visible = false;
+      this.snowTrails.group.visible = false;
+      this.contactShadow.mesh.visible = false;
+      this.weather.snowPoints.visible = false;
+      if (params.get('night') === '1') {
+        this.weather.setTwilight(true);
+        this.weather.setNightAurora(true);
+      }
+      const wParam = params.get('weather');
+      if (wParam === 'sun' || wParam === 'snow' || wParam === 'blizzard') {
+        this.weather.setWeather(wParam, true);
+      }
+      if (params.get('nopost') === '1') {
+        if (this.postFX.gtaoPass) this.postFX.gtaoPass.enabled = false;
+        if (this.postFX.bloomPass) this.postFX.bloomPass.enabled = false;
+        if (this.postFX.colorGradePass) this.postFX.colorGradePass.enabled = false;
+      }
+      this.weather.setChaletExclusion(false);
+      this.activeTechGym = createTechGym(gymParam, {
+        scene: this.scene,
+        weather: this.weather,
+        sky: this.sky,
+        snowUniforms: this.snowUniforms,
+        params,
+      });
+      this.scene.add(this.activeTechGym.group);
+      this.evidenceCamLock = {
+        pos: this.activeTechGym.cameraPos.clone(),
+        lookAt: this.activeTechGym.cameraLookAt.clone(),
+        fov: this.activeTechGym.cameraFov,
+      };
+      this.camera.position.copy(this.evidenceCamLock.pos);
+      this.camera.fov = this.evidenceCamLock.fov;
+      this.camera.updateProjectionMatrix();
+      this.camera.lookAt(this.evidenceCamLock.lookAt);
+      this.postFX.setGtaoSceneEnabled(gymParam !== 'materials');
+      this.postFX.invalidateSceneCache();
+      this.renderer.shadowMap.needsUpdate = true;
     }
 
     this.lastFrameTime = performance.now();
@@ -1203,7 +1285,7 @@ export class Game {
     }
 
     // Pause heavy 3D rendering while opaque Main Menu covers the canvas (stops phone overheating in menu!)
-    if (!this.hasEntered && this.renderedMenuWarmup) {
+    if (!this.hasEntered && this.renderedMenuWarmup && !this.activeTechGym) {
       this.lastFrameTime = now;
       return;
     }
@@ -1314,6 +1396,32 @@ export class Game {
     }
 
     this.elapsedTime += dt;
+
+    if (this.activeTechGym) {
+      if (this.evidenceCamLock) {
+        this.camera.position.copy(this.evidenceCamLock.pos);
+        this.camera.lookAt(this.evidenceCamLock.lookAt);
+        this.camera.updateMatrixWorld();
+      }
+      if (this.activeTechGym.id !== 'shadows') {
+        this.weather.update(dt, this.focusPosTmp.set(0, 0, 0), this.sky, this.snowUniforms);
+      } else {
+        this.sky.update(dt, this.weather.getState(), this.camera.position);
+      }
+      this.weather.snowPoints.visible = false;
+      this.activeTechGym.update(dt, this.camera);
+      (window as unknown as Record<string, unknown>).__TECH_GYM_METRICS__ = {
+        ...this.activeTechGym.getMetrics(),
+        exposure: +this.renderer.toneMappingExposure.toFixed(4),
+        toneMapping: this.renderer.toneMapping,
+        calls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        textures: this.renderer.info.memory.textures,
+        geometries: this.renderer.info.memory.geometries,
+        programs: this.renderer.info.programs?.length ?? 0,
+      };
+      return;
+    }
 
     // Update mode-specific simulation
     if (this.mode === 'CHALET' || this.mode === 'YARD' || (this.mode === 'GEAR_SELECT' && !this.activeSlopeWorld)) {
@@ -1711,7 +1819,13 @@ export class Game {
     };
     const weatherState = this.weather.getState();
 
-    // Fixed 120 Hz physics stepping
+    // Fixed 120 Hz physics stepping with previous-position capture for render-frame interpolation (B4.1)
+    this.prevRiderPos.set(
+      this.riderState.position.x,
+      this.riderState.position.y,
+      this.riderState.position.z,
+    );
+    this.hasPrevRiderPos = true;
     this.physicsAccumulator += Math.min(dt, 0.05);
     const previousZ = this.riderState.position.z;
     const wasInLoop = this.riderState.inLoop;
@@ -1794,26 +1908,38 @@ export class Game {
       this.ui.showTrickPopup('❄ ЩИТ СПАС!');
     }
 
-    // Detect physical tree & B-Net fence impacts for 3D shudder, canopy snowfall & audio
+    // Detect physical tree & B-Net fence impacts for 3D shudder, canopy snowfall, trauma² & audio
     const impact = this.riderState.lastImpact;
     if (impact && impact.seq !== this.lastSeenImpactSeq) {
       this.lastSeenImpactSeq = impact.seq;
       if (impact.kind === 'tree') {
+        const energy = computeImpactEnergy(impact.speed, 'tree');
+        this.cameraCtrl.addTrauma(energy * SURFACE_IMPACTS.tree.traumaScale);
+        if (energy > 0.45 && !this.duelState && this.mode === 'RIDING') {
+          this.visualHitStopTimer = Math.max(this.visualHitStopTimer, SURFACE_IMPACTS.tree.hitStopMs / 1000);
+        }
         this.activeSlopeWorld.triggerTreeImpact(impact.x, impact.z, impact.dirX, impact.dirZ, impact.speed);
         this.snowTrails.spray.emitTreeSnowfall({ x: impact.x, y: impact.y, z: impact.z }, impact.speed);
-        this.audio.playTreeImpact();
+        this.audio.playTreeImpact(energy);
       } else if (impact.kind === 'fence') {
-        this.audio.playFenceCatch();
+        const energy = computeImpactEnergy(impact.speed, 'fence');
+        this.cameraCtrl.addTrauma(energy * SURFACE_IMPACTS.fence.traumaScale);
+        this.audio.playFenceCatch(energy);
       }
     }
 
-    // Touchdown: thump and snow scaled by the impact, and a bonus for a straight landing out of big air
+    // Touchdown: thump, trauma² and snow scaled by unified impact energy (B7.1, B7.2)
     const landing = this.riderState.lastLanding;
     const tricked = this.riderState.trickSeq !== this.lastSeenTrickSeq;
     const perfect = landing?.perfect && landing.seq !== this.lastSeenLandingSeq;
     if (landing && landing.seq !== this.lastSeenLandingSeq) {
       this.lastSeenLandingSeq = landing.seq;
-      if (!landing.rail && landing.airTime > 0.18) this.audio.playLanding((landing.impact - 2) / 8);
+      const landKind = landing.rail ? 'rail' : this.riderState.snowType;
+      const energy = computeImpactEnergy(landing.impact, landKind);
+      if (!landing.rail && landing.airTime > 0.18) {
+        this.cameraCtrl.addTrauma(energy * SURFACE_IMPACTS[landKind].traumaScale);
+        this.audio.playLanding(energy);
+      }
       if (landing.perfect) {
         const streak = landing.stompStreak ?? this.riderState.stompStreak;
         this.runMaxStompStreak = Math.max(this.runMaxStompStreak, streak);
@@ -1877,6 +2003,11 @@ export class Game {
       } else if (feature.kind === 'snowman') {
         this.audio.playSnowmanPoof(feature.cleared);
         if (!feature.cleared) {
+          const energy = computeImpactEnergy(feature.speed, 'snowman');
+          this.cameraCtrl.addTrauma(energy * SURFACE_IMPACTS.snowman.traumaScale);
+          if (energy > 0.4 && !this.duelState && this.mode === 'RIDING') {
+            this.visualHitStopTimer = Math.max(this.visualHitStopTimer, SURFACE_IMPACTS.snowman.hitStopMs / 1000);
+          }
           this.snowTrails.spray.emitTreeSnowfall({ x: feature.x, y: feature.y, z: feature.z }, feature.speed);
         }
       } else if (feature.cleared) {
@@ -1987,7 +2118,24 @@ export class Game {
       this.sky.getSunDirection(),
       sampleGroundY,
     );
-    this.rudolf.updateRiding(dt, this.riderState, weatherState);
+    if (this.visualHitStopTimer > 0) {
+      this.visualHitStopTimer = Math.max(0, this.visualHitStopTimer - dt);
+    } else {
+      this.rudolf.updateRiding(dt, this.riderState, weatherState);
+      if (this.hasPrevRiderPos && !this.riderState.inLoop && !this.riderState.grinding) {
+        const dx = this.riderState.position.x - this.prevRiderPos.x;
+        const dy = this.riderState.position.y - this.prevRiderPos.y;
+        const dz = this.riderState.position.z - this.prevRiderPos.z;
+        if (dx * dx + dy * dy + dz * dz < 4.0) {
+          const alpha = THREE.MathUtils.clamp(this.physicsAccumulator / FIXED_DT, 0, 1);
+          this.rudolf.root.position.set(
+            this.prevRiderPos.x + dx * alpha,
+            this.prevRiderPos.y + dy * alpha,
+            this.prevRiderPos.z + dz * alpha,
+          );
+        }
+      }
+    }
     if (this.duelState && this.duelVisual) {
       const duelEv = stepDuelRival(
         this.duelState,

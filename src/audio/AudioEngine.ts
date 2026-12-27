@@ -177,6 +177,44 @@ export class AudioEngine {
   private firewoodBoostTimer = 0;
   private currentInsideChalet = true;
   private currentFireplaceLevel = 1.0;
+  private readonly lastVariation = new Map<string, number>();
+  private readonly lastSfxTime = new Map<string, number>();
+
+  /** Pick a variation index in [0, count) that never repeats the immediately preceding call for `key` (B8.2). */
+  public pickVariation(key: string, count: number): number {
+    if (count <= 1) return 0;
+    const prev = this.lastVariation.get(key) ?? -1;
+    let next = Math.floor(Math.random() * count);
+    if (next === prev) next = (prev + 1 + Math.floor(Math.random() * (count - 1))) % count;
+    this.lastVariation.set(key, next);
+    return next;
+  }
+
+  /** Simple voice/rate limiter per SFX channel to avoid stacked clipping bursts (B8.2). */
+  private allowSfx(key: string, minGapMs: number): boolean {
+    if (!this.ctx) return false;
+    const nowMs = this.ctx.currentTime * 1000;
+    const last = this.lastSfxTime.get(key) ?? -Infinity;
+    const gap = nowMs - last;
+    if (gap > 0 && gap < minGapMs) return false;
+    this.lastSfxTime.set(key, nowMs);
+    return true;
+  }
+
+  /** Subtle brief music ducking on heavy impacts so thuds read clearly over the soundtrack (B8.2). */
+  private duckMusic(depth = 0.62, holdS = 0.28): void {
+    if (!this.ctx || !this.bgmDuckGain) return;
+    const now = this.ctx.currentTime;
+    const g = this.bgmDuckGain.gain;
+    g.cancelScheduledValues(now);
+    g.setTargetAtTime(clamp(depth, 0.2, 1), now, 0.025);
+    g.setTargetAtTime(1.0, now + holdS, 0.22);
+  }
+
+  /** Distance-based air absorption low-pass cutoff (Hz) for distant SFX (B8.2). */
+  public static distanceLowpassHz(distanceM: number): number {
+    return clamp(12000 * Math.exp(-Math.max(0, distanceM) / 28), 650, 12000);
+  }
 
   private backgrounded = false;
 
@@ -477,13 +515,17 @@ export class AudioEngine {
   /** Low-end thump and a snow puff on touchdown. `strength` is 0..1. */
   public playLanding(strength: number): void {
     if (!this.ctx || !this.sfxBus || !this.pinkNoiseBuffer || this.muted) return;
+    if (!this.allowSfx('landing', 70)) return;
     const now = this.ctx.currentTime;
     const s = clamp(strength, 0, 1);
+    const v = this.pickVariation('landing', 4);
+    const pitchJitter = 0.94 + v * 0.04;
+    if (s > 0.6) this.duckMusic(0.72, 0.2);
 
     const thump = this.ctx.createOscillator();
     const thumpGain = this.ctx.createGain();
     thump.type = 'sine';
-    thump.frequency.setValueAtTime(96 - s * 14, now);
+    thump.frequency.setValueAtTime((96 - s * 14) * pitchJitter, now);
     thump.frequency.exponentialRampToValueAtTime(34, now + 0.16 + s * 0.08);
     thumpGain.gain.setValueAtTime(0.001, now);
     thumpGain.gain.linearRampToValueAtTime(0.08 + s * 0.34, now + 0.008);
@@ -665,18 +707,23 @@ export class AudioEngine {
   /**
    * Deep woody trunk thud + heavy cascading snow-branch rustle when hitting a spruce tree.
    */
-  public playTreeImpact(): void {
+  public playTreeImpact(energy = 0.75, distanceM = 0): void {
     if (!this.ctx || !this.sfxBus || this.muted) return;
+    if (!this.allowSfx('tree', 90)) return;
     const now = this.ctx.currentTime;
+    const e = clamp(energy, 0.15, 1);
+    const v = this.pickVariation('tree', 4);
+    const pitchJitter = 0.92 + v * 0.055;
+    if (e > 0.5 && distanceM < 12) this.duckMusic(0.62, 0.28);
 
     // 1. Woody trunk thump
     const thud = this.ctx.createOscillator();
     const thudGain = this.ctx.createGain();
     thud.type = 'triangle';
-    thud.frequency.setValueAtTime(118, now);
-    thud.frequency.exponentialRampToValueAtTime(42, now + 0.18);
+    thud.frequency.setValueAtTime(118 * pitchJitter, now);
+    thud.frequency.exponentialRampToValueAtTime(42 * pitchJitter, now + 0.18);
     thudGain.gain.setValueAtTime(0.001, now);
-    thudGain.gain.linearRampToValueAtTime(0.32, now + 0.012);
+    thudGain.gain.linearRampToValueAtTime(0.18 + e * 0.2, now + 0.012);
     thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
     thud.connect(thudGain);
     thudGain.connect(this.sfxBus);
@@ -689,12 +736,13 @@ export class AudioEngine {
       rustle.buffer = this.pinkNoiseBuffer;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(1250, now + 0.04);
-      bp.frequency.exponentialRampToValueAtTime(480, now + 0.85);
+      const lpCap = AudioEngine.distanceLowpassHz(distanceM);
+      bp.frequency.setValueAtTime(Math.min(lpCap, 1250 * pitchJitter), now + 0.04);
+      bp.frequency.exponentialRampToValueAtTime(Math.min(lpCap, 480), now + 0.85);
       bp.Q.value = 0.85;
       const rGain = this.ctx.createGain();
       rGain.gain.setValueAtTime(0.001, now);
-      rGain.gain.linearRampToValueAtTime(0.24, now + 0.09);
+      rGain.gain.linearRampToValueAtTime(0.12 + e * 0.16, now + 0.09);
       rGain.gain.exponentialRampToValueAtTime(0.001, now + 0.92);
       rustle.connect(bp);
       bp.connect(rGain);
@@ -707,9 +755,13 @@ export class AudioEngine {
   /**
    * Elastic B-Net safety fence catch: stretched nylon tension snap + cushioned stop whoosh.
    */
-  public playFenceCatch(): void {
+  public playFenceCatch(energy = 0.7): void {
     if (!this.ctx || !this.sfxBus || this.muted) return;
+    if (!this.allowSfx('fence', 90)) return;
     const now = this.ctx.currentTime;
+    const e = clamp(energy, 0.2, 1);
+    const v = this.pickVariation('fence', 3);
+    const jitter = 0.93 + v * 0.07;
 
     // Elastic nylon stretch pitch bend
     const osc = this.ctx.createOscillator();
@@ -717,13 +769,13 @@ export class AudioEngine {
     osc.type = 'sawtooth';
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(640, now);
+    lp.frequency.setValueAtTime(640 * jitter, now);
     lp.frequency.exponentialRampToValueAtTime(220, now + 0.42);
-    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.setValueAtTime(145 * jitter, now);
     osc.frequency.exponentialRampToValueAtTime(76, now + 0.24);
-    osc.frequency.exponentialRampToValueAtTime(108, now + 0.42);
+    osc.frequency.exponentialRampToValueAtTime(108 * jitter, now + 0.42);
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.18, now + 0.03);
+    gain.gain.linearRampToValueAtTime(0.10 + e * 0.12, now + 0.03);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
     osc.connect(lp);
     lp.connect(gain);

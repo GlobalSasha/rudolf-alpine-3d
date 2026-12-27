@@ -46,7 +46,7 @@ export const WEATHER_PRESETS: Record<WeatherKind, WeatherState> = {
 
 const SNOW_PARTICLE_COUNT = 12000;
 const SHADOW_MAP_SIZE = 2048;
-const CHALET_SHADOW_EXTENT = 52;
+const CHALET_SHADOW_EXTENT = 34;
 const SHADOW_SUN_DISTANCE = 115;
 const SLOPE_SHADOW_EXTENT = 34;
 const SLOPE_SHADOW_LEAD = 12;
@@ -216,22 +216,22 @@ export class WeatherSystem {
     this.target = cloneWeatherState(WEATHER_PRESETS[initialWeather]);
 
     // One directional light keeps the snow shader and all other material hooks intact.
-    this.sunLight = new THREE.DirectionalLight(this.current.sunColorHex, this.current.sunIntensity * 2.35);
+    this.sunLight = new THREE.DirectionalLight(this.current.sunColorHex, this.current.sunIntensity * 3.10);
     this.sunLight.position.copy(this.sunDir).multiplyScalar(SHADOW_SUN_DISTANCE);
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 240;
-    this.sunLight.shadow.bias = -0.00025;
-    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.bias = -0.0003;
+    this.sunLight.shadow.normalBias = 0.018;
     this.sunLight.shadow.radius = 2.0;
     this.setShadowQuality(SHADOW_MAP_SIZE);
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Deeper alpine-blue hemisphere fill for real sunlit-vs-shadow contrast
+    // Deeper alpine-blue hemisphere fill for real sunlit-vs-shadow contrast (~2.1-2.4 stops on clear sun)
     this.hemiLight = new THREE.HemisphereLight(
       this.current.ambientColorHex,
       0x466891,
-      THREE.MathUtils.lerp(0.56, 0.70, this.current.sunIntensity),
+      THREE.MathUtils.lerp(0.48, 0.36, this.current.sunIntensity),
     );
     this.scene.add(this.hemiLight);
 
@@ -313,7 +313,7 @@ export class WeatherSystem {
       this.target.skyHorizonHex = 0x132248;
       this.target.sunColorHex = 0x89b8ff;
       this.target.ambientColorHex = 0x1d3160;
-      this.target.sunIntensity = 0.28;
+      this.target.sunIntensity = 0.21;
       this.target.fogDensity = Math.max(0.0011, Math.min(this.target.fogDensity, 0.0017));
       this.target.sparkleStrength = 1.0;
     } else if (this.twilight) {
@@ -415,7 +415,7 @@ export class WeatherSystem {
       this.sunDir.copy(sky.getSunDirection());
     }
     this.sunLight.color.setHex(this.current.sunColorHex);
-    this.sunLight.intensity = this.current.sunIntensity * 2.35;
+    this.sunLight.intensity = this.current.sunIntensity * 3.10;
 
     // Keep the entire yard around the walker. On the slope, favour the road ahead.
     const forwardBiasZ = this.chaletExclusionEnabled ? 0 : SLOPE_SHADOW_LEAD;
@@ -452,7 +452,7 @@ export class WeatherSystem {
     const storm = THREE.MathUtils.clamp((this.current.snowfall - 0.14) / 0.86, 0, 1);
     this.hemiLight.color.setHex(this.current.ambientColorHex);
     this.hemiLight.groundColor.copy(this.clearGroundColor).lerp(this.stormGroundColor, storm);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.56, 0.70, this.current.sunIntensity);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.48, 0.36, this.current.sunIntensity);
 
     if (this.twilight && this.nightAurora) {
       this.hemiLight.groundColor.setHex(0x101d3c);

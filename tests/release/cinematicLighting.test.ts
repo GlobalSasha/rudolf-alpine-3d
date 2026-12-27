@@ -20,7 +20,7 @@ it('snaps one sun to light-space texels when switching between the yard and the 
     expect(scene.children.filter(o => o instanceof THREE.DirectionalLight)).toEqual([sun]);
     for (const size of [2048, 4096] as const) {
       weather.setShadowQuality(size);
-      expect(sun.shadow.camera.right).toBe(52);
+      expect(sun.shadow.camera.right).toBe(34);
       weather.setChaletExclusion(false);
       expect(sun.shadow.camera.right).toBe(34);
       weather.update(1 / 60, new THREE.Vector3(19.25, -31, 327.91));
@@ -32,7 +32,7 @@ it('snaps one sun to light-space texels when switching between the yard and the 
         expect(texels).toBeCloseTo(Math.round(texels), 7);
       }
       weather.setChaletExclusion(true);
-      expect(sun.shadow.camera.right).toBe(52);
+      expect(sun.shadow.camera.right).toBe(34);
     }
     weather.setShadowQuality(0);
     weather.setChaletExclusion(false);

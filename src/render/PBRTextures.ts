@@ -99,17 +99,17 @@ interface MaterialTuning {
 }
 
 const MATERIAL_TUNING: Record<PBRMaterialKind, MaterialTuning> = {
-  woodLog: { normalScale: 0.68, uvScale: 0.65, meanRoughness: 0.84 },
-  stoneMasonry: { normalScale: 1.15, uvScale: 0.85, meanRoughness: 0.89 },
-  ashlarBrick: { normalScale: 1.35, uvScale: 0.42, meanRoughness: 0.85 },
-  roofShingle: { normalScale: 1.25, uvScale: 0.55, meanRoughness: 0.72 },
-  treeBark: { normalScale: 1.1, uvScale: 0.9, meanRoughness: 0.93 },
-  pineNeedles: { normalScale: 0.95, uvScale: 1.35, meanRoughness: 0.86 },
-  graniteRock: { normalScale: 1.05, uvScale: 0.55, meanRoughness: 0.88 },
-  reindeerFur: { normalScale: 0.16, uvScale: 2.8, meanRoughness: 0.89 },
-  knittedWool: { normalScale: 0.88, uvScale: 4.2, meanRoughness: 0.93 },
-  wovenFabric: { normalScale: 0.56, uvScale: 2.2, meanRoughness: 0.93 },
-  plasterWall: { normalScale: 0.42, uvScale: 0.52, meanRoughness: 0.88 },
+  woodLog: { normalScale: 0.68, uvScale: 0.65, meanRoughness: 0.62 },
+  stoneMasonry: { normalScale: 1.15, uvScale: 0.85, meanRoughness: 0.74 },
+  ashlarBrick: { normalScale: 1.35, uvScale: 0.42, meanRoughness: 0.78 },
+  roofShingle: { normalScale: 1.25, uvScale: 0.55, meanRoughness: 0.64 },
+  treeBark: { normalScale: 1.1, uvScale: 0.9, meanRoughness: 0.91 },
+  pineNeedles: { normalScale: 0.95, uvScale: 1.35, meanRoughness: 0.84 },
+  graniteRock: { normalScale: 1.05, uvScale: 0.55, meanRoughness: 0.76 },
+  reindeerFur: { normalScale: 0.16, uvScale: 2.8, meanRoughness: 0.90 },
+  knittedWool: { normalScale: 0.88, uvScale: 4.2, meanRoughness: 0.94 },
+  wovenFabric: { normalScale: 0.56, uvScale: 2.2, meanRoughness: 0.94 },
+  plasterWall: { normalScale: 0.42, uvScale: 0.52, meanRoughness: 0.86 },
 };
 
 // ---------------------------------------------------------------------------
@@ -386,11 +386,31 @@ function buildNormalPixelsFromHeight(
   return out;
 }
 
-function buildGrayscalePixels(values: Float32Array, size: number): Uint8ClampedArray {
+function buildGrayscalePixels(values: Float32Array, size: number, normalPixels?: Uint8ClampedArray): Uint8ClampedArray {
   const out = new Uint8ClampedArray(size * size * 4);
   const count = size * size;
+  const mask = size - 1;
   for (let i = 0; i < count; i++) {
-    const b = clampByte(values[i] * 255);
+    let r = values[i];
+    // Lightweight Toksvig normal-variance roughness compensation (B3.5): reduces grazing specular shimmer
+    if (normalPixels) {
+      const y = (i / size) | 0;
+      const x = i & mask;
+      let ax = 0, ay = 0, az = 0;
+      for (let dy = -1; dy <= 1; dy += 2) {
+        const ny = ((y + dy) & mask) * size;
+        for (let dx = -1; dx <= 1; dx += 2) {
+          const ni = (ny + ((x + dx) & mask)) * 4;
+          ax += normalPixels[ni] / 127.5 - 1;
+          ay += normalPixels[ni + 1] / 127.5 - 1;
+          az += normalPixels[ni + 2] / 127.5 - 1;
+        }
+      }
+      const avgLen = Math.min(1, Math.hypot(ax, ay, az) * 0.25);
+      const variance = Math.max(0, 1 - avgLen);
+      r = Math.min(1, Math.sqrt(r * r + 0.35 * variance));
+    }
+    const b = clampByte(r * 255);
     const idx = i * 4;
     out[idx] = b;
     out[idx + 1] = b;
@@ -419,7 +439,7 @@ function assembleTextureSet(
   normalStrength: number,
 ): PBRTextureSet {
   const normalPixels = buildNormalPixelsFromHeight(heightField, TEX_SIZE, normalStrength);
-  const roughPixels = buildGrayscalePixels(roughField, TEX_SIZE);
+  const roughPixels = buildGrayscalePixels(roughField, TEX_SIZE, normalPixels);
 
   return {
     map: makeTextureFromPixels(albedoPixels, TEX_SIZE, true),
@@ -1902,6 +1922,10 @@ function triggerRealTextureUpgrade(kind: PBRMaterialKind): void {
           }
           mat.normalMap = realSet.normalMap;
           mat.roughnessMap = realSet.roughnessMap;
+          const tuning = MATERIAL_TUNING[kind];
+          if (tuning && !mat.userData.__preserveRoughness) {
+            mat.roughness = Math.min(1.0, Math.max(0.55, tuning.meanRoughness / 0.85));
+          }
           if (
             (!hadMap && Boolean(mat.map)) ||
             (!hadNor && Boolean(mat.normalMap)) ||

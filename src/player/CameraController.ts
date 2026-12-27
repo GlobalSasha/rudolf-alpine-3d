@@ -135,6 +135,8 @@ export class CameraController {
   private lastFeatureSeq = 0;
   private boostLens = 0;
   private shakePhase = 0;
+  private trauma = 0;
+  private shakeScale = 1;
   private perfectPunch = 0;
   /** 1 right after a turbo gate, fades within a second or so */
   private surge = 0;
@@ -201,6 +203,21 @@ export class CameraController {
     return this.surge * this.motionScale;
   }
 
+  /** Add impact trauma in [0, 1] for quadratic rotational shake (GDC Eiserloh, B7.2). */
+  public addTrauma(amount: number): void {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    this.trauma = Math.min(1, this.trauma + amount);
+  }
+
+  public getTrauma(): number {
+    return this.trauma;
+  }
+
+  public setShakeScale(scale: number): void {
+    if (!Number.isFinite(scale)) return;
+    this.shakeScale = clamp(scale, 0, 2);
+  }
+
   /** Tones the landing punch and FOV surges down for `prefers-reduced-motion`. */
   public setReducedMotion(reduced: boolean): void {
     this.motionScale = reduced ? 0.2 : 1;
@@ -212,7 +229,7 @@ export class CameraController {
     this.currentLookAt.set(lookAt.x, lookAt.y, lookAt.z);
     this.lookVelocity.set(0, 0, 0);
     this.shotAir = this.shotRail = this.lastStompSeq = this.lastLandingSeq = this.lastFeatureSeq = this.surge = 0;
-    this.boostLens = this.shakePhase = this.perfectPunch = 0;
+    this.boostLens = this.shakePhase = this.trauma = this.perfectPunch = 0;
     this.fovSpring.value = fov;
     this.fovSpring.velocity = 0;
     this.bankSpring.value = 0;
@@ -668,13 +685,25 @@ export class CameraController {
     const bank = dampScalar(this.bankSpring, targetBank, 0.18, safeDt);
 
     // Keep speed feedback out of the tracking springs so the chase target stays steady.
-    this.shakePhase += safeDt * 81;
+    this.shakePhase += safeDt * 24;
+    this.trauma = Math.max(0, this.trauma - safeDt * 1.65);
     const punch = Math.sin(Math.PI * this.perfectPunch / .12) * this.motionScale;
     this.perfectPunch = Math.max(0, this.perfectPunch - safeDt);
     this.applyCameraTransform(bank, thump - 0.055 * punch, pinch - 1.65 * punch, widen);
-    if (this.motionScale === 1 && this.boostLens > .001) {
-      this.camera.position.x += .009 * this.boostLens * Math.sin(this.shakePhase);
-      this.camera.position.y += .012 * this.boostLens * Math.sin(this.shakePhase * 1.37);
+
+    // Rotational trauma^2 shake (smooth layered trig) + subtle rotational boost tremor (never clips geometry, B7.2)
+    const shakeAmt = this.trauma * this.trauma * this.motionScale * this.shakeScale;
+    const boostShake = this.boostLens * this.motionScale * this.shakeScale * 0.004;
+    if (shakeAmt > 0.0005 || boostShake > 0.0002) {
+      const t = this.shakePhase;
+      const pitch = shakeAmt * 0.032 * (Math.sin(t * 1.7) * 0.6 + Math.sin(t * 3.1 + 1.1) * 0.4)
+        + boostShake * Math.sin(t * 2.9);
+      const yaw = shakeAmt * 0.026 * (Math.sin(t * 1.3 + 2.4) * 0.6 + Math.sin(t * 2.7 + 0.3) * 0.4);
+      const roll = shakeAmt * 0.036 * (Math.sin(t * 2.1 + 0.7) * 0.65 + Math.sin(t * 3.7 + 2.0) * 0.35)
+        + boostShake * 0.8 * Math.sin(t * 3.3 + 0.5);
+      const shakeEuler = new THREE.Euler(pitch, yaw, roll, 'YXZ');
+      this.bankQuat.setFromEuler(shakeEuler);
+      this.camera.quaternion.multiply(this.bankQuat);
     }
   }
 
