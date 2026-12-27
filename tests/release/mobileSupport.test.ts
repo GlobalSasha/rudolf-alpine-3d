@@ -210,23 +210,28 @@ describe('touch and fullscreen detection', () => {
     expect(page).toContain('-webkit-touch-callout: none');
   });
 
-  it('delivers high-resolution Full HD+ mobile presets while preserving directRender', () => {
+  it('delivers thermal-safe HD mobile presets while preserving directRender', () => {
     const ultra = getRenderTuning('ultra', true);
     expect(ultra.directRender).toBe(true);
-    expect(ultra.maxPixelRatio).toBe(2.25);
-    expect(ultra.mobileSnowShader).toBe(false);
+    expect(ultra.maxPixelRatio).toBe(1.75);
+    expect(ultra.mobileSnowShader).toBe(true);
     expect(ultra.snowDeformation).toBe(true);
-    expect(ultra.iceReflections).toBe(true);
+    expect(ultra.iceReflections).toBe(false);
+    expect(ultra.shadowMapSize).toBe(1024);
+    expect(ultra.targetFps).toBe(50);
     expect(ultra.secondaryPhysics).toBe(true);
 
     const high = getRenderTuning('high', true);
-    expect(high.maxPixelRatio).toBe(2.0);
-    expect(high.snowDeformation).toBe(true);
+    expect(high.maxPixelRatio).toBe(1.5);
+    expect(high.shadowMapSize).toBe(1024);
+    expect(high.targetFps).toBe(45);
+    expect(high.snowDeformation).toBe(false);
     expect(high.secondaryPhysics).toBe(true);
 
     const med = getRenderTuning('medium', true);
-    expect(med.maxPixelRatio).toBe(1.75);
-    expect(med.targetFps).toBe(60);
+    expect(med.maxPixelRatio).toBe(1.35);
+    expect(med.shadowMapSize).toBe(1024);
+    expect(med.targetFps).toBe(45);
     expect(med.secondaryPhysics).toBe(true);
   });
 

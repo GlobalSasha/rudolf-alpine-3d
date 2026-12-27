@@ -139,6 +139,8 @@ export class Game {
   private readonly contactShadow = new ContactShadow();
   private readonly snowDeform = new SnowDeformationSystem();
   private readonly isIOS: boolean;
+  private readonly isTouch: boolean;
+  private shadowFrameCounter = 0;
   private readonly gpuTier: GpuTier | undefined;
   private contextLost = false;
   private orientationTimer: number | null = null;
@@ -238,20 +240,26 @@ export class Game {
     this.canvas = canvas;
     this.uiRoot = uiRoot;
     this.isIOS = isIOSDevice();
+    this.isTouch = isTouchDevice();
+    const isMobile = this.isIOS || this.isTouch;
     const initialViewport = getViewportSize();
 
-    // Renderer (WebGL2, ACES Filmic, soft shadows; iOS uses default powerPreference & capped DPR)
+    // Renderer (WebGL2, ACES Filmic, soft shadows; mobile uses default powerPreference & capped DPR/shadows to avoid overheating)
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: true,
-      powerPreference: this.isIOS ? 'default' : 'high-performance',
+      powerPreference: isMobile ? 'default' : 'high-performance',
     });
     this.gpuTier = detectGpuTier(this.renderer);
     const initialTuning = this.resolvedQualityAndTuning().tuning;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, initialTuning.maxPixelRatio));
     this.renderer.setSize(initialViewport.width, initialViewport.height, false);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    if (isMobile) {
+      this.renderer.shadowMap.autoUpdate = false;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -273,7 +281,7 @@ export class Game {
       directRender: initialTuning.directRender,
     });
 
-    this.chaletWorld = new ChaletWorld();
+    this.chaletWorld = new ChaletWorld({ mobileLiteLights: isMobile });
     this.scene.add(this.chaletWorld.group);
 
     this.rudolf = new RudolfController();
@@ -483,7 +491,8 @@ export class Game {
     const { profile, tuning } = this.resolvedQualityAndTuning();
     this.postFX.setDirectRender(tuning.directRender);
     this.postFX.applyQuality(profile, tuning.maxPixelRatio);
-    this.weather.setShadowQuality(profile.shadowMapSize);
+    this.weather.setShadowQuality(tuning.shadowMapSize ?? profile.shadowMapSize);
+    this.renderer.shadowMap.needsUpdate = true;
     this.weather.setSnowParticleBudget(tuning.snowParticles);
     this.snowUniforms.uMobileFast.value = tuning.mobileSnowShader ? 1.0 : 0.0;
     this.fastTerrainEnabled = tuning.mobileSnowShader;
@@ -504,8 +513,8 @@ export class Game {
       this.chaletWorld.load(this.snowUniforms, progress),
       this.rudolf.loadModel('./assets/rudolf.glb?v=8'),
     ]);
-    // Silently warm slope GLB models in background on desktop/Android; on iOS Safari load on demand to stay under Jetsam RAM limits
-    if (!this.isIOS) {
+    // Silently warm slope GLB models in background on desktop only; mobile loads on demand to stay cool and lean
+    if (!this.isIOS && !this.isTouch) {
       window.setTimeout(() => SlopeWorld.preloadAssets(), 400);
     }
     this.postFX.invalidateSceneCache();
@@ -1086,8 +1095,12 @@ export class Game {
 
     // Mobile frame pacing: prevents 90/120 Hz Android screens from burning GPU/CPU unnecessarily
     const elapsedMs = now - this.lastFrameTime;
+    const isCalmMobile = (this.isTouch || this.isIOS) && (this.mode === 'CHALET' || this.mode === 'YARD');
     const frameMs = this.mode === 'FINISH' && !this.pendingFinishOutcome
-      ? Math.max(this.targetFrameMs, 1000 / 30) : this.targetFrameMs;
+      ? Math.max(this.targetFrameMs, 1000 / 30)
+      : isCalmMobile
+        ? Math.max(this.targetFrameMs, 1000 / 36)
+        : this.targetFrameMs;
     if (elapsedMs < frameMs - 1.2) {
       return;
     }
@@ -1096,21 +1109,24 @@ export class Game {
     this.lastFrameTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
 
-    // Live FPS watchdog in Auto quality: automatically step down on slow Windows GPUs (< 26 FPS for ~2.2s)
-    if (
+    // Live FPS/thermal watchdog in Auto quality: step down on sustained slowdown in riding, chalet, or village
+    const watchThermal =
       this.settings.quality === 'auto' &&
-      this.mode === 'RIDING' &&
+      this.hasEntered &&
+      (this.mode === 'RIDING' || this.mode === 'CHALET' || this.mode === 'YARD') &&
       !this.paused &&
-      elapsedMs < 400
-    ) {
+      !this.chessModal.isOpen() &&
+      elapsedMs < 400;
+    if (watchThermal) {
       this.slowFrameAccum += elapsedMs;
       this.slowFrameCount++;
-      if (this.slowFrameAccum >= 2500 && this.slowFrameCount >= 20) {
+      if (this.slowFrameAccum >= 3000 && this.slowFrameCount >= 20) {
         const avgMs = this.slowFrameAccum / this.slowFrameCount;
         this.slowFrameAccum = 0;
         this.slowFrameCount = 0;
         const current = this.resolvedQualityAndTuning().preset;
-        if (avgMs > 25 && current !== 'low') {
+        const slowThresholdMs = Math.max(28, frameMs * 1.32);
+        if (avgMs > slowThresholdMs && current !== 'low') {
           this.autoQualityFloor = stepDownQuality(current);
           this.applySettings();
           this.ui.showToast('Автооптимизация графики для плавного FPS', 2600);
@@ -1122,8 +1138,19 @@ export class Game {
     }
 
     this.update(dt, rawDt);
-    // Avoid redundant/dual WebGL rendering while paused, context-lost, or while the Gear & Track 3D studio modal is open
-    if (this.mode !== 'GEAR_SELECT' && !this.paused && !this.contextLost) {
+    // Avoid redundant/dual WebGL rendering while paused, in chess, context-lost, or while the Gear & Track 3D studio modal is open
+    if (this.mode !== 'GEAR_SELECT' && !this.paused && !this.chessModal.isOpen() && !this.contextLost) {
+      if (!this.renderer.shadowMap.autoUpdate) {
+        this.shadowFrameCounter++;
+        const updateEveryFrame =
+          this.mode === 'RIDING' ||
+          this.mode === 'COUNTDOWN' ||
+          this.mode === 'WIPEOUT' ||
+          this.mode === 'RECOVERY';
+        if (this.shadowFrameCounter <= 2 || updateEveryFrame || this.shadowFrameCounter % 2 === 0) {
+          this.renderer.shadowMap.needsUpdate = true;
+        }
+      }
       if (this.activeSlopeWorld?.needsFinishWarmup) {
         this.activeSlopeWorld.warmFinishEffects(() => this.postFX.render());
       } else {

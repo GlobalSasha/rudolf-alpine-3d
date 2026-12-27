@@ -100,6 +100,23 @@ describe('Village in the snowy courtyard', () => {
     }
   });
 
+  it('keeps all seated pub guests firmly grounded at y=0 without levitating during cheer animation', () => {
+    const guests = village['guests'];
+    const pubSeated = guests.slice(1, 7);
+    expect(pubSeated).toHaveLength(6);
+    for (const guest of pubSeated) {
+      expect(guest.root.position.y).toBe(0);
+    }
+    const beforeYs = guests.map((g) => g.root.position.y);
+    village.update(0.25, 1.3);
+    expect(guests.map((g) => g.root.position.y)).toEqual(beforeYs);
+    world.triggerPubToast();
+    for (let i = 1; i <= 10; i++) {
+      village.update(0.05, 1.3 + i * 0.05);
+      expect(guests.map((g) => g.root.position.y)).toEqual(beforeYs);
+    }
+  });
+
   it('animates the cheer, bench and carousel, then releases all temporary effects', () => {
     const turntable = village.group.getObjectByName('Turntable')!;
     const clouds = village.group.getObjectsByProperty('name', 'GoldenSparks');

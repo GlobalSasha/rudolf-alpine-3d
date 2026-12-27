@@ -41,6 +41,8 @@ export interface RenderTuning {
   godRays: boolean;
   /** Enable Verlet scarf/hat spring physics, elastic B-Net ripple waves & tumbling debris. */
   secondaryPhysics: boolean;
+  /** Optional mobile shadow map cap (overrides profile.shadowMapSize). */
+  shadowMapSize?: 0 | 1024 | 2048 | 4096;
 }
 
 export const QUALITY_PROFILES: Record<ResolvedQuality, QualityProfile> = {
@@ -172,6 +174,7 @@ export function getRenderTuning(preset: ResolvedQuality, coarsePointer: boolean,
         iceReflections: false,
         godRays: false,
         secondaryPhysics: true,
+        shadowMapSize: 1024,
       };
     }
     if (preset === 'high') {
@@ -185,6 +188,7 @@ export function getRenderTuning(preset: ResolvedQuality, coarsePointer: boolean,
         iceReflections: false,
         godRays: false,
         secondaryPhysics: true,
+        shadowMapSize: 1024,
       };
     }
     if (preset === 'medium') {
@@ -198,6 +202,7 @@ export function getRenderTuning(preset: ResolvedQuality, coarsePointer: boolean,
         iceReflections: false,
         godRays: false,
         secondaryPhysics: true,
+        shadowMapSize: 1024,
       };
     }
     return {
@@ -210,60 +215,65 @@ export function getRenderTuning(preset: ResolvedQuality, coarsePointer: boolean,
       iceReflections: false,
       godRays: false,
       secondaryPhysics: false,
+      shadowMapSize: 0,
     };
   }
 
-  // Mobile / tablet (touch) tuning: sharp Retina / Full HD+ hardware MSAA + rich snow detail,
-  // with live FPS watchdog stepping down gracefully on older or thermal-throttled phones.
+  // Android / touch tablet tuning: balanced Full HD-class hardware MSAA, capped 1024 shadows,
+  // fast photo snow shader & thermal-safe frame pacing to prevent sustained phone overheating.
   if (preset === 'ultra') {
     return {
       directRender: true,
-      maxPixelRatio: 2.25,
-      targetFps: 60,
-      mobileSnowShader: false,
-      snowParticles: 6500,
+      maxPixelRatio: 1.75,
+      targetFps: 50,
+      mobileSnowShader: true,
+      snowParticles: 3200,
       snowDeformation: true,
-      iceReflections: true,
+      iceReflections: false,
       godRays: false,
       secondaryPhysics: true,
+      shadowMapSize: 1024,
     };
   }
   if (preset === 'high') {
     return {
       directRender: true,
-      maxPixelRatio: 2.0,
-      targetFps: 60,
+      maxPixelRatio: 1.5,
+      targetFps: 45,
       mobileSnowShader: true,
-      snowParticles: 4500,
-      snowDeformation: true,
+      snowParticles: 2400,
+      snowDeformation: false,
       iceReflections: false,
       godRays: false,
       secondaryPhysics: true,
+      shadowMapSize: 1024,
     };
   }
   if (preset === 'medium') {
     return {
       directRender: true,
-      maxPixelRatio: 1.75,
-      targetFps: 60,
+      maxPixelRatio: 1.35,
+      targetFps: 45,
       mobileSnowShader: true,
-      snowParticles: 2800,
+      snowParticles: 1500,
       snowDeformation: false,
       iceReflections: false,
       godRays: false,
       secondaryPhysics: true,
+      shadowMapSize: 1024,
     };
   }
   return {
     directRender: true,
-    maxPixelRatio: 1.35,
-    targetFps: 60,
+    maxPixelRatio: 1.1,
+    targetFps: 30,
     mobileSnowShader: true,
-    snowParticles: 1400,
+    snowParticles: 800,
     snowDeformation: false,
     iceReflections: false,
     godRays: false,
     secondaryPhysics: false,
+    shadowMapSize: 0,
   };
 }
 
@@ -293,8 +303,6 @@ export function resolveQuality(p: QualityPreset, caps: DeviceCaps): ResolvedQual
   const fewCores = caps.cores !== undefined && caps.cores <= 4;
   const lowMemory = caps.memoryGb !== undefined && caps.memoryGb <= 4;
   if (fewCores || lowMemory) return 'low';
-  if (caps.cores !== undefined && caps.cores >= 8 && caps.memoryGb !== undefined && caps.memoryGb >= 8) {
-    return 'high';
-  }
+  // Keep Android/touch auto-quality on balanced thermal-safe medium; players can opt into high/ultra in Settings.
   return 'medium';
 }

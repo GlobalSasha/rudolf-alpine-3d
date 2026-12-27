@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Vec3 } from '../core/Contracts';
 import type { ChaletBounds } from '../player/CameraController';
 import { ChimneySmoke, LightPools, radialTexture, type LightPool } from '../render/LightPools';
+import { getLeadedWindowTexture, getPineFrondTexture } from '../render/PBRTextures';
 import { containsXZ, villageFloor, VILLAGE_ROOMS } from './VillageLayout';
 import { VillageModel, group, TAU, wood, oak, dark, iron, gold, red, pine, cream, snow, amber, stone, type XYZ } from './VillageModel';
 import { VillageGuest, mug } from './VillageGuests';
@@ -13,6 +14,11 @@ export interface VillageZoneInfo {
   label: string;
   indoorBounds: ChaletBounds | null;
   insideBuilding: 'pub' | 'grumm' | null;
+}
+export interface HobbitonVillageAssets {
+  spruceScene?: THREE.Group | null;
+  wildlifeScene?: THREE.Group | null;
+  chaletsScene?: THREE.Group | null;
 }
 
 const halfPi = Math.PI / 2;
@@ -46,8 +52,12 @@ export class HobbitonVillage {
   ];
 
   private m = new VillageModel();
+  private assets: HobbitonVillageAssets;
   private pools: LightPool[] = [];
   private stacks: THREE.Vector3[] = [];
+  private festoonGlowPositions: number[] = [];
+  private festoonGlowPhases: number[] = [];
+  private twinkleUniforms = { uTime: { value: 0 } };
   private smoke: ChimneySmoke;
   private guests: VillageGuest[] = [];
   private lights: THREE.PointLight[] = [];
@@ -55,6 +65,7 @@ export class HobbitonVillage {
   private sign!: THREE.Group;
   private carousel!: THREE.Group;
   private mounts: THREE.Group[] = [];
+  private mountBaseY = 1.05;
   private halo!: THREE.Sprite;
   private sparks: THREE.InstancedMesh[] = [];
   private cheer = 0;
@@ -62,8 +73,11 @@ export class HobbitonVillage {
   private boost = 0;
   private spin = 0.29;
   private interiors: THREE.Group[] = [];
+  private localTextures: THREE.Texture[] = [];
+  private windowGlowMat: THREE.MeshBasicMaterial | null = null;
 
-  constructor() {
+  constructor(assets: HobbitonVillageAssets = {}) {
+    this.assets = assets;
     this.group.name = 'HobbitonVillage';
     this.street();
     this.pub(this.house('pub'));
@@ -72,13 +86,60 @@ export class HobbitonVillage {
     this.roundabout();
     this.market(true);
     this.market(false);
-    this.cottage(-26, -42, red);
-    this.cottage(16, -49, 0x2457a2);
-    this.cottage(25, -39, 0xd28922);
-    this.cottage(-23, -18, 0x137c7b);
+    this.cottage(-26, -42, red, 'Chalet_Courchevel');
+    this.cottage(16, -49, 0x2457a2, 'Chalet_Savoyard');
+    this.cottage(25, -39, 0xd28922, 'Chalet_Fachwerk');
+    this.cottage(-23, -18, 0x137c7b, 'Chalet_Panoramic');
+    this.backdropVillage();
+    this.streetProps();
+    this.buildFestoonBokeh();
     this.m.finish();
     this.smoke = new ChimneySmoke(this.stacks);
     this.group.add(this.smoke, new LightPools(this.pools));
+  }
+
+  private buildFestoonBokeh(): void {
+    if (this.festoonGlowPositions.length === 0 || typeof document === 'undefined') return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.festoonGlowPositions, 3));
+    geo.setAttribute('aPhase', new THREE.Float32BufferAttribute(this.festoonGlowPhases, 1));
+    const tex = radialTexture(64, [
+      [0.0, 'rgba(255, 246, 200, 1.0)'],
+      [0.24, 'rgba(255, 202, 92, 0.72)'],
+      [0.6, 'rgba(255, 152, 42, 0.22)'],
+      [1.0, 'rgba(255, 130, 20, 0.0)'],
+    ]);
+    this.localTextures.push(tex);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uTime: this.twinkleUniforms.uTime, uMap: { value: tex } },
+      vertexShader: /* glsl */ `
+        attribute float aPhase;
+        uniform float uTime;
+        varying float vTwinkle;
+        void main() {
+          vTwinkle = 0.72 + 0.28 * sin(uTime * 2.6 + aPhase * 6.2831);
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = clamp((19.0 * vTwinkle) / max(1.0, -mv.z * 0.14), 3.0, 20.0);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uMap;
+        varying float vTwinkle;
+        void main() {
+          vec4 c = texture2D(uMap, gl_PointCoord);
+          if (c.a < 0.02) discard;
+          gl_FragColor = vec4(c.rgb * (1.1 + 0.35 * vTwinkle), c.a * 0.85 * vTwinkle);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.name = 'FestoonBokeh';
+    pts.frustumCulled = false;
+    this.group.add(pts);
   }
 
   public isInsideBuildingFloor(x: number, z: number): boolean { return villageFloor(x, z); }
@@ -113,11 +174,15 @@ export class HobbitonVillage {
       p.y -= 4 * dip * t * (1 - t);
       return p.toArray();
     };
-    m.curve(g, greenery ? pine : iron, [0, 0.25, 0.5, 0.75, 1].map(point), greenery ? 0.081 : 0.016);
+    m.curve(g, greenery ? pine : iron, [0, 0.25, 0.5, 0.75, 1].map(point), greenery ? 0.075 : 0.014);
+    g.updateMatrixWorld(true);
     for (let i = 1; i < count; i++) {
       const p = point(i / count);
-      p[1] -= greenery ? 0.08 : 0.055;
-      m.bulb(g, p, greenery ? 0.052 : 0.068, i % 3 ? 0xffd47b : 0xfff2bf);
+      p[1] -= greenery ? 0.068 : 0.044;
+      m.bulb(g, p, greenery ? 0.025 : 0.031, i % 3 ? 0xffd98a : 0xfff4c9);
+      const wp = g.localToWorld(v(...p));
+      this.festoonGlowPositions.push(wp.x, wp.y, wp.z);
+      this.festoonGlowPhases.push(Math.sin(i * 19.3 + wp.x * 1.7 + wp.z * 2.1) * 0.5 + 0.5);
     }
   }
 
@@ -141,17 +206,40 @@ export class HobbitonVillage {
 
   private window(g: THREE.Group, x: number, y: number, z: number, r: number, tint: number, glass = true): void {
     const m = this.m;
-    m.post(g, tint, [x, y, z], r, 0.04, 1, horizontal, glass ? 'glass' : 'lit');
-    m.ring(g, dark, [x, y, z], r, 0.117);
-    m.ring(g, gold, [x, y, z + 0.101], r * 0.94, 0.028);
+    const leadedTex = typeof document !== 'undefined' ? getLeadedWindowTexture() : null;
+    if (leadedTex) {
+      if (!this.windowGlowMat) {
+        this.windowGlowMat = new THREE.MeshBasicMaterial({
+          map: leadedTex,
+          color: 0xffe4b8,
+          transparent: true,
+          opacity: 0.92,
+          toneMapped: false,
+        });
+      }
+      const pane = new THREE.Mesh(new THREE.CircleGeometry(r * 0.96, 20), this.windowGlowMat);
+      pane.position.set(x, y, z + 0.026);
+      g.add(pane);
+    } else {
+      m.post(g, tint, [x, y, z], r, 0.04, 1, horizontal, glass ? 'glass' : 'lit');
+    }
+    m.ring(g, dark, [x, y, z], r, 0.112, undefined, 'wood');
+    m.ring(g, gold, [x, y, z + 0.095], r * 0.94, 0.024, undefined, 'metal');
     for (let i = -1; i <= 1; i++) {
       const length = i ? r * 1.66 : r * 2;
       for (const side of [-1, 1]) {
-        m.block(g, iron, [x + i * r * 0.5, y, z + side * 0.034], [0.038, length, 0.042]);
-        m.block(g, iron, [x, y + i * r * 0.5, z + side * 0.034], [length, 0.038, 0.042]);
+        m.block(g, iron, [x + i * r * 0.5, y, z + side * 0.036], [0.032, length, 0.036], undefined, false, 'metal');
+        m.block(g, iron, [x, y + i * r * 0.5, z + side * 0.036], [length, 0.032, 0.036], undefined, false, 'metal');
       }
     }
-    m.ball(g, snow, [x, y - r - 0.04, z + 0.156], [r * 0.92, 0.091, 0.155]);
+    // Carved alpine wooden side shutters + snow-dusted window sill box
+    for (const s of [-1, 1]) {
+      m.block(g, wood, [x + s * (r + 0.22), y, z + 0.06], [0.28, r * 1.55, 0.05], undefined, true, 'wood');
+      m.block(g, dark, [x + s * (r + 0.22), y + r * 0.45, z + 0.09], [0.26, 0.05, 0.02], undefined, false, 'wood');
+      m.block(g, dark, [x + s * (r + 0.22), y - r * 0.45, z + 0.09], [0.26, 0.05, 0.02], undefined, false, 'wood');
+    }
+    m.block(g, dark, [x, y - r - 0.12, z + 0.14], [r * 2.15, 0.14, 0.24], undefined, true, 'wood');
+    m.ball(g, snow, [x, y - r - 0.03, z + 0.17], [r * 0.96, 0.075, 0.145], undefined, 'snow');
   }
 
   private wreath(g: THREE.Group, x: number, y: number, z: number): void {
@@ -252,12 +340,20 @@ export class HobbitonVillage {
       for (const u of [radius + 0.19, w - 0.21]) {
         m.post(g, dark, [s * u, rise(u) / 2, d], 0.182, rise(u), 0.86);
       }
-      // Moss-covered banks stay outside the walls and below the window sills.
+      // Low natural snowdrifts & stone corner quoins outside the walls (below window sills)
       for (const u of [-0.62, 0, 0.62]) {
-        const high = s === (pub ? -1 : 1) ? 0.77 : 2.44;
-        m.ball(g, 0x55623c, [s * (w + 0.86), -0.1, d * u], [0.94, high, d * 0.47]);
-        m.ball(g, snow, [s * (w + 0.87), 0.12, d * u], [0.91, high, d * 0.46]);
+        const high = s === (pub ? -1 : 1) ? 0.58 : 0.72;
+        m.ball(g, 0x55623c, [s * (w + 0.72), -0.18, d * u], [0.95, high, d * 0.56], undefined, 'solid');
+        m.ball(g, snow, [s * (w + 0.74), -0.02, d * u], [0.92, high * 0.85, d * 0.54], undefined, 'snow');
       }
+      // Half-timbered alpine X-bracing & protruding stone corner quoins for rich facade relief
+      for (const cz of [-d + 0.18, d - 0.18]) {
+        for (let q = 0; q < 5; q++) {
+          m.block(g, stone[q % 5], [s * w, 0.35 + q * 0.56, cz], [0.34, 0.38, 0.34 + (q % 2) * 0.12], undefined, true, 'stone');
+        }
+      }
+      m.rod(g, dark, [s * (w + 0.11), 0.72, -d + 0.4], [s * (w + 0.11), 2.85, -d + 1.85], 0.075, 1, 'wood');
+      m.rod(g, dark, [s * (w + 0.11), 0.72, d - 0.4], [s * (w + 0.11), 2.85, d - 1.85], 0.075, 1, 'wood');
       this.box(x, z + s * (w + 0.9), d * 2, 1.8);
     }
 
@@ -309,12 +405,36 @@ export class HobbitonVillage {
       m.ball(g, snow, [u, rise(u) + 0.35, d + 0.48], [0.48, 0.2 + 0.09 * Math.cos(i * 5), 0.31]);
       if (!pub) m.block(g, i % 2 ? 0x335649 : 0x476853, [u, rise(u) + 0.14, d + 0.54], [0.44, 0.21, 0.16], [0, 0, -0.12 * u], true);
     }
-    m.rod(g, wood, [0, peak + 0.61, -d - 0.65], [0, peak + 0.61, d + 0.76], 0.165);
-    m.ball(g, gold, [0, peak + 0.61, d + 0.77], [0.124, 0.124, 0.124]);
-    m.ball(g, 0x53643b, [0, -0.3, -d - 1.14], [w * 1.15, peak + 0.52, 1.23]);
-    m.ball(g, snow, [0, 0.02, -d - 1.15], [w * 1.14, peak + 0.52, 1.21]);
+    m.rod(g, wood, [0, peak + 0.61, -d - 0.65], [0, peak + 0.61, d + 0.76], 0.165, 1, 'wood');
+    m.ball(g, gold, [0, peak + 0.61, d + 0.77], [0.124, 0.124, 0.124], undefined, 'metal');
+    // Pitched timber dormer gable facing the street with glowing attic window & eaves icicles
+    const dormY = peak - 0.08;
+    const dormZ = d - 0.65;
+    m.block(g, 0x9b643b, [0, dormY + 0.35, dormZ], [1.9, 1.3, 1.7], undefined, true, 'wood');
+    for (const s of [-1, 1]) {
+      m.block(g, dark, [s * 0.62, dormY + 1.05, dormZ + 0.15], [1.45, 0.16, 2.05], [0, 0, -s * 0.56], true, 'wood');
+      m.block(g, snow, [s * 0.62, dormY + 1.18, dormZ + 0.15], [1.48, 0.16, 2.08], [0, 0, -s * 0.56], true, 'snow');
+      // Overhanging rafter tails & translucent eaves icicles
+      for (let rt = -4; rt <= 4; rt++) {
+        const rz = (rt / 4) * (d - 0.3);
+        m.block(g, dark, [s * (w + 0.38), eave + 0.02, rz], [0.42, 0.12, 0.11], undefined, false, 'wood');
+        if (rt % 2 === 0) {
+          m.post(g, 0xdcf0ff, [s * (w + 0.45), eave - 0.24, rz], 0.036, 0.38, 0.1, undefined, 'ice');
+        }
+      }
+      // Porch diagonal timber knee-braces & evergreen doorway planters
+      m.rod(g, dark, [s * (radius + 0.32), 2.1, d + 0.22], [s * (radius + 0.95), 2.85, d + 0.42], 0.075, 1, 'wood');
+      m.block(g, dark, [s * (radius + 0.95), 0.28, d + 0.56], [0.64, 0.56, 0.64], undefined, true, 'wood');
+      m.ball(g, 0x1a5438, [s * (radius + 0.95), 0.72, d + 0.56], [0.36, 0.42, 0.36], undefined, 'solid');
+      m.ball(g, snow, [s * (radius + 0.95), 0.98, d + 0.56], [0.24, 0.14, 0.24], undefined, 'snow');
+      m.bulb(g, [s * (radius + 0.95) + 0.18, 0.80, d + 0.86], 0.024, amber);
+      m.bulb(g, [s * (radius + 0.95) - 0.18, 0.72, d + 0.86], 0.024, cream);
+    }
+    this.window(g, 0, dormY + 0.40, dormZ + 0.86, 0.42, amber, false);
+    m.ball(g, 0x53643b, [0, -0.3, -d - 1.14], [w * 1.15, peak + 0.52, 1.23], undefined, 'solid');
+    m.ball(g, snow, [0, 0.02, -d - 1.15], [w * 1.14, peak + 0.52, 1.21], undefined, 'snow');
     this.box(back + (pub ? -1.2 : 1.2), z, 2.4, w * 2.18);
-    this.chimney(g, -0.35, peak - 0.16, -d + 0.92, 1);
+    this.chimney(g, -0.35, peak + 0.05, -d + 0.92, 1);
 
     // Recessed oak boards, flush at the threshold. Width is measured between the jambs.
     const planks = Math.ceil(2 * w / 0.34);
@@ -471,37 +591,52 @@ export class HobbitonVillage {
     }
     for (const [x, z] of [[-11.12, -26.89], [-15.08, -27.13], [-16.95, -31.94]]) {
       this.box(x, z, 1.64, 1.57);
-      m.post(g, dark, [x, 0.44, z], 0.19, 0.88, 0.73);
-      m.post(g, oak, [x, 0.882, z], 0.845, 0.138);
-      m.ring(g, gold, [x, 0.856, z], 0.838, 0.024, horizontal);
+      m.post(g, dark, [x, 0.44, z], 0.19, 0.88, 0.73, undefined, 'wood');
+      m.post(g, oak, [x, 0.882, z], 0.845, 0.138, 1, undefined, 'wood');
+      m.ring(g, gold, [x, 0.856, z], 0.838, 0.024, horizontal, 'metal');
       for (const s of [-1, 1]) {
-        m.post(g, cream, [x + s * 0.49, 0.967, z], 0.186, 0.03);
-        m.post(g, wood, [x + s * 1.06, 0.26, z], 0.137, 0.52, 0.77);
-        m.post(g, red, [x + s * 1.06, 0.52, z], 0.273, 0.109);
-        this.circleColliders.push({ x: x + s * 1.06, z, radius: 0.245 });
+        m.post(g, cream, [x + s * 0.49, 0.967, z], 0.186, 0.03, 1, undefined, 'solid');
+        // Sturdy 4-legged wooden tavern chair with red cushion & curved outer backrest
+        const cx = x + s * 1.10;
+        for (const lx of [-0.21, 0.21]) {
+          for (const lz of [-0.21, 0.21]) {
+            m.rod(g, wood, [cx + lx * 1.12, 0.0, z + lz * 1.12], [cx + lx * 0.92, 0.49, z + lz * 0.92], 0.038, 0.82, 'wood');
+          }
+        }
+        m.ring(g, dark, [cx, 0.19, z], 0.24, 0.022, horizontal, 'wood');
+        m.post(g, oak, [cx, 0.49, z], 0.34, 0.07, 1, undefined, 'wood');
+        m.post(g, red, [cx, 0.545, z], 0.31, 0.06, 1, undefined, 'solid');
+        // Curved backrest on the outer side away from the table
+        const bx = x + s * 1.38;
+        for (const bz of [-0.20, 0.20]) {
+          m.rod(g, wood, [bx - s * 0.04, 0.50, z + bz], [bx + s * 0.04, 1.04, z + bz], 0.034, 0.88, 'wood');
+        }
+        m.block(g, oak, [bx + s * 0.02, 0.84, z], [0.06, 0.12, 0.46], undefined, true, 'wood');
+        m.block(g, dark, [bx + s * 0.035, 1.02, z], [0.075, 0.11, 0.50], undefined, true, 'wood');
+        this.circleColliders.push({ x: cx, z, radius: 0.30 });
       }
-      m.post(g, cream, [x, 1.087, z], 0.057, 0.27);
-      m.bulb(g, [x, 1.27, z], 0.054);
+      m.post(g, cream, [x, 1.087, z], 0.057, 0.27, 1, undefined, 'solid');
+      m.bulb(g, [x, 1.27, z], 0.034);
       this.pools.push({ x, z, y: 0.955, radius: 0.76 });
     }
-    m.ring(g, iron, [-13.84, 3.062, -29.72], 1.12, 0.083, horizontal);
+    m.ring(g, iron, [-13.84, 3.062, -29.72], 1.12, 0.083, horizontal, 'metal');
     for (let j = 0; j < 10; j++) {
       const x = -13.84 + Math.cos(j * TAU / 10) * 1.12, z = -29.72 + Math.sin(j * TAU / 10) * 1.12;
-      if (!(j % 2)) m.rod(g, iron, [x, 3.06, z], [-13.84, 4.36, -29.72], 0.021);
-      m.post(g, cream, [x, 3.181, z], 0.056, 0.24);
-      m.bulb(g, [x, 3.367, z], 0.073);
+      if (!(j % 2)) m.rod(g, iron, [x, 3.06, z], [-13.84, 4.36, -29.72], 0.021, 1, 'metal');
+      m.post(g, cream, [x, 3.181, z], 0.056, 0.24, 1, undefined, 'solid');
+      m.bulb(g, [x, 3.367, z], 0.038);
     }
     this.pools.push({ x: -13.84, z: -29.72, radius: 2.77, y: 0.036 });
     this.festoon(g, [-18.6, 3.13, -34.42], [-9.1, 3.13, -34.42], 0.4);
     this.guests.push(
-      new VillageGuest(m, g, 'Barkeep', [-13.88, 0.289, -34.05], 0, pine, red),
-      new VillageGuest(m, g, 'Dwarf', [-12.18, 0.15, -26.89], 1.76, red, 0x364982),
-      new VillageGuest(m, g, 'Dwarf', [-14.02, 0.15, -27.13], -1.89, 0x336888, red),
-      new VillageGuest(m, g, 'Dwarf', [-15.89, 0.15, -31.94], -1.37, 0x934352, pine),
-      new VillageGuest(m, g, 'Elf', [-10.06, 0, -26.89], -1.96, pine, red),
-      new VillageGuest(m, g, 'Elf', [-11.72, 0, -32.12], -0.75, red, pine),
-      new VillageGuest(m, g, 'Fox', [-16.14, 0.17, -27.13], 1.98, 0x295a72, gold),
-      new VillageGuest(m, g, 'Badger', [-17.96, 0.14, -31.94], 1.09, red, pine),
+      new VillageGuest(m, g, 'Barkeep', [-13.88, 0.284, -34.05], 0, pine, red, false),
+      new VillageGuest(m, g, 'Dwarf', [-12.22, 0, -26.89], halfPi + 0.08, red, 0x364982, true),
+      new VillageGuest(m, g, 'Elf', [-10.02, 0, -26.89], -halfPi - 0.06, pine, red, true),
+      new VillageGuest(m, g, 'Fox', [-16.18, 0, -27.13], halfPi - 0.07, 0x295a72, gold, true),
+      new VillageGuest(m, g, 'Dwarf', [-13.98, 0, -27.13], -halfPi + 0.05, 0x336888, red, true),
+      new VillageGuest(m, g, 'Badger', [-18.05, 0, -31.94], halfPi + 0.05, red, pine, true),
+      new VillageGuest(m, g, 'Dwarf', [-15.85, 0, -31.94], -halfPi - 0.08, 0x934352, pine, true),
+      new VillageGuest(m, g, 'Elf', [-11.72, 0, -32.12], -0.75, red, pine, false),
     );
     this.sparkCloud(g, -13.87, 1.24, -32.61);
   }
@@ -597,12 +732,11 @@ export class HobbitonVillage {
 
   private street(): void {
     const m = this.m, street = group(this.group, 'VillageStreet');
-    const cobbles = [0x948b8e, 0xaaa4a0, 0x87858a, 0xa59c93, 0xc3c5ca];
+    const cobbles = [0xc2c8d2, 0xb2bac6, 0x9ea7b4, 0xcdd2db, 0x8f99a8];
     const pebble = (x: number, z: number, a: number, width: number, depth: number, i: number) => {
       const t = Math.sin(i * 217.1 + x * 19.8 + z * 13.72);
-      m.instance(street, 'Cobblestones', cobbles[Math.abs(i) % 5], [x, -0.022, z],
-        [width, 0.057 + t * 0.009, depth], [0, a + 0.078 * t, 0]);
-      if (t > 0.81) m.instance(street, 'SnowTips', snow, [x + 0.018, 0.025, z], [width * 0.73, 0.017, depth * 0.68], [0, a, 0]);
+      m.instance(street, 'Cobblestones', cobbles[Math.abs(i) % 5], [x, 0.004, z],
+        [width, 0.044 + t * 0.007, depth], [0, a + 0.095 * t, 0]);
     };
     for (let i = 0; i < 44; i++) {
       const z = -18.56 - i * 0.387;
@@ -627,7 +761,7 @@ export class HobbitonVillage {
       const r = 2.11 + ring * 0.42, count = Math.floor(TAU * r / 0.543);
       for (let j = 0; j < count; j++) {
         const a = (j + ring % 2 * 0.5) * TAU / count;
-        pebble(Math.sin(a) * r, -42 + Math.cos(a) * r, a, 0.324, 0.241, ring % 6 === 0 ? 2 : j * 3 + ring);
+        pebble(Math.sin(a) * r, -42 + Math.cos(a) * r, a, 0.30, 0.23, ring % 6 === 0 ? 2 : j * 3 + ring);
       }
     }
     const posts: XYZ[] = [
@@ -657,108 +791,288 @@ export class HobbitonVillage {
     const g = group(parent, main ? 'ChristmasTree' : 'MiniFir', x, 0, z);
     const m = this.m;
     g.scale.setScalar(scale);
-    if (!main) g.rotation.z = 0.056;
-    m.post(g, dark, [0, 3.78, 0], 0.423, 7.56, 0.161);
-    const branches = main ? 19 : 12;
-    for (let i = 0; i < 10; i++) {
-      const y = 1.26 + 0.641 * i, r = 2.763 - i * 0.245;
-      m.post(g, i % 2 ? 0x124839 : 0x103f32, [0, y + 0.635, 0], r * 0.855, 1.565, 0.075);
-      for (let j = 0; j < branches; j++) {
-        const a = (j + i * 0.41) * TAU / branches, dr = 1 + 0.082 * Math.sin(37 * j + i);
-        const dx = Math.sin(a), dz = Math.cos(a);
-        const dy = 0.134 * Math.sin(13 * i + j * 7);
-        const len = r * 0.76 * dr;
-        const tilt = -Math.atan2(len, 0.99);
-        m.instance(g, 'Boughs', [0x105341, 0x24604a, 0x18523a, 0x28684c][(i + j) % 4],
-          [r * 0.596 * dx, y + 0.34 + dy, r * 0.596 * dz], [r * 0.19, Math.hypot(1.09, len), 0.352], [tilt, a, 0]);
-        if ((i + j) % 3 !== 0) m.instance(g, 'SnowTips', snow,
-          [r * 0.88 * dx * dr, y + 0.085 + dy, r * 0.88 * dz * dr], [r * 0.145, 0.117, 0.348], [0.33, a, 0]);
+    if (!main) g.rotation.z = 0.04;
+
+    const spruceTall = this.assets.spruceScene?.getObjectByName('Spruce_Tall') ?? null;
+    const spruceWide = this.assets.spruceScene?.getObjectByName('Spruce_Wide') ?? this.assets.spruceScene?.getObjectByName('Fir_Silver') ?? spruceTall;
+    let treeHeight = 8.4;
+
+    if (main && spruceTall) {
+      // Layer two real Blender-sculpted snow-dusted alpine spruces at offset rotations for a lush living silhouette!
+      const layers: Array<[THREE.Object3D, number, number, number]> = [
+        [spruceWide ?? spruceTall, 0, 1.30, 1.18],
+        [spruceTall, Math.PI / 5, 1.14, 1.24],
+      ];
+      let maxH = 0;
+      layers.forEach(([tpl, rot, xzScale, yScale], idx) => {
+        const clone = tpl.clone(true);
+        clone.scale.set(xzScale, yScale, xzScale);
+        clone.rotation.y = rot;
+        clone.position.set(0, -0.05, 0);
+        clone.traverse((o) => {
+          if (o instanceof THREE.Mesh) {
+            const matName = Array.isArray(o.material)
+              ? o.material.map((mm) => mm.name).join(' ')
+              : o.material?.name ?? '';
+            const isFrond = /frond/i.test(o.name) || /frond/i.test(matName);
+            o.castShadow = !isFrond && idx === 0;
+            o.receiveShadow = true;
+          }
+        });
+        clone.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(clone);
+        if (!box.isEmpty()) {
+          clone.position.y -= box.min.y + 0.04;
+          maxH = Math.max(maxH, box.max.y - box.min.y);
+        }
+        g.add(clone);
+      });
+      if (maxH > 4.0) treeHeight = Math.min(10.6, maxH);
+    } else {
+      // Feathery alpha-cutout pine bough frond cards (never chunky green cone logs!)
+      m.post(g, 0x4b3322, [0, 3.6, 0], 0.34, 7.2, 0.14, undefined, 'wood');
+      const frondSet = typeof document !== 'undefined' ? getPineFrondTexture() : null;
+      const tiers = main ? 11 : 7;
+      const perTier = main ? 18 : 10;
+      const totalCards = tiers * perTier;
+      const cardGeo = new THREE.PlaneGeometry(1.0, 1.0);
+      const cardMat = new THREE.MeshStandardMaterial({
+        map: frondSet?.map ?? null,
+        normalMap: frondSet?.normalMap ?? null,
+        alphaTest: frondSet ? 0.32 : 0,
+        side: THREE.DoubleSide,
+        roughness: 0.86,
+        color: 0xffffff,
+      });
+      const fronds = new THREE.InstancedMesh(cardGeo, cardMat, totalCards);
+      fronds.name = 'PineFronds';
+      fronds.receiveShadow = true;
+      const dummy = new THREE.Object3D();
+      const tint = new THREE.Color();
+      let idx = 0;
+      for (let i = 0; i < tiers; i++) {
+        const t = i / Math.max(1, tiers - 1);
+        const y = 1.05 + t * 6.55;
+        const r = 2.95 * (1 - t * 0.82);
+        for (let j = 0; j < perTier; j++) {
+          const a = (j + i * 0.43) * TAU / perTier;
+          const jitter = 0.88 + 0.24 * Math.abs(Math.sin(i * 11.3 + j * 4.7));
+          const dist = r * 0.62 * jitter;
+          dummy.position.set(Math.sin(a) * dist, y, Math.cos(a) * dist);
+          dummy.rotation.order = 'YXZ';
+          dummy.rotation.set(-0.52 - t * 0.18, a, ((i + j) % 2 ? 0.14 : -0.14));
+          const cw = (1.35 + (1 - t) * 1.45) * jitter;
+          const ch = (1.15 + (1 - t) * 1.25) * jitter;
+          dummy.scale.set(cw, ch, 1);
+          dummy.updateMatrix();
+          fronds.setMatrixAt(idx, dummy.matrix);
+          tint.setHex([0xddeee0, 0xbfd8c6, 0xeef5ef, 0xc9e0d1][(i + j) % 4]);
+          fronds.setColorAt(idx, tint);
+          idx++;
+        }
+      }
+      fronds.instanceMatrix.needsUpdate = true;
+      if (fronds.instanceColor) fronds.instanceColor.needsUpdate = true;
+      g.add(fronds);
+    }
+
+    // Glossy metallic-glass ornaments tucked cleanly around the outer canopy
+    const count = main ? 88 : 38;
+    const baseR = main ? 3.25 : 2.55;
+    for (let i = 0; i < count; i++) {
+      const t = (i + 0.5) / count;
+      const a = i * 2.39996;
+      const r = baseR * (1 - Math.pow(t, 0.92) * 0.88) * (0.86 + 0.16 * Math.sin(i * 7.1));
+      const oy = 0.95 + t * (treeHeight - 1.55);
+      const radius = main ? (0.082 + 0.026 * (i % 3)) : (0.10 + 0.03 * (i % 3));
+      m.instance(g, 'Ornaments', palette[i % 5], [Math.sin(a) * r, oy, Math.cos(a) * r], [radius, radius, radius]);
+    }
+
+    // Hundreds of delicate warm golden pinpoint fairy micro-lights (matching the alpine village reference!)
+    const lightCount = main ? 460 : 120;
+    const glowPos: number[] = [];
+    const glowPhases: number[] = [];
+    for (let i = 0; i < lightCount; i++) {
+      const t = i / lightCount;
+      const a = t * TAU * (main ? 14.2 : 7.5) + Math.sin(i * 5.7) * 0.18;
+      const r = (baseR + 0.08) * (1 - Math.pow(t, 0.90) * 0.90) * (0.88 + 0.16 * Math.sin(i * 11.3));
+      const ly = 0.85 + t * (treeHeight - 1.15) + 0.11 * Math.sin(i * 3.1);
+      const lx = r * Math.sin(a);
+      const lz = r * Math.cos(a);
+      glowPos.push(lx, ly, lz);
+      glowPhases.push((i * 0.618) % 1);
+      if (i % (main ? 4 : 3) === 0) {
+        m.bulb(g, [lx, ly, lz], main ? 0.026 : 0.032, i % 3 ? amber : cream);
       }
     }
-    const count = main ? 112 : 47;
-    for (let i = 0; i < count; i++) {
-      const t = (i + 0.5) / count, a = i * 2.4, r = 2.783 - 2.36 * t;
-      const radius = 0.104 + 0.034 * (i % 3);
-      m.instance(g, 'Ornaments', palette[i % 5], [Math.sin(a) * r, 1.14 + t * 6.04, Math.cos(a) * r], [radius, radius, radius]);
+    if (typeof document !== 'undefined') {
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute('position', new THREE.Float32BufferAttribute(glowPos, 3));
+      pGeo.setAttribute('aPhase', new THREE.Float32BufferAttribute(glowPhases, 1));
+      const pTex = radialTexture(64, [
+        [0.0, 'rgba(255, 250, 214, 1.0)'],
+        [0.25, 'rgba(255, 206, 98, 0.82)'],
+        [0.6, 'rgba(255, 148, 38, 0.25)'],
+        [1.0, 'rgba(255, 125, 20, 0.0)'],
+      ]);
+      this.localTextures.push(pTex);
+      const pMat = new THREE.ShaderMaterial({
+        uniforms: { uTime: this.twinkleUniforms.uTime, uMap: { value: pTex } },
+        vertexShader: /* glsl */ `
+          attribute float aPhase;
+          uniform float uTime;
+          varying float vTwinkle;
+          void main() {
+            vTwinkle = 0.68 + 0.32 * sin(uTime * (2.2 + aPhase * 2.4) + aPhase * 6.2831);
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            gl_PointSize = clamp((${main ? '28.0' : '16.0'} * vTwinkle) / max(1.0, -mv.z * 0.14), 3.0, ${main ? '22.0' : '14.0'});
+            gl_Position = projectionMatrix * mv;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform sampler2D uMap;
+          varying float vTwinkle;
+          void main() {
+            vec4 c = texture2D(uMap, gl_PointCoord);
+            if (c.a < 0.02) discard;
+            gl_FragColor = vec4(c.rgb * (1.2 + 0.45 * vTwinkle), c.a * 0.92 * vTwinkle);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const fairyPts = new THREE.Points(pGeo, pMat);
+      fairyPts.name = 'TreeFairyLights';
+      fairyPts.frustumCulled = false;
+      g.add(fairyPts);
     }
-    for (let i = 0; i < 215; i++) {
-      const t = i / 215, a = t * TAU * 7.41, r = 2.829 - 2.53 * t;
-      m.bulb(g, [r * Math.sin(a), 1.188 + 6.389 * t + 0.117 * Math.sin(4 * a), r * Math.cos(a)], 0.067, i % 3 ? amber : cream);
-    }
+
     const star = new THREE.Shape();
     for (let i = 0; i < 10; i++) {
-      const a = i * TAU / 10, r = i % 2 ? 0.229 : 0.571;
+      const a = i * TAU / 10, r = i % 2 ? 0.21 : 0.56;
       if (!i) star.moveTo(0, r); else star.lineTo(r * Math.sin(a), r * Math.cos(a));
     }
     star.closePath();
-    m.custom(g, new THREE.ExtrudeGeometry(star, { depth: 0.113, bevelSegments: 2, bevelThickness: 0.092, bevelSize: 0.046 }), 0xffdb53, [0, 7.931, 0], undefined, 'lit');
+    m.custom(g, new THREE.ExtrudeGeometry(star, { depth: 0.11, bevelSegments: 2, bevelThickness: 0.09, bevelSize: 0.045 }), 0xffe270, [0, treeHeight + 0.18, 0], undefined, 'lit');
     if (!main) return;
+    // Low circular wooden alpine tree planter curb framing the presents
+    m.ring(g, dark, [0, 0.24, 0], 2.42, 0.14, horizontal, 'wood');
+    m.ring(g, snow, [0, 0.36, 0], 2.42, 0.075, horizontal, 'snow');
     this.halo = new THREE.Sprite(new THREE.SpriteMaterial({
       map: typeof document === 'undefined' ? null : radialTexture(64, [[0, '#ffefab'], [0.34, '#ffb54177'], [1, '#ffa52300']]),
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
     }));
-    this.halo.position.set(0, 7.958, 0);
-    this.halo.scale.set(2.84, 2.84, 1);
+    this.halo.position.set(0, treeHeight + 0.20, 0);
+    this.halo.scale.set(3.4, 3.4, 1);
     g.add(this.halo);
-    this.circleColliders.push({ x, z, radius: 2.26 });
+    this.circleColliders.push({ x, z, radius: 2.38 });
     for (let i = 0; i < 14; i++) {
-      const a = i * TAU / 14, dx = Math.sin(a) * 1.67, dz = Math.cos(a) * 1.67;
-      const size = 0.486 + (i % 3) * 0.139;
+      const a = i * TAU / 14, dx = Math.sin(a) * 1.72, dz = Math.cos(a) * 1.72;
+      const size = 0.48 + (i % 3) * 0.14;
       this.present(g, dx, 0, dz, size, palette[(i * 3) % 5]);
-      if (i % 3 === 0) this.present(g, dx, size * 0.88, dz, size * 0.69, red);
+      if (i % 3 === 0) this.present(g, dx, size * 0.88, dz, size * 0.68, red);
     }
-    this.pools.push({ x, y: 0.058, z, radius: 4.59 });
+    this.pools.push({ x, y: 0.058, z, radius: 5.2 });
   }
 
   private roundabout(): void {
     const m = this.m, x = -10.5, z = -46.5;
     const g = group(this.group, 'Carousel', x, 0, z);
     this.circleColliders.push({ x, z, radius: 3.78 });
-    m.custom(g, new THREE.CylinderGeometry(3.77, 3.82, 0.268, 64), dark, [0, 0.134, 0]);
+    m.custom(g, new THREE.CylinderGeometry(3.77, 3.84, 0.28, 64), dark, [0, 0.14, 0], undefined, 'wood');
     const rotor = this.carousel = group(g, 'Turntable');
-    m.custom(rotor, new THREE.CylinderGeometry(3.646, 3.646, 0.185, 64), oak, [0, 0.331, 0]);
-    m.ring(rotor, gold, [0, 0.354, 0], 3.604, 0.059, horizontal);
+    m.custom(rotor, new THREE.CylinderGeometry(3.646, 3.646, 0.19, 64), oak, [0, 0.34, 0], undefined, 'wood');
+    m.ring(rotor, gold, [0, 0.36, 0], 3.604, 0.058, horizontal, 'metal');
     for (const [y, r, h, taper] of [[0.59, 0.74, 0.33, 0.82], [2.26, 0.51, 3.17, 0.64], [3.68, 0.716, 0.32, 1.19]]) {
-      m.post(rotor, wood, [0, y, 0], r, h, taper);
-      m.ring(rotor, gold, [0, y - h * 0.45, 0], r, 0.091, horizontal);
+      m.post(rotor, wood, [0, y, 0], r, h, taper, undefined, 'wood');
+      m.ring(rotor, gold, [0, y - h * 0.45, 0], r, 0.088, horizontal, 'metal');
     }
+    // Carved wooden cornice fascia replacing inflated balloon ovals
+    m.custom(g, new THREE.CylinderGeometry(3.92, 3.92, 0.42, 48, 1, true), red, [0, 3.82, 0], undefined, 'wood');
+    m.ring(g, gold, [0, 4.02, 0], 3.92, 0.062, horizontal, 'metal');
+    m.ring(g, gold, [0, 3.62, 0], 3.92, 0.052, horizontal, 'metal');
     for (let i = 0; i < 24; i++) {
       const a = i * TAU / 24, c = i % 2 ? cream : red;
-      m.custom(g, new THREE.CylinderGeometry(0.116, 3.919, 1.74, 3, 1, false, a, TAU / 24 + 0.002), c, [0, 4.755, 0]);
+      m.custom(g, new THREE.CylinderGeometry(0.116, 3.94, 1.72, 3, 1, false, a, TAU / 24 + 0.002), c, [0, 4.86, 0], undefined, 'solid');
       const mid = a + TAU / 48;
-      m.ball(g, c, [Math.sin(mid) * 3.82, 3.831, Math.cos(mid) * 3.82], [0.536, 0.308, 0.131], [0, mid, 0]);
+      // Thin crisp carved scalloped wooden crest panels around the cornice fascia
+      m.block(g, i % 2 ? oak : 0x7c1d28, [Math.sin(mid) * 3.91, 3.81, Math.cos(mid) * 3.91], [0.84, 0.28, 0.07], [0, mid, 0], true, 'wood');
+      m.block(g, gold, [Math.sin(mid) * 3.96, 3.81, Math.cos(mid) * 3.96], [0.16, 0.16, 0.05], [0, mid, Math.PI / 4], false, 'metal');
       for (let j = 0; j < 3; j++) {
         const u = a + j * TAU / 72;
-        m.bulb(g, [3.949 * Math.sin(u), 3.832, 3.949 * Math.cos(u)], 0.071);
+        m.bulb(g, [3.99 * Math.sin(u), 3.81, 3.99 * Math.cos(u)], 0.026, j % 2 ? amber : cream);
       }
     }
-    m.ring(g, gold, [0, 3.929, 0], 3.905, 0.075, horizontal);
-    m.post(g, gold, [0, 5.747, 0], 0.186, 0.53, 0.43);
-    m.ball(g, gold, [0, 6.032, 0], [0.183, 0.246, 0.183]);
+    m.ring(g, snow, [0, 4.09, 0], 3.86, 0.07, horizontal, 'snow');
+    m.post(g, gold, [0, 5.84, 0], 0.18, 0.52, 0.43, undefined, 'metal');
+    m.ball(g, gold, [0, 6.12, 0], [0.18, 0.24, 0.18], undefined, 'metal');
+
+    const deerTpl =
+      this.assets.wildlifeScene?.getObjectByName('Courtyard_Deer') ??
+      this.assets.wildlifeScene?.getObjectByName('Spectator_Deer') ??
+      null;
+    this.mountBaseY = deerTpl ? 1.05 : 1.56;
+
     for (let i = 0; i < 6; i++) {
-      const a = i * TAU / 6, dx = 2.594 * Math.sin(a), dz = 2.594 * Math.cos(a);
-      m.post(rotor, gold, [dx, 2.287, dz], 0.052, 3.75);
-      const deer = group(rotor, 'WoodenReindeer', dx, 1.611, dz, a + halfPi);
+      const a = i * TAU / 6, dx = 2.58 * Math.sin(a), dz = 2.58 * Math.cos(a);
+      m.post(rotor, gold, [dx, 2.26, dz], 0.044, 3.74, 1, undefined, 'metal');
+      m.ring(rotor, gold, [dx, 0.46, dz], 0.085, 0.026, horizontal, 'metal');
+      const deer = group(rotor, 'WoodenReindeer', dx, this.mountBaseY, dz, a + halfPi);
       this.mounts.push(deer);
-      const c = i % 2 ? 0xb46432 : 0xf0cd91;
-      m.ball(deer, c, [0, 0, 0], [0.293, 0.336, 0.662]);
-      m.ball(deer, palette[i % 5], [0, 0.2, -0.073], [0.322, 0.185, 0.392]);
-      m.ball(deer, c, [0, 0.374, 0.486], [0.221, 0.531, 0.261], [0.419, 0, 0]);
-      m.ball(deer, c, [0, 0.768, 0.758], [0.213, 0.23, 0.375]);
-      m.ball(deer, red, [0, 0.748, 1.093], [0.099, 0.09, 0.1]);
-      m.ring(deer, red, [0, 0.4, 0.5], 0.243, 0.047, [1.961, 0, 0]);
-      for (const s of [-1, 1]) {
-        m.ball(deer, iron, [s * 0.191, 0.833, 0.833], [0.036, 0.047, 0.044]);
-        m.curve(deer, dark, [[s * 0.121, 0.886, 0.607], [s * 0.26, 1.161, 0.44], [s * 0.386, 1.365, 0.507]], 0.039);
-        m.rod(deer, dark, [s * 0.247, 1.139, 0.456], [s * 0.188, 1.345, 0.523], 0.038, 0.54);
-        for (const t of [-1, 1]) {
-          const hoof: XYZ = [s * 0.184, -0.659 + s * t * 0.111, t * 0.641];
-          m.rod(deer, c, [s * 0.176, -0.09, t * 0.343], hoof, 0.101, 0.62);
-          m.ball(deer, dark, hoof, [0.093, 0.086, 0.114]);
+      const blanketColor = palette[i % 5];
+
+      if (deerTpl) {
+        // Real Blender-sculpted alpine reindeer with prancing stride pose & velvet carousel saddle!
+        const clone = deerTpl.clone(true);
+        clone.scale.setScalar(1.06);
+        clone.traverse((o) => {
+          if (o instanceof THREE.Mesh) {
+            o.castShadow = true;
+            o.receiveShadow = true;
+          }
+        });
+        const fl = clone.getObjectByName('CDeer_Leg_FL');
+        const fr = clone.getObjectByName('CDeer_Leg_FR');
+        const bl = clone.getObjectByName('CDeer_Leg_BL');
+        const br = clone.getObjectByName('CDeer_Leg_BR');
+        if (fl) fl.rotation.x = -0.58;
+        if (fr) fr.rotation.x = -0.26;
+        if (bl) bl.rotation.x = 0.48;
+        if (br) br.rotation.x = 0.24;
+        const fls = clone.getObjectByName('CDeer_Shin_FL');
+        const frs = clone.getObjectByName('CDeer_Shin_FR');
+        if (fls) fls.rotation.x = 0.72;
+        if (frs) frs.rotation.x = 0.42;
+        deer.add(clone);
+        // Velvet saddle blanket snugly hugging the reindeer back + red leather collar & brass bell
+        m.block(deer, blanketColor, [0, 0.78, 0.0], [0.46, 0.11, 0.44], undefined, true, 'solid');
+        m.block(deer, gold, [0, 0.74, 0.0], [0.49, 0.035, 0.47], undefined, false, 'metal');
+        m.ring(deer, red, [0, 0.82, 0.34], 0.18, 0.034, [1.35, 0, 0], 'solid');
+        m.ball(deer, gold, [0, 0.64, 0.47], [0.05, 0.05, 0.05], undefined, 'metal');
+      } else {
+        // Clean fallback sculpted wooden reindeer when wildlife GLB is absent (e.g. unit tests)
+        const c = i % 2 ? 0xa35a2c : 0xe0bd85;
+        m.ball(deer, c, [0, 0, 0], [0.27, 0.30, 0.66], undefined, 'wood');
+        m.block(deer, blanketColor, [0, 0.21, -0.04], [0.56, 0.18, 0.54], undefined, true, 'solid');
+        m.block(deer, gold, [0, 0.15, -0.04], [0.59, 0.04, 0.57], undefined, false, 'metal');
+        m.rod(deer, c, [0, 0.12, 0.40], [0, 0.72, 0.66], 0.19, 0.72, 'wood');
+        m.ball(deer, c, [0, 0.78, 0.78], [0.18, 0.19, 0.35], undefined, 'wood');
+        m.ring(deer, red, [0, 0.42, 0.50], 0.22, 0.042, [1.96, 0, 0], 'solid');
+        m.ball(deer, gold, [0, 0.24, 0.64], [0.05, 0.05, 0.05], undefined, 'metal');
+        for (const s of [-1, 1]) {
+          m.ball(deer, iron, [s * 0.16, 0.84, 0.85], [0.028, 0.036, 0.034], undefined, 'metal');
+          m.curve(deer, dark, [[s * 0.10, 0.90, 0.64], [s * 0.24, 1.18, 0.46], [s * 0.38, 1.38, 0.52]], 0.032, 'wood');
+          m.rod(deer, dark, [s * 0.23, 1.14, 0.48], [s * 0.18, 1.36, 0.54], 0.03, 0.54, 'wood');
+          for (const t of [-1, 1]) {
+            const hoof: XYZ = [s * 0.17, -0.62 + s * t * 0.10, t * 0.62];
+            m.rod(deer, c, [s * 0.16, -0.09, t * 0.34], hoof, 0.088, 0.58, 'wood');
+            m.ball(deer, dark, hoof, [0.082, 0.075, 0.102], undefined, 'wood');
+          }
         }
       }
     }
-    this.pools.push({ x, y: 0.467, z, radius: 3.669 });
+    this.pools.push({ x, y: 0.467, z, radius: 4.1 });
   }
 
   private pretzel(g: THREE.Group, x: number, y: number, z: number, scale: number): void {
@@ -788,9 +1102,34 @@ export class HobbitonVillage {
     }
     m.block(g, oak, [0, 1.029, 0.84], [4.227, 0.147, 0.815], undefined, true);
     this.festoon(g, [-2, 2.86, 1.567], [2, 2.86, 1.567], 0.38, 0.24, true);
-    for (const s of [-1, 1]) this.lantern(g, s * 1.696, 2.091, 1.033, 0.794);
-    this.pools.push({ x: x + (baker ? -1.6 : 1.6), y: 0.069, z, radius: 2.527 });
-    this.guests.push(new VillageGuest(m, g, baker ? 'Baker' : 'Brewer', [-0.49, 0.231, 0.014], 0, baker ? pine : red, baker ? red : 0x327288));
+    for (const s of [-1, 1]) {
+      this.lantern(g, s * 1.696, 2.091, 1.033, 0.794);
+      // Carved corner knee-braces supporting the heavy snow-laden booth eaves
+      m.rod(g, dark, [s * 1.94, 2.25, 0.96], [s * 1.48, 2.86, 0.96], 0.068, 1, 'wood');
+      m.rod(g, dark, [s * 1.94, 2.25, 0.96], [s * 1.94, 2.86, 0.52], 0.068, 1, 'wood');
+    }
+    // Delicate translucent icicles dripping off the snowy stall roof overhang
+    for (let ic = -5; ic <= 5; ic++) {
+      m.post(g, 0xdcf0ff, [ic * 0.36, 2.66 - (Math.abs(ic) % 2) * 0.08, 1.56], 0.028, 0.28 + (Math.abs(ic) % 3) * 0.08, 0.1, undefined, 'ice');
+    }
+    // Back-wall display shelves stocked with warm jars & provisions
+    m.block(g, dark, [0, 1.52, -0.78], [3.55, 0.09, 0.30], undefined, false, 'wood');
+    m.block(g, dark, [0, 2.05, -0.78], [3.55, 0.09, 0.30], undefined, false, 'wood');
+    for (let j = -4; j <= 4; j++) {
+      const jc = [oak, 0xc97b36, red, pine, cream][Math.abs(j) % 5];
+      m.post(g, jc, [j * 0.36, 1.68, -0.76], 0.085, 0.24, 0.85, undefined, 'solid');
+      if (j % 2 === 0) m.post(g, gold, [j * 0.36, 2.20, -0.76], 0.075, 0.22, 0.9, undefined, 'metal');
+    }
+    // Side barrel & wooden crate cluster beside each stall
+    m.post(g, oak, [2.42, 0.42, -0.15], 0.31, 0.84, 0.95, undefined, 'wood');
+    m.ring(g, iron, [2.42, 0.22, -0.15], 0.315, 0.024, horizontal, 'metal');
+    m.ring(g, iron, [2.42, 0.62, -0.15], 0.315, 0.024, horizontal, 'metal');
+    m.block(g, wood, [2.46, 0.24, 0.48], [0.48, 0.48, 0.48], [0, 0.26, 0], true, 'wood');
+    // Warm glowing interior booth backing & wooden duckboard step so vendors stand solidly on wood!
+    m.block(g, 0xffd082, [0, 2.0, -0.88], [3.7, 1.25, 0.04], undefined, false, 'lit');
+    m.block(g, dark, [-0.49, 0.115, 0.014], [1.45, 0.23, 0.85], undefined, true, 'wood');
+    this.pools.push({ x: x + (baker ? -1.6 : 1.6), y: 0.069, z, radius: 2.8 });
+    this.guests.push(new VillageGuest(m, g, baker ? 'Baker' : 'Brewer', [-0.49, 0.23, 0.014], 0, baker ? pine : red, baker ? red : 0x327288, false));
     if (baker) {
       this.pretzel(g, 0.88, 2.16, 1.537, 1.536);
       m.post(g, iron, [0.88, 2.588, 1.537], 0.017, 0.475);
@@ -810,30 +1149,182 @@ export class HobbitonVillage {
     }
   }
 
-  private cottage(x: number, z: number, c: number): void {
+  private cottage(x: number, z: number, c: number, chaletName = 'Chalet_Courchevel'): void {
     const m = this.m, yaw = Math.atan2(-x, z > -24 ? -19 - z : -42 - z);
     const g = group(this.group, 'HillsideCottage', x, 0, z, yaw);
     this.circleColliders.push({ x, z, radius: 4.37 });
-    m.ball(g, 0x516438, [0, -0.43, -0.172], [4.371, 4.336, 3.848]);
-    m.ball(g, snow, [0, 0.019, -0.25], [4.19, 4.107, 3.68]);
-    m.ball(g, wood, [0, 0.494, 2.721], [3.228, 2.773, 0.85]);
-    m.curve(g, dark, [[-3.29, 0, 2.915], [-2.633, 2.077, 2.99], [0, 3.33, 3.012], [2.633, 2.077, 2.99], [3.29, 0, 2.915]], 0.172);
-    m.ball(g, snow, [0, 3.088, 2.57], [2.262, 0.39, 0.935]);
+    const chaletTpl = this.assets.chaletsScene?.getObjectByName(chaletName) ?? null;
+    if (chaletTpl) {
+      // Real Blender-sculpted high-detail alpine chalet with glowing leaded windows & snow-laden eaves!
+      const clone = chaletTpl.clone(true);
+      clone.scale.setScalar(0.92);
+      clone.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
+      clone.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(clone);
+      if (!box.isEmpty()) clone.position.y -= box.min.y + 0.05;
+      g.add(clone);
+      this.stacks.push(g.localToWorld(v(-1.1, 6.2, -0.5)));
+      const p = g.localToWorld(v(0, 0.08, 4.4));
+      this.pools.push({ x: p.x, y: p.y, z: p.z, radius: 2.6 });
+      return;
+    }
+    m.ball(g, 0x516438, [0, -0.43, -0.172], [4.371, 4.336, 3.848], undefined, 'solid');
+    m.ball(g, snow, [0, 0.019, -0.25], [4.19, 4.107, 3.68], undefined, 'snow');
+    m.ball(g, wood, [0, 0.494, 2.721], [3.228, 2.773, 0.85], undefined, 'wood');
+    m.curve(g, dark, [[-3.29, 0, 2.915], [-2.633, 2.077, 2.99], [0, 3.33, 3.012], [2.633, 2.077, 2.99], [3.29, 0, 2.915]], 0.172, 'wood');
+    m.ball(g, snow, [0, 3.088, 2.57], [2.262, 0.39, 0.935], undefined, 'snow');
     const leaf = group(g, 'PaintedDoor', 0, 1.134, 3.548);
     this.door(leaf, c, 1.058);
     for (const s of [-1, 1]) {
       this.window(g, s * 1.983, 1.536, 3.394, 0.517, amber, false);
       for (let j = 0; j < 5; j++) {
         const u = s * (1.491 + j * 0.383);
-        m.post(g, wood, [u, 0.355, 3.719 - j * 0.129], 0.077, 0.711, 0.791);
-        m.ball(g, snow, [u, 0.731, 3.719 - j * 0.129], [0.102, 0.076, 0.098]);
+        m.post(g, wood, [u, 0.355, 3.719 - j * 0.129], 0.077, 0.711, 0.791, undefined, 'wood');
+        m.ball(g, snow, [u, 0.731, 3.719 - j * 0.129], [0.102, 0.076, 0.098], undefined, 'snow');
       }
-      m.rod(g, oak, [s * 1.49, 0.465, 3.719], [s * 3.024, 0.465, 3.207], 0.052);
+      m.rod(g, oak, [s * 1.49, 0.465, 3.719], [s * 3.024, 0.465, 3.207], 0.052, 1, 'wood');
     }
     this.lantern(g, 0, 2.581, 3.51, 0.753);
     this.chimney(g, -1.653, 3.196, 0.44, 0.818);
     const p = g.localToWorld(v(0, 0.079, 4.087));
     this.pools.push({ x: p.x, y: p.y, z: p.z, radius: 1.88 });
+  }
+
+  private backdropVillage(): void {
+    const chalets = this.assets.chaletsScene;
+    if (!chalets) return;
+    const placements: Array<{ x: number; z: number; yaw: number; scale: number; name: string }> = [
+      { x: -24.5, z: -28.5, yaw: 1.32, scale: 1.04, name: 'Chalet_Fachwerk' },
+      { x: 25.5, z: -26.0, yaw: -1.35, scale: 1.02, name: 'Chalet_Courchevel' },
+      { x: -15.5, z: -56.5, yaw: 0.42, scale: 1.14, name: 'Chalet_Savoyard' },
+      { x: 6.5, z: -58.0, yaw: -0.18, scale: 1.18, name: 'Chalet_Courchevel' },
+    ];
+    for (const pl of placements) {
+      const tpl = chalets.getObjectByName(pl.name) ?? chalets.getObjectByName('Chalet_Courchevel');
+      if (!tpl) continue;
+      const g = group(this.group, 'BackdropChalet', pl.x, 0, pl.z, pl.yaw);
+      const clone = tpl.clone(true);
+      clone.scale.setScalar(pl.scale);
+      clone.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.castShadow = false;
+          o.receiveShadow = true;
+        }
+      });
+      clone.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(clone);
+      if (!box.isEmpty()) clone.position.y -= box.min.y + 0.08;
+      g.add(clone);
+      this.stacks.push(g.localToWorld(v(-1.0, 6.8 * pl.scale, -0.4)));
+      const p = g.localToWorld(v(0, 0.09, 4.6 * pl.scale));
+      this.pools.push({ x: p.x, y: p.y, z: p.z, radius: 3.1 });
+    }
+  }
+
+  private streetProps(): void {
+    const m = this.m;
+    const props = group(this.group, 'VillageStreetProps');
+
+    // 1. Carved timber village welcome arch framing the entrance behind the SkiRack (z = -19.8)
+    for (const s of [-1, 1]) {
+      const px = s * 4.78;
+      m.block(props, stone[1], [px, 0.42, -19.8], [0.84, 0.84, 0.84], undefined, true, 'stone');
+      m.post(props, dark, [px, 2.38, -19.8], 0.24, 3.65, 0.88, undefined, 'wood');
+      m.rod(props, dark, [px, 3.35, -19.8], [px - s * 1.15, 4.35, -19.8], 0.11, 1, 'wood');
+      this.wreath(props, px, 2.55, -19.48);
+    }
+    m.curve(props, dark, [[-5.1, 4.25, -19.8], [-2.5, 4.78, -19.8], [0, 4.98, -19.8], [2.5, 4.78, -19.8], [5.1, 4.25, -19.8]], 0.20, 'wood');
+    m.curve(props, snow, [[-5.05, 4.44, -19.8], [-2.5, 4.96, -19.8], [0, 5.16, -19.8], [2.5, 4.96, -19.8], [5.05, 4.44, -19.8]], 0.14, 'snow');
+    this.festoon(props, [-4.7, 4.22, -19.55], [4.7, 4.22, -19.55], 0.36, 0.32, true);
+    this.lantern(props, 0, 4.18, -19.8, 1.08);
+    m.post(props, iron, [0, 4.76, -19.8], 0.025, 0.56, 1, undefined, 'metal');
+
+    // 2. Snow-dusted rustic wooden fences lining the street entry
+    const fenceSpans: Array<[number, number, number, number]> = [
+      [-4.9, -20.5, -5.6, -24.8],
+      [4.9, -20.5, 5.6, -23.6],
+      [-7.2, -34.0, -9.8, -35.8],
+      [7.4, -33.2, 9.8, -36.5],
+    ];
+    for (const [x0, z0, x1, z1] of fenceSpans) {
+      const steps = 4;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const fx = x0 + (x1 - x0) * t;
+        const fz = z0 + (z1 - z0) * t;
+        m.post(props, wood, [fx, 0.52, fz], 0.085, 1.04, 0.88, undefined, 'wood');
+        m.ball(props, snow, [fx, 1.06, fz], [0.12, 0.075, 0.12], undefined, 'snow');
+      }
+      for (const ry of [0.42, 0.84]) {
+        m.rod(props, oak, [x0, ry, z0], [x1, ry, z1], 0.048, 1, 'wood');
+      }
+      this.festoon(props, [x0, 0.90, z0], [x1, 0.90, z1], 0.16, 0.38, true);
+    }
+
+    // 3. Three carved alpine wooden benches facing the Christmas tree
+    const benches: Array<[number, number, number]> = [
+      [6.4, -37.2, -2.18],
+      [-5.9, -36.2, 2.28],
+      [5.8, -47.6, -0.92],
+    ];
+    for (const [bx, bz, byaw] of benches) {
+      const b = group(props, 'AlpineBench', bx, 0, bz, byaw);
+      for (const sx of [-0.72, 0.72]) {
+        m.block(b, dark, [sx, 0.23, 0], [0.11, 0.46, 0.54], undefined, true, 'wood');
+        m.rod(b, dark, [sx, 0.42, -0.22], [sx, 0.92, -0.34], 0.052, 0.9, 'wood');
+      }
+      for (const sz of [-0.14, 0.04, 0.22]) {
+        m.block(b, oak, [0, 0.46, sz], [1.72, 0.07, 0.14], undefined, true, 'wood');
+      }
+      m.block(b, snow, [0, 0.505, -0.10], [1.52, 0.045, 0.18], undefined, true, 'snow');
+      m.block(b, wood, [0, 0.74, -0.30], [1.72, 0.14, 0.07], [0.16, 0, 0], true, 'wood');
+      m.block(b, snow, [0, 0.84, -0.31], [1.62, 0.05, 0.09], undefined, true, 'snow');
+      this.circleColliders.push({ x: bx, z: bz, radius: 0.72 });
+    }
+
+    // 4. Vintage wooden village signpost near the square entrance
+    const sp = group(props, 'VillageSignpost', 4.1, 0, -34.0, -0.45);
+    m.post(sp, dark, [0, 1.45, 0], 0.095, 2.9, 0.84, undefined, 'wood');
+    m.ball(sp, snow, [0, 2.96, 0], [0.14, 0.09, 0.14], undefined, 'snow');
+    for (const [sy, srot, col] of [[2.42, 0.2, red], [2.06, Math.PI - 0.3, pine], [1.70, -0.5, gold]] as const) {
+      m.block(sp, col, [0.42 * Math.sign(Math.cos(srot)), sy, 0], [0.95, 0.24, 0.06], [0, srot, 0], true, 'wood');
+    }
+    this.circleColliders.push({ x: 4.1, z: -34.0, radius: 0.32 });
+
+    // 5. Pub corner barrel & crate cluster
+    const bc = group(props, 'PubBarrels', -7.5, 0, -25.8);
+    for (const [ox, oz, h] of [[0, 0, 0.88], [0.68, 0.18, 0.84], [0.30, -0.58, 0.90]]) {
+      m.post(bc, oak, [ox, h * 0.5, oz], 0.30, h, 0.94, undefined, 'wood');
+      m.ring(bc, iron, [ox, h * 0.24, oz], 0.306, 0.024, horizontal, 'metal');
+      m.ring(bc, iron, [ox, h * 0.76, oz], 0.306, 0.024, horizontal, 'metal');
+      m.ball(bc, snow, [ox, h + 0.02, oz], [0.24, 0.06, 0.24], undefined, 'snow');
+    }
+    this.circleColliders.push({ x: -7.2, z: -25.8, radius: 0.85 });
+
+    // 6. Snow-dusted fairy-lit evergreen shrub clusters around corners & lampposts
+    const shrubs: Array<[number, number, number]> = [
+      [-6.8, -24.4, 0.95], [-6.8, -35.6, 1.05], [7.8, -22.9, 0.95], [8.2, -33.2, 1.0],
+      [-5.2, -50.6, 1.05], [6.2, -49.8, 1.0], [-1.2, -52.8, 0.92], [1.4, -52.8, 0.92],
+    ];
+    for (const [sx, sz, sc] of shrubs) {
+      m.ball(props, 0x1b5239, [sx, 0.42 * sc, sz], [0.78 * sc, 0.58 * sc, 0.72 * sc], undefined, 'solid');
+      m.ball(props, 0x246646, [sx + 0.32 * sc, 0.34 * sc, sz - 0.18 * sc], [0.56 * sc, 0.44 * sc, 0.52 * sc], undefined, 'solid');
+      m.ball(props, snow, [sx, 0.82 * sc, sz], [0.58 * sc, 0.18 * sc, 0.52 * sc], undefined, 'snow');
+      for (let b = 0; b < 5; b++) {
+        const a = b * TAU / 5;
+        const bx = sx + Math.cos(a) * 0.62 * sc;
+        const by = (0.48 + (b % 2) * 0.20) * sc;
+        const bz = sz + Math.sin(a) * 0.58 * sc;
+        m.bulb(props, [bx, by, bz], 0.025, b % 2 ? amber : cream);
+        this.festoonGlowPositions.push(bx, by, bz);
+        this.festoonGlowPhases.push(b * 0.23);
+      }
+    }
   }
 
   private sparkCloud(parent: THREE.Group, x: number, y: number, z: number): void {
@@ -860,12 +1351,13 @@ export class HobbitonVillage {
     this.boost = Math.max(0, this.boost - step);
     this.smoke.update(t);
     this.fireTime.value = t;
+    this.twinkleUniforms.uTime.value = t;
     this.sign.rotation.x = 0.108 * Math.sin(t * 1.54);
     this.halo.material.opacity = 0.77 + 0.197 * Math.sin(2.2 * t);
     this.spin = THREE.MathUtils.damp(this.spin, this.boost ? 1.29 : 0.29, 3.7, step);
     this.carousel.rotation.y += step * this.spin;
     this.mounts.forEach((mount, i) => {
-      mount.position.y = 1.61 + 0.309 * Math.sin(t * 1.8 + this.carousel.rotation.y * 1.8 + i * TAU / 6);
+      mount.position.y = this.mountBaseY + 0.28 * Math.sin(t * 1.8 + this.carousel.rotation.y * 1.8 + i * TAU / 6);
     });
     this.lights.forEach((light, i) => {
       light.intensity = 16.8 + 1.53 * Math.sin(t * 9.5 + i) + 1.08 * Math.cos(t * 14.26);
@@ -897,9 +1389,10 @@ export class HobbitonVillage {
         return;
       }
       if (obj instanceof THREE.InstancedMesh) obj.dispose();
-      if (obj instanceof THREE.Mesh) {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
         geometries.add(obj.geometry);
-        materials.add(obj.material);
+        if (Array.isArray(obj.material)) obj.material.forEach((mm) => materials.add(mm));
+        else materials.add(obj.material);
       } else if (obj instanceof THREE.Sprite) {
         obj.material.map?.dispose();
         materials.add(obj.material);
@@ -907,6 +1400,9 @@ export class HobbitonVillage {
     });
     geometries.forEach(g => g.dispose());
     materials.forEach(m => m.dispose());
+    for (const tex of this.localTextures) tex.dispose();
+    this.localTextures.length = 0;
+    this.windowGlowMat = null;
     this.group.clear();
   }
 }

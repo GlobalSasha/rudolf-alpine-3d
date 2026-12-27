@@ -128,6 +128,7 @@ export class ChaletWorld {
 
   private readonly fireLight: THREE.PointLight;
   private readonly cabinFillLight: THREE.PointLight;
+  private readonly mobileLiteLights: boolean;
   private porchLight: THREE.PointLight | null = null;
   private exteriorWindowGlowMats: THREE.MeshStandardMaterial[] = [];
   private readonly flameUniforms = {
@@ -199,7 +200,8 @@ export class ChaletWorld {
   private backdropMountains: AlpineMountainRange | null = null;
   private loaded = false;
 
-  constructor() {
+  constructor(options?: { mobileLiteLights?: boolean }) {
+    this.mobileLiteLights = Boolean(options?.mobileLiteLights);
     this.group = new THREE.Group();
     this.group.name = 'ChaletWorld';
 
@@ -209,18 +211,25 @@ export class ChaletWorld {
     this.fireLight.castShadow = false;
     this.group.add(this.fireLight);
 
-    // Soft warm interior timber ceiling glow
-    this.cabinFillLight = new THREE.PointLight(0xffd29d, 5.4, 18, 1.4);
+    // Soft warm interior timber ceiling glow (boosted on mobile to replace secondary accent lights)
+    this.cabinFillLight = new THREE.PointLight(
+      0xffd29d,
+      this.mobileLiteLights ? 7.4 : 5.4,
+      this.mobileLiteLights ? 20 : 18,
+      1.4,
+    );
     this.cabinFillLight.position.set(0, 4.65, 0);
     this.group.add(this.cabinFillLight);
 
-    const artWash = new THREE.PointLight(0xffcf88, 3.5, 6.5, 1.5);
-    artWash.position.set(6.27, 2.55, 1.65);
-    const chandelier = new THREE.PointLight(0xffdfb1, 3.4, 6, 1.65);
-    chandelier.position.set(-5.6, 2.13, 0.4);
-    const loftLamp = new THREE.PointLight(0xffbf78, 2.15, 5, 1.6);
-    loftLamp.position.set(-6.48, 4.99, 2.42);
-    this.group.add(artWash, chandelier, loftLamp);
+    if (!this.mobileLiteLights) {
+      const artWash = new THREE.PointLight(0xffcf88, 3.5, 6.5, 1.5);
+      artWash.position.set(6.27, 2.55, 1.65);
+      const chandelier = new THREE.PointLight(0xffdfb1, 3.4, 6, 1.65);
+      chandelier.position.set(-5.6, 2.13, 0.4);
+      const loftLamp = new THREE.PointLight(0xffbf78, 2.15, 5, 1.6);
+      loftLamp.position.set(-6.48, 4.99, 2.42);
+      this.group.add(artWash, chandelier, loftLamp);
+    }
 
     this.interactables = [
       {
@@ -306,12 +315,13 @@ export class ChaletWorld {
     this.disposableMats.push(snowMat);
 
     // Load GLBs in parallel, falling back gracefully if any asset is absent
-    const [chaletGltf, propsGltf, spruceGltf, wildlifeGltf, rudolfGltf, floorGI] = await Promise.all([
+    const [chaletGltf, propsGltf, spruceGltf, wildlifeGltf, rudolfGltf, chaletsGltf, floorGI] = await Promise.all([
       this.tryLoadGltf('./assets/chalet.glb?v=7', progress),
       this.tryLoadGltf('./assets/props.glb?v=7', progress),
       this.tryLoadGltf('./assets/spruce.glb?v=9', progress),
       this.tryLoadGltf('./assets/wildlife.glb?v=4', progress),
       this.tryLoadGltf('./assets/rudolf.glb?v=8', progress),
+      this.tryLoadGltf('./assets/alpine_chalets.glb?v=3'),
       new THREE.TextureLoader().loadAsync('./assets/textures/chalet_gi_lightmap.webp').catch(() => null),
     ]);
 
@@ -327,6 +337,7 @@ export class ChaletWorld {
 
     if (propsGltf) applyPBRTexturesToModel(propsGltf.scene, 'props');
     if (spruceGltf) applyPBRTexturesToModel(spruceGltf.scene, 'tree');
+    if (chaletsGltf) applyPBRTexturesToModel(chaletsGltf.scene, 'chalets');
 
     this.buildAnimatedFireplace();
     this.buildCocoaSteam();
@@ -337,6 +348,8 @@ export class ChaletWorld {
       propsGltf?.scene ?? null,
       spruceGltf?.scene ?? null,
       rudolfGltf?.scene ?? null,
+      wildlifeGltf?.scene ?? null,
+      chaletsGltf?.scene ?? null,
     );
     this.buildCourtyardWildlife(wildlifeGltf?.scene ?? null);
     this.buildYardFootprints();
@@ -1613,12 +1626,14 @@ export class ChaletWorld {
       extGroup.add(topF, botF, sillSnow, leftF, rightF, mulV, mulH);
     }
 
-    // Warm indoor window-side fill lights so looking through the transparent front windows clearly reveals the cozy chalet interior
-    const windowInteriorFillL = new THREE.PointLight(0xffb454, 6.2, 13, 1.45);
-    windowInteriorFillL.position.set(-4.0, 2.25, -4.4);
-    const windowInteriorFillR = new THREE.PointLight(0xffb454, 6.2, 13, 1.45);
-    windowInteriorFillR.position.set(4.0, 2.25, -4.4);
-    extGroup.add(windowInteriorFillL, windowInteriorFillR);
+    // Warm indoor window-side fill lights (skipped on mobileLiteLights to keep village shader light loops lean)
+    if (!this.mobileLiteLights) {
+      const windowInteriorFillL = new THREE.PointLight(0xffb454, 6.2, 13, 1.45);
+      windowInteriorFillL.position.set(-4.0, 2.25, -4.4);
+      const windowInteriorFillR = new THREE.PointLight(0xffb454, 6.2, 13, 1.45);
+      windowInteriorFillR.position.set(4.0, 2.25, -4.4);
+      extGroup.add(windowInteriorFillL, windowInteriorFillR);
+    }
 
     // Soft warm amber interior spill glow plane right behind the front doorway so opening the door radiates hearth warmth
     const glowTex = this.createSoftRadialTexture(128, [
@@ -1649,6 +1664,8 @@ export class ChaletWorld {
     propsScene: THREE.Group | null,
     spruceScene: THREE.Group | null,
     rudolfScene: THREE.Group | null = null,
+    wildlifeScene: THREE.Group | null = null,
+    chaletsScene: THREE.Group | null = null,
   ): void {
     const yard = new THREE.Group();
     yard.name = 'SnowyAlpineYard';
@@ -2052,11 +2069,15 @@ export class ChaletWorld {
       { x: 8.27, z: -12.5, radius: 0.44 },
     );
     this.group.add(yard);
-    this.buildVillage();
+    this.buildVillage(spruceScene, wildlifeScene, chaletsScene);
   }
 
-  private buildVillage(): void {
-    this.village = new HobbitonVillage();
+  private buildVillage(
+    spruceScene: THREE.Group | null = null,
+    wildlifeScene: THREE.Group | null = null,
+    chaletsScene: THREE.Group | null = null,
+  ): void {
+    this.village = new HobbitonVillage({ spruceScene, wildlifeScene, chaletsScene });
     this.group.add(this.village.group);
     this.yardBoxColliders.push(...this.village.boxColliders);
     this.yardCircleColliders.push(...this.village.circleColliders);

@@ -1864,7 +1864,9 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   display: none;
 }
 
-/* iOS Safari & mobile GPU optimization: avoid full-screen backdrop-filter blur readbacks over live 60 FPS WebGL HUD */
+/* iOS Safari & Android mobile GPU optimization: avoid full-screen backdrop-filter blur readbacks over live WebGL */
+.touch-ui *,
+.touch-ui dialog::backdrop,
 .touch-ui :is(
   .alpine-score-card,
   .alpine-progress-wrap,
@@ -1877,6 +1879,12 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   .alpine-ride-bottom,
   .alpine-hint,
   .alpine-toast,
+  .alpine-duel-pill,
+  .alpine-touch-btn,
+  .alpine-pause-card,
+  .alpine-finish-card,
+  .ny-modal,
+  .ny-dialog,
   [data-role="gear-modal"]
 ) {
   backdrop-filter: none !important;
