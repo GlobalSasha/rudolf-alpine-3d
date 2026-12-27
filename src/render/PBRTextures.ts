@@ -1893,13 +1893,22 @@ function triggerRealTextureUpgrade(kind: PBRMaterialKind): void {
       const tracked = liveMaterialsByKind.get(kind);
       if (tracked) {
         for (const mat of tracked) {
+          const hadMap = Boolean(mat.map);
+          const hadNor = Boolean(mat.normalMap);
+          const hadRough = Boolean(mat.roughnessMap);
           if (!paths.normalRoughOnly && diffTex && !mat.userData.__preserveColorTint) {
             mat.map = realSet.map;
             lightenMaterialForPhotoDiffuse(mat);
           }
           mat.normalMap = realSet.normalMap;
           mat.roughnessMap = realSet.roughnessMap;
-          mat.needsUpdate = true;
+          if (
+            (!hadMap && Boolean(mat.map)) ||
+            (!hadNor && Boolean(mat.normalMap)) ||
+            (!hadRough && Boolean(mat.roughnessMap))
+          ) {
+            mat.needsUpdate = true;
+          }
         }
       }
     })

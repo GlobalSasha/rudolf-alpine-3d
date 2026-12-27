@@ -19,6 +19,7 @@ export interface HobbitonVillageAssets {
   spruceScene?: THREE.Group | null;
   wildlifeScene?: THREE.Group | null;
   chaletsScene?: THREE.Group | null;
+  mobileLite?: boolean;
 }
 
 const halfPi = Math.PI / 2;
@@ -889,7 +890,7 @@ export class HobbitonVillage {
     }
 
     // Hundreds of delicate warm golden pinpoint fairy micro-lights (matching the alpine village reference!)
-    const lightCount = main ? 460 : 120;
+    const lightCount = main ? (this.assets.mobileLite ? 260 : 460) : 120;
     const glowPos: number[] = [];
     const glowPhases: number[] = [];
     for (let i = 0; i < lightCount; i++) {
@@ -1196,6 +1197,7 @@ export class HobbitonVillage {
   }
 
   private backdropVillage(): void {
+    if (this.assets.mobileLite) return;
     const chalets = this.assets.chaletsScene;
     if (!chalets) return;
     const placements: Array<{ x: number; z: number; yaw: number; scale: number; name: string }> = [
@@ -1208,6 +1210,7 @@ export class HobbitonVillage {
       const tpl = chalets.getObjectByName(pl.name) ?? chalets.getObjectByName('Chalet_Courchevel');
       if (!tpl) continue;
       const g = group(this.group, 'BackdropChalet', pl.x, 0, pl.z, pl.yaw);
+      g.userData.__excludeAO = true;
       const clone = tpl.clone(true);
       clone.scale.setScalar(pl.scale);
       clone.traverse((o) => {
@@ -1341,6 +1344,10 @@ export class HobbitonVillage {
   public triggerPubToast(): void { this.cheer = 4; }
   public triggerGrummWorkshopSpark(): void { this.workshop = 3; }
   public boostCarousel(): void { this.boost = 6; }
+
+  public setAllInteriorsVisible(visible: boolean): void {
+    for (const interior of this.interiors) interior.visible = visible;
+  }
 
   private sparkMatrix = new THREE.Matrix4();
 

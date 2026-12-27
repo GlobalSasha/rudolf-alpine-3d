@@ -239,7 +239,8 @@ export class VillageModel {
       }
     }
 
-    const cobbleGeo = new RoundedBoxGeometry(1.18, 0.68, 1.12, 2, 0.22);
+    // Crisp low-poly granite cobble box (12 tris vs 300 tris RoundedBox!) with normal/roughness relief
+    const cobbleGeo = new THREE.BoxGeometry(1.18, 0.68, 1.12);
     const small = new THREE.SphereGeometry(1, 8, 6);
     const needle = new THREE.ConeGeometry(1, 1, 7);
     const shine = new THREE.MeshStandardMaterial({

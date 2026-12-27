@@ -24,6 +24,7 @@ import type {
 import { createSnowMaterial, type SnowUniforms } from '../render/SnowMaterial';
 import { AlpineMountainRange } from '../render/AlpineMountains';
 import { applyPBRTexturesToModel, ensureBoxUVs, getLeadedWindowTexture, getPBRTextureSet } from '../render/PBRTextures';
+import { createLightBerryGeometry } from '../render/LightBerryGeometry';
 import { AlpineResortProps } from './AlpineProps';
 import { SlopeGrinchAmbush, type SlopeAmbushEvent } from '../gameplay/SnowballFight';
 import type { MovingObstacle } from '../gameplay/RideMoments';
@@ -102,6 +103,15 @@ interface JumpFlagAnim {
 interface TreeSpeciesGroup {
   meshes: THREE.InstancedMesh[];
   localMatrices: THREE.Matrix4[];
+}
+
+interface TreeChunkLod {
+  minZ: number;
+  maxZ: number;
+  highMeshes: THREE.InstancedMesh[];
+  shadowMeshes: THREE.InstancedMesh[];
+  lodMeshes: THREE.InstancedMesh[];
+  lastState: number;
 }
 
 interface TreeInstanceRecord {
@@ -505,12 +515,34 @@ export class SlopeWorld {
   private static readonly sharedLoader = createGltfLoader();
   private static readonly glbSceneCache = new Map<string, Promise<THREE.Group | null>>();
 
+  private static preloadStarted = false;
+
   public static preloadAssets(): void {
-    void SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=9', 'tree');
-    void SlopeWorld.loadCachedGltf('./assets/props.glb?v=7', 'props');
-    void SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=4');
-    void SlopeWorld.loadCachedGltf('./assets/penguins.glb?v=3');
-    void SlopeWorld.loadCachedGltf('./assets/alpine_chalets.glb?v=3', 'chalets');
+    if (SlopeWorld.preloadStarted) return;
+    SlopeWorld.preloadStarted = true;
+    const queue: Array<[string, ('tree' | 'props' | 'town' | 'chalets')?]> = [
+      ['./assets/spruce.glb?v=9', 'tree'],
+      ['./assets/props.glb?v=7', 'props'],
+      ['./assets/wildlife.glb?v=4'],
+      ['./assets/penguins.glb?v=3'],
+      ['./assets/alpine_chalets.glb?v=3', 'chalets'],
+    ];
+    let idx = 0;
+    const scheduleNext = () => {
+      if (idx >= queue.length) return;
+      const run = () => {
+        const entry = queue[idx++];
+        if (!entry) return;
+        void SlopeWorld.loadCachedGltf(entry[0], entry[1]).finally(scheduleNext);
+      };
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number })
+          .requestIdleCallback(run, { timeout: 600 });
+      } else {
+        globalThis.setTimeout(run, 160);
+      }
+    };
+    scheduleNext();
   }
 
   private static loadCachedGltf(
@@ -542,6 +574,8 @@ export class SlopeWorld {
 
   // Physical 3D tree impact wobble state (zero idle per-frame cost)
   private readonly treeSpeciesGroups: TreeSpeciesGroup[] = [];
+  private readonly treeChunkLods: TreeChunkLod[] = [];
+  private lastTreeFocusZ = 0;
   private readonly treeRecords: TreeInstanceRecord[] = [];
   private readonly activeTreeShakes: ActiveTreeShake[] = [];
   private readonly shakeDummy = new THREE.Object3D();
@@ -2902,6 +2936,8 @@ export class SlopeWorld {
     spruceRoot: THREE.Group | null,
   ): void {
     this.treeSpeciesGroups.length = 0;
+    this.treeChunkLods.length = 0;
+    this.lastTreeFocusZ = 0;
     this.treeRecords.length = 0;
     this.activeTreeShakes.length = 0;
 
@@ -2947,15 +2983,17 @@ export class SlopeWorld {
 
         const invRoot = new THREE.Matrix4();
         const combinedMat = new THREE.Matrix4();
+        const CHUNK_Z = 160;
+        const chunkMap = new Map<
+          number,
+          {
+            highMeshes: THREE.InstancedMesh[];
+            shadowMeshes: THREE.InstancedMesh[];
+            trees: typeof transforms;
+          }
+        >();
 
         speciesRoots.forEach((speciesNode, sIdx) => {
-          const groupMeshes: THREE.InstancedMesh[] = [];
-          const groupLocalMatrices: THREE.Matrix4[] = [];
-          this.treeSpeciesGroups.push({
-            meshes: groupMeshes,
-            localMatrices: groupLocalMatrices,
-          });
-
           const list = buckets[sIdx];
           if (list.length === 0) return;
 
@@ -2965,70 +3003,194 @@ export class SlopeWorld {
             if (o instanceof THREE.Mesh) subMeshes.push(o);
           });
 
-          for (const src of subMeshes) {
-            const geo = this.trackGeo(src.geometry.clone());
+          // Share one geometry & material per species sub-mesh across spatial Z-chunks!
+          const preparedParts = subMeshes.map((src) => {
+            const triCount = src.geometry.index
+              ? src.geometry.index.count / 3
+              : (src.geometry.attributes.position?.count ?? 0) / 3;
+            const isBerryPart = /berr(y|ies)/i.test(src.name);
+            const isSnowPart = src.name.toLowerCase().includes('snow') || src.name.toLowerCase().includes('frost');
+            const isBirchBark = src.name.toLowerCase().includes('birch');
+            const isFrondPart = /frond/i.test(src.name);
+            const geo = this.trackGeo(
+              isBerryPart || triCount > 15000
+                ? createLightBerryGeometry(src.geometry)
+                : src.geometry.clone(),
+            );
             const mat = Array.isArray(src.material)
               ? src.material.map((m) => this.trackMat(m.clone()))
               : this.trackMat(src.material.clone());
-
-            const isSnowPart = src.name.toLowerCase().includes('snow') || src.name.toLowerCase().includes('frost');
-            const isBerryPart = src.name.toLowerCase().includes('berry');
-            const isBirchBark = src.name.toLowerCase().includes('birch');
-            const isFrondPart = /frond/i.test(src.name);
-
-            const inst = new THREE.InstancedMesh(geo, mat, list.length);
-            inst.castShadow = !isSnowPart && !isBerryPart && !isFrondPart;
-            inst.receiveShadow = true;
             const localMat = new THREE.Matrix4().multiplyMatrices(invRoot, src.matrixWorld);
-            groupMeshes.push(inst);
-            groupLocalMatrices.push(localMat);
+            return { geo, mat, localMat, isBerryPart, isSnowPart, isBirchBark, isFrondPart };
+          });
 
-            for (let i = 0; i < list.length; i++) {
-              const t = list[i];
+          // Partition trees into 160 m Z-chunks for tight distance culling, shadow gating & far LOD
+          const chunkBuckets = new Map<number, typeof list>();
+          for (const tree of list) {
+            const chunkKey = Math.floor(Math.max(0, tree.z) / CHUNK_Z);
+            let bucket = chunkBuckets.get(chunkKey);
+            if (!bucket) {
+              bucket = [];
+              chunkBuckets.set(chunkKey, bucket);
+            }
+            bucket.push(tree);
+          }
+
+          for (const [chunkKey, chunkList] of chunkBuckets.entries()) {
+            const chunkGroupIdx = this.treeSpeciesGroups.length;
+            const groupMeshes: THREE.InstancedMesh[] = [];
+            const groupLocalMatrices: THREE.Matrix4[] = [];
+            this.treeSpeciesGroups.push({
+              meshes: groupMeshes,
+              localMatrices: groupLocalMatrices,
+            });
+
+            let chunkEntry = chunkMap.get(chunkKey);
+            if (!chunkEntry) {
+              chunkEntry = { highMeshes: [], shadowMeshes: [], trees: [] };
+              chunkMap.set(chunkKey, chunkEntry);
+            }
+            chunkEntry.trees.push(...chunkList);
+
+            for (const part of preparedParts) {
+              const inst = new THREE.InstancedMesh(part.geo, part.mat, chunkList.length);
+              const wantsShadow = !part.isSnowPart && !part.isBerryPart && !part.isFrondPart;
+              inst.castShadow = wantsShadow;
+              inst.receiveShadow = true;
+              groupMeshes.push(inst);
+              groupLocalMatrices.push(part.localMat);
+              chunkEntry.highMeshes.push(inst);
+              if (wantsShadow) chunkEntry.shadowMeshes.push(inst);
+
+              for (let i = 0; i < chunkList.length; i++) {
+                const t = chunkList[i];
+                dummy.position.set(t.x, t.y, t.z);
+                dummy.rotation.set(t.tiltX, t.rotY, t.tiltZ);
+                dummy.scale.set(t.scaleXZ, t.scaleY, t.scaleXZ);
+                dummy.updateMatrix();
+                combinedMat.multiplyMatrices(dummy.matrix, part.localMat);
+                inst.setMatrixAt(i, combinedMat);
+
+                if (part.isSnowPart) {
+                  tmpColor.setRGB(0.96 + (t.tint - 0.86) * 0.15, 0.98, 1.0);
+                } else if (part.isBerryPart || part.isBirchBark) {
+                  tmpColor.setRGB(1, 1, 1);
+                } else {
+                  const warmShift = ((i * 37) % 10) * 0.012 - 0.05;
+                  tmpColor.setRGB(
+                    THREE.MathUtils.clamp(t.tint + warmShift, 0.78, 1.12),
+                    THREE.MathUtils.clamp(t.tint, 0.80, 1.12),
+                    THREE.MathUtils.clamp(t.tint - warmShift * 0.8, 0.78, 1.12),
+                  );
+                }
+                inst.setColorAt(i, tmpColor);
+              }
+              inst.instanceMatrix.needsUpdate = true;
+              if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+              inst.computeBoundingSphere();
+              inst.frustumCulled = true;
+              this.group.add(inst);
+            }
+
+            for (let i = 0; i < chunkList.length; i++) {
+              const t = chunkList[i];
+              this.treeRecords.push({
+                x: t.x,
+                y: t.y,
+                z: t.z,
+                scaleXZ: t.scaleXZ,
+                scaleY: t.scaleY,
+                rotY: t.rotY,
+                tiltX: t.tiltX,
+                tiltZ: t.tiltZ,
+                speciesIdx: chunkGroupIdx,
+                instanceIdx: i,
+              });
+            }
+          }
+        });
+
+        // Build shared lightweight silhouette LOD meshes for mid-far chunks (160–1250 m)
+        if (chunkMap.size > 0) {
+          const t1 = new THREE.ConeGeometry(1.72, 2.75, 5);
+          t1.translate(0, 2.25, 0);
+          const t2 = new THREE.ConeGeometry(1.26, 2.35, 5);
+          t2.translate(0, 3.75, 0);
+          const t3 = new THREE.ConeGeometry(0.82, 1.85, 5);
+          t3.translate(0, 5.0, 0);
+          const lodCanopyGeo = this.trackGeo(mergeGeometries([t1, t2, t3], false)!);
+          t1.dispose();
+          t2.dispose();
+          t3.dispose();
+
+          const lodSnowGeo = this.trackGeo(new THREE.ConeGeometry(0.84, 1.18, 5));
+          lodSnowGeo.translate(0, 5.45, 0);
+
+          const lodCanopyMat = this.trackMat(
+            new THREE.MeshStandardMaterial({ color: 0x1d4631, roughness: 0.9 }),
+          );
+          const lodSnowMat = this.trackMat(
+            new THREE.MeshStandardMaterial({ color: 0xeef5ff, roughness: 0.78 }),
+          );
+
+          for (const [chunkKey, entry] of chunkMap.entries()) {
+            const lodCanopyInst = new THREE.InstancedMesh(
+              lodCanopyGeo,
+              lodCanopyMat,
+              entry.trees.length,
+            );
+            const lodSnowInst = new THREE.InstancedMesh(
+              lodSnowGeo,
+              lodSnowMat,
+              entry.trees.length,
+            );
+            lodCanopyInst.castShadow = false;
+            lodCanopyInst.receiveShadow = false;
+            lodSnowInst.castShadow = false;
+            lodSnowInst.receiveShadow = false;
+            lodCanopyInst.visible = false;
+            lodSnowInst.visible = false;
+
+            for (let i = 0; i < entry.trees.length; i++) {
+              const t = entry.trees[i];
               dummy.position.set(t.x, t.y, t.z);
               dummy.rotation.set(t.tiltX, t.rotY, t.tiltZ);
               dummy.scale.set(t.scaleXZ, t.scaleY, t.scaleXZ);
               dummy.updateMatrix();
-              combinedMat.multiplyMatrices(dummy.matrix, localMat);
-              inst.setMatrixAt(i, combinedMat);
-
-              // Subtle per-tree organic tint (keep snow, white birch bark & red rowan berries crisp!)
-              if (isSnowPart) {
-                tmpColor.setRGB(0.96 + (t.tint - 0.86) * 0.15, 0.98, 1.0);
-              } else if (isBerryPart || isBirchBark) {
-                tmpColor.setRGB(1, 1, 1);
-              } else {
-                const warmShift = ((i * 37) % 10) * 0.012 - 0.05;
-                tmpColor.setRGB(
-                  THREE.MathUtils.clamp(t.tint + warmShift, 0.78, 1.12),
-                  THREE.MathUtils.clamp(t.tint, 0.80, 1.12),
-                  THREE.MathUtils.clamp(t.tint - warmShift * 0.8, 0.78, 1.12),
-                );
-              }
-              inst.setColorAt(i, tmpColor);
+              lodCanopyInst.setMatrixAt(i, dummy.matrix);
+              lodSnowInst.setMatrixAt(i, dummy.matrix);
+              tmpColor.setRGB(
+                THREE.MathUtils.clamp(t.tint, 0.78, 1.12),
+                THREE.MathUtils.clamp(t.tint, 0.80, 1.12),
+                THREE.MathUtils.clamp(t.tint, 0.78, 1.12),
+              );
+              lodCanopyInst.setColorAt(i, tmpColor);
+              tmpColor.setRGB(0.95 + (t.tint - 0.86) * 0.12, 0.97, 1.0);
+              lodSnowInst.setColorAt(i, tmpColor);
             }
-            inst.frustumCulled = false;
-            inst.instanceMatrix.needsUpdate = true;
-            if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-            this.group.add(inst);
-          }
+            lodCanopyInst.instanceMatrix.needsUpdate = true;
+            if (lodCanopyInst.instanceColor) lodCanopyInst.instanceColor.needsUpdate = true;
+            lodCanopyInst.computeBoundingSphere();
+            lodCanopyInst.frustumCulled = true;
 
-          for (let i = 0; i < list.length; i++) {
-            const t = list[i];
-            this.treeRecords.push({
-              x: t.x,
-              y: t.y,
-              z: t.z,
-              scaleXZ: t.scaleXZ,
-              scaleY: t.scaleY,
-              rotY: t.rotY,
-              tiltX: t.tiltX,
-              tiltZ: t.tiltZ,
-              speciesIdx: sIdx,
-              instanceIdx: i,
+            lodSnowInst.instanceMatrix.needsUpdate = true;
+            if (lodSnowInst.instanceColor) lodSnowInst.instanceColor.needsUpdate = true;
+            lodSnowInst.computeBoundingSphere();
+            lodSnowInst.frustumCulled = true;
+
+            this.group.add(lodCanopyInst, lodSnowInst);
+            this.treeChunkLods.push({
+              minZ: chunkKey * CHUNK_Z,
+              maxZ: (chunkKey + 1) * CHUNK_Z,
+              highMeshes: entry.highMeshes,
+              shadowMeshes: entry.shadowMeshes,
+              lodMeshes: [lodCanopyInst, lodSnowInst],
+              lastState: -1,
             });
           }
-        });
+
+          this.updateTreeChunkLods(0);
+        }
         return;
       }
     }
@@ -3330,10 +3492,7 @@ export class SlopeWorld {
     this.group.add(arch);
   }
 
-  private buildGifts(propsRoot: THREE.Group | null): void {
-    const glbRed = propsRoot?.getObjectByName('Gift_Red') ?? null;
-    const glbGold = propsRoot?.getObjectByName('Gift_Gold') ?? null;
-
+  private buildGifts(_propsRoot: THREE.Group | null): void {
     const ringGeo = this.trackGeo(new THREE.TorusGeometry(0.72, 0.045, 8, 24));
     ringGeo.rotateX(Math.PI / 2);
 
@@ -3357,6 +3516,7 @@ export class SlopeWorld {
     const boxGeo = this.trackGeo(new THREE.BoxGeometry(0.78, 0.78, 0.78));
     const ribbonGeoA = this.trackGeo(new THREE.BoxGeometry(0.82, 0.82, 0.16));
     const ribbonGeoB = this.trackGeo(new THREE.BoxGeometry(0.16, 0.82, 0.82));
+    const bowGeo = this.trackGeo(new THREE.TorusGeometry(0.15, 0.04, 6, 12));
 
     const redBoxMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xd62828, roughness: 0.35, metalness: 0.1 }));
     const goldBoxMat = this.trackMat(
@@ -3377,6 +3537,7 @@ export class SlopeWorld {
       }),
     );
 
+    // Lightweight crisp procedural gift boxes (eliminates ~980k tris & ~360 draw calls from 24k-tri GLB gift clones!)
     for (let i = 0; i < this.gifts.length; i++) {
       const g = this.gifts[i];
       const root = new THREE.Group();
@@ -3384,22 +3545,15 @@ export class SlopeWorld {
       root.position.set(g.x, g.y + 0.85, g.z);
       root.visible = !g.collected;
 
-      const template = g.golden ? glbGold : glbRed;
-      if (template) {
-        const meshClone = template.clone(true);
-        meshClone.traverse((o) => {
-          if (o instanceof THREE.Mesh) {
-            o.castShadow = true;
-          }
-        });
-        root.add(meshClone);
-      } else {
-        const box = new THREE.Mesh(boxGeo, g.golden ? goldBoxMat : redBoxMat);
-        box.castShadow = true;
-        root.add(box);
-        root.add(new THREE.Mesh(ribbonGeoA, ribbonMat));
-        root.add(new THREE.Mesh(ribbonGeoB, ribbonMat));
-      }
+      const box = new THREE.Mesh(boxGeo, g.golden ? goldBoxMat : redBoxMat);
+      box.castShadow = false;
+      const bowL = new THREE.Mesh(bowGeo, ribbonMat);
+      bowL.position.set(-0.11, 0.46, 0);
+      bowL.rotation.set(0.25, 0, 0.55);
+      const bowR = new THREE.Mesh(bowGeo, ribbonMat);
+      bowR.position.set(0.11, 0.46, 0);
+      bowR.rotation.set(0.25, 0, -0.55);
+      root.add(box, new THREE.Mesh(ribbonGeoA, ribbonMat), new THREE.Mesh(ribbonGeoB, ribbonMat), bowL, bowR);
 
       const ring = new THREE.Mesh(ringGeo, g.golden ? goldRingMat : redRingMat);
       ring.position.y = -0.35;
@@ -4551,6 +4705,7 @@ export class SlopeWorld {
       this.delivery.visible = !riderPos || riderPos.z > this.track.length - 180;
       this.delivery.update(dt);
     }
+    this.updateTreeChunkLods(riderPos ? riderPos.z : this.lastTreeFocusZ);
     if (this.mountainRange && weather && sunDir) {
       this.mountainRange.update(weather, sunDir);
     }
@@ -4775,18 +4930,62 @@ export class SlopeWorld {
 
   public setFastTerrain(enabled: boolean): void {
     this.fastTerrain = enabled;
+    this.updateTreeChunkLods(this.lastTreeFocusZ);
   }
 
-  /** Temporarily unhide distance-culled town & reflection meshes for one-shot GPU shader compilation. */
+  public updateTreeChunkLods(focusZ: number): void {
+    this.lastTreeFocusZ = focusZ;
+    const nearDist = this.fastTerrain ? 220 : 320;
+    const shadowDist = this.fastTerrain ? 110 : 160;
+    const farDist = this.fastTerrain ? 820 : 1250;
+    for (let i = 0; i < this.treeChunkLods.length; i++) {
+      const chunk = this.treeChunkLods[i]!;
+      let state: number;
+      if (chunk.maxZ < focusZ - 55 || chunk.minZ > focusZ + farDist) {
+        state = 0;
+      } else if (chunk.minZ <= focusZ + shadowDist) {
+        state = 3;
+      } else if (chunk.minZ <= focusZ + nearDist) {
+        state = 2;
+      } else {
+        state = 1;
+      }
+      if (state === chunk.lastState) continue;
+      chunk.lastState = state;
+      const showHigh = state >= 2;
+      const showLod = state === 1;
+      const showShadow = state === 3;
+      for (let j = 0; j < chunk.highMeshes.length; j++) {
+        chunk.highMeshes[j]!.visible = showHigh;
+      }
+      for (let j = 0; j < chunk.shadowMeshes.length; j++) {
+        chunk.shadowMeshes[j]!.castShadow = showShadow;
+      }
+      for (let j = 0; j < chunk.lodMeshes.length; j++) {
+        chunk.lodMeshes[j]!.visible = showLod;
+      }
+    }
+  }
+
+  /** Temporarily unhide distance-culled town, forest LOD & reflection meshes for one-shot GPU shader compilation. */
   public prepareForCompile(): () => void {
     const restoreIce = this.iceReflections?.prepareForCompile();
     const restoreTown = this.town?.prepareForCompile?.();
     const prevPenguins = this.penguinSquad?.group.visible ?? false;
     if (this.penguinSquad) this.penguinSquad.group.visible = true;
+    const firstChunk = this.treeChunkLods[0];
+    if (firstChunk) {
+      for (const m of firstChunk.highMeshes) m.visible = true;
+      for (const m of firstChunk.lodMeshes) m.visible = true;
+    }
     return () => {
       restoreIce?.();
       restoreTown?.();
       if (this.penguinSquad) this.penguinSquad.group.visible = prevPenguins;
+      if (firstChunk) {
+        firstChunk.lastState = -1;
+        this.updateTreeChunkLods(this.lastTreeFocusZ);
+      }
     };
   }
 
@@ -4847,6 +5046,7 @@ export class SlopeWorld {
     this.starVisuals.clear();
     this.powerUpVisuals.clear();
     this.treeSpeciesGroups.length = 0;
+    this.treeChunkLods.length = 0;
     this.treeRecords.length = 0;
     this.activeTreeShakes.length = 0;
     this.featureRecords.clear();

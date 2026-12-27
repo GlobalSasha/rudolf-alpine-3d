@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export interface BoxCollider2D {
   minX: number;
@@ -1121,6 +1122,183 @@ export function buildChaletFestiveDecor(
     bulbBar.rotation.z = Math.PI * 0.5;
     bulbBar.position.set(0, outerH * 0.5 + 0.072, 0.20);
     frameGrp.add(arm, shade, bulbBar);
+  }
+
+  // =========================================================================
+  // 4. BATCH STATIC DECOR MESHES (~670 meshes -> ~20 draw calls)
+  // =========================================================================
+  {
+    root.updateMatrixWorld(true);
+
+    const skipMeshes = new Set<THREE.Mesh>();
+    for (const cf of candleFlameMeshes) skipMeshes.add(cf.mesh);
+    redStarGroup.traverse((o) => {
+      if (o instanceof THREE.Mesh) skipMeshes.add(o);
+    });
+
+    type BucketKey = 'matte' | 'glossy' | 'metallic' | 'foliage_ds';
+    interface BatchEntry {
+      geos: THREE.BufferGeometry[];
+      castShadow: boolean;
+      receiveShadow: boolean;
+    }
+    const exactBatches = new Map<THREE.MeshStandardMaterial, BatchEntry>();
+    const bucketBatches = new Map<BucketKey, BatchEntry>();
+    const toRemove: THREE.Mesh[] = [];
+    const ledBulbSet = new Set<THREE.MeshStandardMaterial>(ledDeerBulbMats);
+
+    const bakeGeometry = (mesh: THREE.Mesh, withVertexColor: boolean): THREE.BufferGeometry => {
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+      g.applyMatrix4(mesh.matrixWorld);
+      if (!g.attributes.normal) g.computeVertexNormals();
+      for (const key of Object.keys(g.attributes)) {
+        if (key !== 'position' && key !== 'normal') {
+          g.deleteAttribute(key);
+        }
+      }
+      if (withVertexColor) {
+        const count = g.attributes.position.count;
+        const colors = new Float32Array(count * 3);
+        const r = mat.color.r;
+        const gr = mat.color.g;
+        const b = mat.color.b;
+        for (let i = 0; i < count; i++) {
+          const i3 = i * 3;
+          colors[i3] = r;
+          colors[i3 + 1] = gr;
+          colors[i3 + 2] = b;
+        }
+        g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      }
+      return g;
+    };
+
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (skipMeshes.has(obj)) return;
+      if (Array.isArray(obj.material)) return;
+      if (!(obj.material instanceof THREE.MeshStandardMaterial)) return;
+      const mat = obj.material;
+      if (mat.map !== null) return;
+
+      const isEmissive =
+        mat.emissiveIntensity > 0 && mat.emissive.r + mat.emissive.g + mat.emissive.b > 0.01;
+      const useExact = mat.transparent || isEmissive || ledBulbSet.has(mat);
+
+      if (useExact) {
+        let entry = exactBatches.get(mat);
+        if (!entry) {
+          entry = { geos: [], castShadow: false, receiveShadow: false };
+          exactBatches.set(mat, entry);
+        }
+        entry.geos.push(bakeGeometry(obj, false));
+        if (obj.castShadow) entry.castShadow = true;
+        if (obj.receiveShadow) entry.receiveShadow = true;
+      } else {
+        const key: BucketKey =
+          mat.side === THREE.DoubleSide
+            ? 'foliage_ds'
+            : mat.metalness >= 0.35
+              ? 'metallic'
+              : mat.roughness < 0.42
+                ? 'glossy'
+                : 'matte';
+        let entry = bucketBatches.get(key);
+        if (!entry) {
+          entry = { geos: [], castShadow: false, receiveShadow: false };
+          bucketBatches.set(key, entry);
+        }
+        entry.geos.push(bakeGeometry(obj, true));
+        if (obj.castShadow) entry.castShadow = true;
+        if (obj.receiveShadow) entry.receiveShadow = true;
+      }
+      toRemove.push(obj);
+    });
+
+    for (const m of toRemove) {
+      m.parent?.remove(m);
+    }
+
+    const bucketMatFor = (key: BucketKey): THREE.MeshStandardMaterial => {
+      switch (key) {
+        case 'foliage_ds':
+          return trackMat(
+            new THREE.MeshStandardMaterial({
+              roughness: 0.4,
+              metalness: 0.0,
+              side: THREE.DoubleSide,
+              vertexColors: true,
+            }),
+          );
+        case 'metallic':
+          return trackMat(
+            new THREE.MeshStandardMaterial({
+              roughness: 0.26,
+              metalness: 0.68,
+              vertexColors: true,
+            }),
+          );
+        case 'glossy':
+          return trackMat(
+            new THREE.MeshStandardMaterial({
+              roughness: 0.24,
+              metalness: 0.08,
+              vertexColors: true,
+            }),
+          );
+        case 'matte':
+          return trackMat(
+            new THREE.MeshStandardMaterial({
+              roughness: 0.72,
+              metalness: 0.04,
+              vertexColors: true,
+            }),
+          );
+      }
+    };
+
+    let exactIdx = 0;
+    for (const [mat, entry] of exactBatches) {
+      const merged = mergeGeometries(entry.geos, false);
+      for (const g of entry.geos) g.dispose();
+      if (!merged) continue;
+      trackGeo(merged);
+      const batchMesh = new THREE.Mesh(merged, mat);
+      batchMesh.name = `DecorBatch_exact_${exactIdx++}`;
+      batchMesh.castShadow = entry.castShadow;
+      batchMesh.receiveShadow = entry.receiveShadow;
+      root.add(batchMesh);
+    }
+
+    for (const [key, entry] of bucketBatches) {
+      const merged = mergeGeometries(entry.geos, false);
+      for (const g of entry.geos) g.dispose();
+      if (!merged) continue;
+      trackGeo(merged);
+      const batchMesh = new THREE.Mesh(merged, bucketMatFor(key));
+      batchMesh.name = `DecorBatch_${key}`;
+      batchMesh.castShadow = entry.castShadow;
+      batchMesh.receiveShadow = entry.receiveShadow;
+      root.add(batchMesh);
+    }
+
+    const usedGeos = new Set<THREE.BufferGeometry>();
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
+        usedGeos.add(obj.geometry);
+      }
+    });
+    const liveGeos: THREE.BufferGeometry[] = [];
+    for (const g of disposableGeos) {
+      if (usedGeos.has(g)) {
+        liveGeos.push(g);
+      } else {
+        g.dispose();
+      }
+    }
+    disposableGeos.length = 0;
+    disposableGeos.push(...liveGeos);
   }
 
   return {

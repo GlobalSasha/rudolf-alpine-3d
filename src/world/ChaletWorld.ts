@@ -9,6 +9,7 @@ import { createSnowMaterial, type SnowUniforms } from '../render/SnowMaterial';
 import { LightPools, radialTexture, type LightPool } from '../render/LightPools';
 import { AlpineMountainRange } from '../render/AlpineMountains';
 import { applyPBRTexturesToModel, ensureModelUVs, getPBRTextureSet } from '../render/PBRTextures';
+import { createLightBerryGeometry } from '../render/LightBerryGeometry';
 import { buildChaletFestiveDecor, type ChaletFestiveHandles } from './ChaletFestiveDecor';
 import { FriendlyGrinchRig } from './FriendlyGrinch';
 import { RUDOLF_SNOWBALL_PILE_POS, YardSnowballFight, type YardSnowballEvent } from '../gameplay/SnowballFight';
@@ -2077,11 +2078,41 @@ export class ChaletWorld {
     wildlifeScene: THREE.Group | null = null,
     chaletsScene: THREE.Group | null = null,
   ): void {
-    this.village = new HobbitonVillage({ spruceScene, wildlifeScene, chaletsScene });
+    this.village = new HobbitonVillage({
+      spruceScene,
+      wildlifeScene,
+      chaletsScene,
+      mobileLite: this.mobileLiteLights,
+    });
     this.group.add(this.village.group);
     this.yardBoxColliders.push(...this.village.boxColliders);
     this.yardCircleColliders.push(...this.village.circleColliders);
     this.interactables.push(...this.village.interactables);
+  }
+
+  public setZoneVisibility(inChalet: boolean, playerPos?: Vec3): void {
+    if (this.village) {
+      this.village.group.visible = !inChalet;
+    }
+    if (this.festiveDecor) {
+      // Keep indoor banquet visible inside the chalet or when peering through front windows; hide once in village!
+      this.festiveDecor.group.visible =
+        inChalet || !playerPos || (playerPos.z > -13.0 && Math.abs(playerPos.x) < 9.5);
+    }
+  }
+
+  public prepareForCompile(): () => void {
+    const prevVillageVis = this.village?.group.visible ?? true;
+    const prevDecorVis = this.festiveDecor?.group.visible ?? true;
+    if (this.village) {
+      this.village.group.visible = true;
+      this.village.setAllInteriorsVisible(true);
+    }
+    if (this.festiveDecor) this.festiveDecor.group.visible = true;
+    return () => {
+      if (this.village) this.village.group.visible = prevVillageVis;
+      if (this.festiveDecor) this.festiveDecor.group.visible = prevDecorVis;
+    };
   }
 
   public getVillageZoneInfo(pos: Vec3): VillageZoneInfo {
@@ -2315,6 +2346,7 @@ export class ChaletWorld {
   ): void {
     const backdrop = new THREE.Group();
     backdrop.name = 'ScenicValleyBackdrop';
+    backdrop.userData.__excludeAO = true;
 
     // Rolling snowy valley descending away from the chalet panoramic window (Z > +6.5)
     const valGeo = this.trackGeo(new THREE.PlaneGeometry(360, 320, 64, 56));
@@ -2354,7 +2386,7 @@ export class ChaletWorld {
       const scale = 1.1 + (i % 4) * 0.35;
       valleyTrees.push([tx, tz, scale]);
     }
-    backdrop.add(this.buildSpruceCluster(valleyTrees, spruceScene, -3.5));
+    backdrop.add(this.buildSpruceCluster(valleyTrees, spruceScene, -3.5, false));
 
     // Continuous procedural Alpine cathedral mountain amphitheater visible through the panoramic window
     this.backdropMountains = new AlpineMountainRange({
@@ -2417,6 +2449,7 @@ export class ChaletWorld {
     placements: Array<[number, number, number]>,
     spruceScene: THREE.Group | null,
     baseY: number,
+    castShadows = true,
   ): THREE.Group {
     const cluster = new THREE.Group();
 
@@ -2444,6 +2477,7 @@ export class ChaletWorld {
         speciesNodes.push(spruceScene);
       }
 
+      const berryGeoCache = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
       placements.forEach(([x, z, scale], idx) => {
         const source = speciesNodes[idx % speciesNodes.length];
         const clone = source.clone(true);
@@ -2462,7 +2496,19 @@ export class ChaletWorld {
               ? o.material.map((m) => m.name).join(' ')
               : o.material?.name ?? '';
             const isFrond = /frond/i.test(o.name) || /frond/i.test(matName);
-            o.castShadow = !isFrond;
+            const isBerry = /berr(y|ies)/i.test(o.name) || /berr(y|ies)/i.test(matName);
+            const triCount = o.geometry.index
+              ? o.geometry.index.count / 3
+              : (o.geometry.attributes.position?.count ?? 0) / 3;
+            if (isBerry || triCount > 10000) {
+              let lite = berryGeoCache.get(o.geometry);
+              if (!lite) {
+                lite = this.trackGeo(createLightBerryGeometry(o.geometry));
+                berryGeoCache.set(o.geometry, lite);
+              }
+              o.geometry = lite;
+            }
+            o.castShadow = castShadows && !isFrond && !isBerry;
             o.receiveShadow = true;
           }
         });

@@ -148,6 +148,10 @@ export class Game {
   private slowFrameAccum = 0;
   private slowFrameCount = 0;
   private readonly focusPosTmp = new THREE.Vector3();
+  private readonly camForwardTmp = new THREE.Vector3();
+  private readonly camRightTmp = new THREE.Vector3();
+  private readonly moveDirTmp = new THREE.Vector3();
+  private readonly handOriginTmp = new THREE.Vector3();
   private fastTerrainEnabled = false;
   private godRaysEnabled = false;
   private iceReflectionsEnabled = false;
@@ -515,7 +519,7 @@ export class Game {
     ]);
     // Silently warm slope GLB models in background on desktop only; mobile loads on demand to stay cool and lean
     if (!this.isIOS && !this.isTouch) {
-      window.setTimeout(() => SlopeWorld.preloadAssets(), 400);
+      window.setTimeout(() => SlopeWorld.preloadAssets(), 1500);
     }
     this.postFX.invalidateSceneCache();
 
@@ -529,6 +533,14 @@ export class Game {
       { x: 0.0, y: 2.1, z: 5.5 },
       58,
     );
+
+    // Pre-compile chalet, yard, and village shaders up front to avoid first-doorway hitches
+    const restoreCompile = this.chaletWorld.prepareForCompile();
+    try {
+      this.renderer.compile(this.scene, this.camera);
+    } finally {
+      restoreCompile();
+    }
 
     // Optional URL query params for direct scene preview / automated QA
     const params = new URLSearchParams(window.location.search);
@@ -1296,21 +1308,21 @@ export class Game {
       } else {
         // Move relative to camera horizontal direction
         if (hasMove) {
-          const camForward = new THREE.Vector3();
-          this.camera.getWorldDirection(camForward);
-          camForward.y = 0;
-          if (camForward.lengthSq() < 1e-4) camForward.set(0, 0, 1);
-          camForward.normalize();
+          this.camera.getWorldDirection(this.camForwardTmp);
+          this.camForwardTmp.y = 0;
+          if (this.camForwardTmp.lengthSq() < 1e-4) this.camForwardTmp.set(0, 0, 1);
+          this.camForwardTmp.normalize();
 
-          const camRight = new THREE.Vector3(-camForward.z, 0, camForward.x);
-          const moveDir = new THREE.Vector3()
-            .addScaledVector(camForward, walk.z)
-            .addScaledVector(camRight, walk.x);
+          this.camRightTmp.set(-this.camForwardTmp.z, 0, this.camForwardTmp.x);
+          this.moveDirTmp
+            .set(0, 0, 0)
+            .addScaledVector(this.camForwardTmp, walk.z)
+            .addScaledVector(this.camRightTmp, walk.x);
 
-          if (moveDir.lengthSq() > 1e-4) {
-            moveDir.normalize();
+          if (this.moveDirTmp.lengthSq() > 1e-4) {
+            this.moveDirTmp.normalize();
             const { x: prevX, z: prevZ } = this.walkPos;
-            this.walkPos.addScaledVector(moveDir, WALK_SPEED * dt);
+            this.walkPos.addScaledVector(this.moveDirTmp, WALK_SPEED * dt);
             const clamped = this.chaletWorld.clampWalkPosition(this.walkPos, inChalet);
             this.walkPos.set(clamped.x, clamped.y, clamped.z);
 
@@ -1319,7 +1331,7 @@ export class Game {
             speed = Math.min(WALK_SPEED, Math.hypot(actualDx, actualDz) / Math.max(dt, 1e-4));
             const targetYaw = speed > 0.25
               ? Math.atan2(actualDx, actualDz)
-              : Math.atan2(moveDir.x, moveDir.z);
+              : Math.atan2(this.moveDirTmp.x, this.moveDirTmp.z);
             let diff = targetYaw - this.walkYaw;
             while (diff > Math.PI) diff -= Math.PI * 2;
             while (diff < -Math.PI) diff += Math.PI * 2;
@@ -1417,11 +1429,12 @@ export class Game {
       weather: this.weather.getState(),
     });
     if (!inChalet && this.rudolf.consumeSnowballRelease()) {
-      const handOrigin = this.rudolf.getThrowHandWorldPosition(new THREE.Vector3());
+      const handOrigin = this.rudolf.getThrowHandWorldPosition(this.handOriginTmp);
       if (this.chaletWorld.throwYardSnowball(handOrigin, this.walkYaw, true)) {
         this.audio.playJump();
       }
     }
+    this.chaletWorld.setZoneVisibility(inChalet, this.walkPos);
     const zone = inChalet ? null : this.chaletWorld.getVillageZoneInfo(this.walkPos);
     if (zone && this.mode === 'YARD' && zone.label !== this.lastVillageLocation) {
       this.lastVillageLocation = zone.label;
