@@ -31,6 +31,7 @@ import type { MovingObstacle } from '../gameplay/RideMoments';
 import { PenguinSkiSquad, type PenguinSquadEvent } from './PenguinSkiSquad';
 import { IceReflectionLayer } from '../render/IceReflection';
 import { LightPools, radialTexture, type LightPool } from '../render/LightPools';
+import { LightBeams, type LightBeamSpec } from '../render/LightBeams';
 
 interface GiftVisual {
   id: string;
@@ -506,6 +507,8 @@ export class SlopeWorld {
   private readonly cloudDummy = new THREE.Object3D();
   private nightTrailGroup: THREE.Group | null = null;
   private nightLightPools: LightPools | null = null;
+  private readonly beamSpecs: LightBeamSpec[] = [];
+  private beams: LightBeams | null = null;
   private nightMotes: THREE.Points | null = null;
   private iceReflectionsEnabled = false;
   private fastTerrain = false;
@@ -593,6 +596,7 @@ export class SlopeWorld {
     gifts: GiftItem[],
     obstacles: ObstacleCollider[],
     snowUniforms?: SnowUniforms,
+    private readonly mobileLite = false,
   ) {
     this.group = new THREE.Group();
     this.group.name = `SlopeWorld_${track.id}`;
@@ -722,7 +726,8 @@ export class SlopeWorld {
 
     // 4. Instanced forest + rocks + slalom gates + mountain/ice tunnels + wildlife spectators + piste markers + jump kickers + living resort props + finish arch
     if (town) {
-      this.town = new MagicTownWorld(this.track, this.surface, townGlb, spruceRoot);
+      this.buildFinishArch(propsRoot);
+      this.town = new MagicTownWorld(this.track, this.surface, townGlb, spruceRoot, this.mobileLite, this.beamSpecs);
       this.group.add(this.town.root);
     } else if (isFreeride) {
       // Pure wild high-mountain powder freeride: zero lifts, zero huts, zero fences, zero piste markers, zero Grumm ambush!
@@ -754,7 +759,11 @@ export class SlopeWorld {
     }
     this.buildArcadeFeatures();
     this.buildRails();
-    this.buildFinishArch(propsRoot);
+    if (!town) {
+      this.buildFinishArch(propsRoot);
+      this.beams = new LightBeams(this.beamSpecs, !this.mobileLite);
+      this.group.add(this.beams);
+    }
 
     // Random roving squad of 3–4 skiing penguins in scarves & hats across every track
     this.penguinSquad = new PenguinSkiSquad(this.surface, this.track, Math.random, undefined, penguinsRoot);
@@ -1314,6 +1323,10 @@ export class SlopeWorld {
           sconce.add(base);
 
           this.group.add(sconce);
+          if (!this.mobileLite) {
+            const source = sconce.localToWorld(glass.position.clone());
+            this.beamSpecs.push({ ...source, height: 3.6, bottomRadius: 1.65, color: 0xffc475 });
+          }
         }
       }
 
@@ -2092,6 +2105,10 @@ export class SlopeWorld {
         dummy.updateMatrix();
         poles.setMatrixAt(i, dummy.matrix);
         globes.setMatrixAt(i, dummy.matrix);
+        if (!this.mobileLite) {
+          const source = new THREE.Vector3(0.76, 3.4, 0).applyMatrix4(dummy.matrix);
+          this.beamSpecs.push({ ...source, height: 3.7, bottomRadius: 1.65, color: 0xffcf80 });
+        }
       });
       poles.instanceMatrix.needsUpdate = true;
       globes.instanceMatrix.needsUpdate = true;
@@ -2807,6 +2824,10 @@ export class SlopeWorld {
         lBulb.scale.setScalar(1.35);
         lBulb.position.set(faceSign * (p.w * 0.5 + 0.55), groundH * 0.72, 0);
         g.add(lArm, lBulb);
+        if (!this.mobileLite) {
+          const source = g.localToWorld(lBulb.position.clone());
+          this.beamSpecs.push({ ...source, height: groundH * 0.72, bottomRadius: 1.6, color: 0xffc475 });
+        }
       }
 
       village.add(g);
@@ -3425,6 +3446,12 @@ export class SlopeWorld {
     const fy = this.surface.sampleSurface(fx, this.track.length).height;
     const fz = this.track.length;
     this.finishArchOrigin.set(fx, fy, fz);
+    if (!this.mobileLite) {
+      const offset = Math.min(22, Math.max(14, finishSample.trackHalfWidth * 1.25)) * 0.32;
+      for (const side of [-1, 1]) {
+        this.beamSpecs.push({ x: fx + side * offset, y: fy + 5.42, z: fz + 0.18, height: 5.6, bottomRadius: 2.4, color: 0xffdd94 });
+      }
+    }
 
     const plaza = this.surface.sampleSurface(0, fz + 14.5);
     this.delivery = new DeliveryPlaza(
@@ -4718,6 +4745,11 @@ export class SlopeWorld {
   ): void {
     const safeDt = Math.min(dt, 0.05);
 
+    const beamMesh = this.town?.beams.mesh ?? this.beams?.mesh;
+    if (beamMesh) beamMesh.count = beamMesh.instanceMatrix.count - (this.finishArch?.visible === false ? 2 : 0);
+    const storm = Math.max(weather?.snowfall ?? 0, 1 - (weather?.sunIntensity ?? 1));
+    this.beams?.update(elapsedTime, this.track.theme === 'night_aurora' ? 0.95 : 0.42 + 0.53 * storm);
+
     if (this.delivery) {
       this.delivery.visible = !riderPos || riderPos.z > this.track.length - 180;
       this.delivery.update(dt);
@@ -5030,6 +5062,7 @@ export class SlopeWorld {
   }
 
   public dispose(): void {
+    this.beams?.dispose();
     this.iceReflections?.dispose();
     this.iceReflections = null;
     this.town?.dispose();

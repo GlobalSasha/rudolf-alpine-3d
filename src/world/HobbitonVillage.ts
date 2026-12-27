@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Vec3 } from '../core/Contracts';
 import type { ChaletBounds } from '../player/CameraController';
 import { ChimneySmoke, LightPools, radialTexture, type LightPool } from '../render/LightPools';
+import { LightBeams, type LightBeamSpec } from '../render/LightBeams';
 import { getLeadedWindowTexture, getPineFrondTexture } from '../render/PBRTextures';
 import { containsXZ, SAVOYARD_FLOOR_Y, SAVOYARD_PORCH, SAVOYARD_STAIRS, villageFloor, VILLAGE_ROOMS } from './VillageLayout';
 import { VillageModel, group, TAU, wood, oak, dark, iron, gold, red, pine, cream, snow, amber, stone, type XYZ } from './VillageModel';
@@ -57,6 +58,8 @@ export class HobbitonVillage {
   private m = new VillageModel();
   private assets: HobbitonVillageAssets;
   private pools: LightPool[] = [];
+  private readonly beamSpecs: LightBeamSpec[] = [];
+  private readonly beams: LightBeams;
   private stacks: THREE.Vector3[] = [];
   private festoonGlowPositions: number[] = [];
   private festoonGlowPhases: number[] = [];
@@ -100,7 +103,8 @@ export class HobbitonVillage {
     this.buildFestoonBokeh();
     this.m.finish();
     this.smoke = new ChimneySmoke(this.stacks);
-    this.group.add(this.smoke, new LightPools(this.pools));
+    this.beams = new LightBeams(this.beamSpecs, !this.assets.mobileLite);
+    this.group.add(this.smoke, new LightPools(this.pools), this.beams);
   }
 
   private buildFestoonBokeh(): void {
@@ -162,6 +166,10 @@ export class HobbitonVillage {
   }
 
   private lantern(g: THREE.Group, x: number, y: number, z: number, size = 1): void {
+    if (!this.assets.mobileLite) {
+      const source = g.localToWorld(v(x, y - 0.22 * size, z));
+      this.beamSpecs.push({ x: source.x, y: source.y, z: source.z, height: 3.2 * size, bottomRadius: 1.35 * size });
+    }
     const m = this.m;
     m.post(g, iron, [x, y + 0.27 * size, z], 0.275 * size, 0.2 * size, 0.27);
     m.post(g, gold, [x, y - 0.23 * size, z], 0.212 * size, 0.09 * size, 1.14);
@@ -1858,6 +1866,7 @@ export class HobbitonVillage {
     this.cocoa = Math.max(0, this.cocoa - step);
     this.boost = Math.max(0, this.boost - step);
     this.smoke.update(t);
+    this.beams.update(t, 0.62);
     this.fireTime.value = t;
     this.twinkleUniforms.uTime.value = t;
     this.sign.rotation.x = 0.108 * Math.sin(t * 1.54);
@@ -1891,6 +1900,7 @@ export class HobbitonVillage {
   }
 
   public dispose(): void {
+    this.beams.dispose();
     this.group.removeFromParent();
     const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>();
     this.group.traverse(obj => {

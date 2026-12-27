@@ -7,6 +7,7 @@ import {
   getPBRTextureSet,
 } from '../render/PBRTextures';
 import { ChimneySmoke, LightPools, type LightPool } from '../render/LightPools';
+import { LightBeams, type LightBeamSpec } from '../render/LightBeams';
 import { sampleLoop } from './LoopPath';
 
 const TAU = Math.PI * 2;
@@ -170,6 +171,8 @@ export class MagicTownWorld {
   private readonly batches: Batch[] = [];
   private readonly poolLocations: LightPool[] = [];
   private readonly lightPools: LightPools;
+  private readonly beamSpecs: LightBeamSpec[] = [];
+  public readonly beams: LightBeams;
   private readonly chimneyOrigins: THREE.Vector3[] = [];
   private readonly smoke: ChimneySmoke;
   private readonly flues = new Map<string, THREE.Vector3>();
@@ -191,6 +194,8 @@ export class MagicTownWorld {
     private readonly surface: SurfaceSampler,
     townGlb: THREE.Group | null = null,
     spruceGlb: THREE.Group | null = null,
+    private readonly mobileLite = false,
+    finishBeams: LightBeamSpec[] = [],
   ) {
     this.root.name = 'Звёздный Альпбург';
     const iz = track.iceZones[0] ?? { zStart: 735, zEnd: 845 };
@@ -302,7 +307,11 @@ export class MagicTownWorld {
     this.compile();
     this.lightPools = new LightPools(this.poolLocations);
     this.smoke = new ChimneySmoke(this.chimneyOrigins);
-    this.root.add(this.lightPools, this.smoke);
+    const count = Math.min(48, this.beamSpecs.length);
+    const specs = Array.from({ length: count }, (_, index) => this.beamSpecs[Math.floor(index * this.beamSpecs.length / count)]);
+    specs.push(...finishBeams);
+    this.beams = new LightBeams(specs, !this.mobileLite);
+    this.root.add(this.lightPools, this.smoke, this.beams);
     this.chimneyOrigins.length = 0;
     this.poolLocations.length = 0;
     this.update(0, { x: 0, y: 0, z: 0 });
@@ -942,6 +951,7 @@ export class MagicTownWorld {
   update(dt: number, rider: Vec3): boolean {
     this.time += dt;
     this.smoke.update(this.time);
+    this.beams.update(this.time, 0.95);
     this.cooldown = Math.max(0, this.cooldown - dt);
     for (const actor of this.actors) {
       if (actor.z < rider.z - 260 || actor.z > rider.z + 640) continue;
@@ -970,6 +980,7 @@ export class MagicTownWorld {
 
   dispose() {
     this.lightPools.dispose();
+    this.beams.dispose();
     this.smoke.dispose();
     this.root.removeFromParent();
     this.root.clear();
@@ -1164,6 +1175,12 @@ export class MagicTownWorld {
 
   private lampAt(p: THREE.Vector3, candyCane = false, faceYaw = 0) {
     this.addSnowPool(p.x, p.z, 3.8);
+    if (!this.mobileLite) {
+      const source = p.clone();
+      source.y += 4.4;
+      if (this.frame) source.applyQuaternion(this.frame.q).add(this.frame.origin);
+      this.beamSpecs.push({ x: source.x, y: source.y, z: source.z, height: 4.6, bottomRadius: 2 });
+    }
     if (!candyCane && this.placeGlb('Street_Lamp', p, faceYaw, 1.05)) return;
     this.box(DARK_STONE, p.x, p.y + 0.45, p.z, 0.62, 1.0, 0.62);
     this.box(candyCane ? RED : SLATE, p.x, p.y + 2.4, p.z, 0.24, 4.6, 0.24);

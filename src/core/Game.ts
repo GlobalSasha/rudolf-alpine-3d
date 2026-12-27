@@ -39,6 +39,7 @@ import { updateHeroRim } from '../render/HeroRim';
 import { SnowTrails } from '../render/SnowTrails';
 import { AlpineSky } from '../render/Sky';
 import { PostFXPipeline } from '../render/PostFX';
+import { ImpactFlashLight } from '../render/ImpactFlashLight';
 import { createTechGym, type TechGymHandle, type TechGymId } from '../debug/TechGyms';
 import {
   detectGpuTier,
@@ -130,6 +131,9 @@ export class Game {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly postFX: PostFXPipeline;
+  private readonly impactFlash: ImpactFlashLight;
+  private readonly mobileLite: boolean;
+  private cleanupLookCheck?: () => void;
   private readonly sky: AlpineSky;
   private readonly weather: WeatherSystem;
   private readonly snowUniforms: SnowUniforms;
@@ -254,6 +258,7 @@ export class Game {
     this.isIOS = isIOSDevice();
     this.isTouch = isTouchDevice();
     const isMobile = this.isIOS || this.isTouch;
+    this.mobileLite = isMobile;
     const initialViewport = getViewportSize();
 
     // Renderer (WebGL2, ACES Filmic, soft shadows; mobile uses default powerPreference & capped DPR/shadows to avoid overheating)
@@ -294,6 +299,7 @@ export class Game {
     });
 
     this.chaletWorld = new ChaletWorld({ mobileLiteLights: isMobile });
+    this.impactFlash = new ImpactFlashLight(this.scene, !this.mobileLite);
     this.scene.add(this.chaletWorld.group);
 
     this.rudolf = new RudolfController();
@@ -709,6 +715,9 @@ export class Game {
     };
 
     // Opt-in tech gyms (?gym=shadows|materials|lighting) — zero impact when absent
+    if (params.get('lookcheck') === '1') {
+      this.installLookCheck();
+    }
     const gymParam = params.get('gym') as TechGymId | null;
     if (gymParam === 'shadows' || gymParam === 'materials' || gymParam === 'lighting') {
       this.uiRoot.style.display = 'none';
@@ -1131,6 +1140,7 @@ export class Game {
         this.activeGifts,
         obstacles,
         this.snowUniforms,
+        this.mobileLite,
       );
       this.activeSlopeWorld.setFastTerrain(this.fastTerrainEnabled);
       this.activeSlopeWorld.setIceReflectionsEnabled(this.iceReflectionsEnabled);
@@ -1298,6 +1308,79 @@ export class Game {
     this.setMode('CHALET');
   }
 
+  private installLookCheck(): void {
+    const visibility = new Map<THREE.Light, boolean>();
+    const shadows = new Map<THREE.Light, boolean>();
+    const normals = new Map<THREE.MeshStandardMaterial, THREE.Texture>();
+    const roughness = new Map<THREE.MeshStandardMaterial, THREE.Texture>();
+    let originalShadows: boolean | undefined;
+
+    const toggleLights = (key: 'visible' | 'castShadow', saved: Map<THREE.Light, boolean>, enabled: boolean) => {
+      if (enabled) {
+        saved.forEach((value, light) => { light[key] = value; });
+        saved.clear();
+        return;
+      }
+      this.scene.traverse(object => {
+        if (!(object instanceof THREE.Light)) return;
+        if (!saved.has(object)) saved.set(object, object[key]);
+        object[key] = false;
+      });
+    };
+    const toggleMaps = (key: 'normalMap' | 'roughnessMap', saved: Map<THREE.MeshStandardMaterial, THREE.Texture>, enabled: boolean) => {
+      if (enabled) {
+        saved.forEach((texture, material) => {
+          material[key] = texture;
+          material.needsUpdate = true;
+        });
+        saved.clear();
+        return;
+      }
+      this.scene.traverse(object => {
+        if (!(object instanceof THREE.Mesh)) return;
+        for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+          if (!(material instanceof THREE.MeshStandardMaterial) || !material[key]) continue;
+          if (!saved.has(material)) saved.set(material, material[key]);
+          material[key] = null;
+          material.needsUpdate = true;
+        }
+      });
+    };
+
+    const hook = {
+      getStats: () => {
+        const stats = this.postFX.getSceneStats();
+        return {
+          mode: this.mode, sceneCalls: stats.calls, sceneTriangles: stats.triangles,
+          programs: this.renderer.info.programs?.length ?? 0,
+          glErr: this.renderer.getContext().getError(),
+        };
+      },
+      setLightsEnabled: (enabled: boolean) => toggleLights('visible', visibility, enabled),
+      setShadowsEnabled: (enabled: boolean) => {
+        const shadowMap = this.renderer.shadowMap;
+        if (enabled && originalShadows === undefined) return;
+        originalShadows ??= shadowMap.enabled;
+        shadowMap.enabled = enabled ? originalShadows : false;
+        if (enabled) originalShadows = undefined;
+        shadowMap.needsUpdate = true;
+        toggleLights('castShadow', shadows, enabled);
+      },
+      setNormalMapsEnabled: (enabled: boolean) => toggleMaps('normalMap', normals, enabled),
+      setRoughnessMapsEnabled: (enabled: boolean) => toggleMaps('roughnessMap', roughness, enabled),
+      renderOnce: () => this.postFX.render(),
+    };
+    const target = window as unknown as Record<string, unknown>;
+    target.__LOOK_CHECK__ = hook;
+    this.cleanupLookCheck = () => {
+      hook.setLightsEnabled(true);
+      hook.setShadowsEnabled(true);
+      hook.setNormalMapsEnabled(true);
+      hook.setRoughnessMapsEnabled(true);
+      if (target.__LOOK_CHECK__ === hook) delete target.__LOOK_CHECK__;
+    };
+  }
+
   private readonly loop = (now: number): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.loop);
@@ -1329,6 +1412,7 @@ export class Game {
     const rawDt = elapsedMs / 1000;
     this.lastFrameTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    this.impactFlash.update(dt);
 
     // Live FPS/thermal watchdog in Auto quality: step down on sustained slowdown in riding, chalet, or village
     const watchThermal =
@@ -1624,6 +1708,7 @@ export class Game {
         this.audio.playGiftPickup(3, true);
         this.ui.showToast(yardSnowballEv.message, 2200);
       } else if (yardSnowballEv.kind === 'grinch_hit_player') {
+        this.impactFlash.trigger({ ...this.walkPos, y: this.walkPos.y + 1 }, 0xffe096, 6.5, 0.10);
         this.audio.playTreeImpact();
         this.ui.showToast(yardSnowballEv.message, 2200);
       }
@@ -1904,6 +1989,8 @@ export class Game {
     if (popped || (this.riderState.mode === 'air' && this.prevRiderMode === 'ground')) this.audio.playJump();
 
     if (this.riderState.boostActive && !this.wasBoosting) {
+      const position = this.riderState.position;
+      this.impactFlash.trigger({ ...position, y: position.y + 0.8 }, 0x6ce5ff, 10, 0.16);
       this.runBoostUses++;
       this.audio.playTurboBoost();
     }
@@ -2023,6 +2110,7 @@ export class Game {
       if (feature.points > 0) this.score.addBonusPoints(feature.points);
       if (feature.text) this.ui.showTrickPopup(feature.text);
       if (feature.kind === 'turbo_gate') {
+        this.impactFlash.trigger({ x: feature.x, y: feature.y + 1, z: feature.z }, 0x6ce5ff, 10, 0.16);
         this.audio.playTurboBoost();
       } else if (feature.kind === 'slalom_gate') {
         this.runSlalomGates++;
@@ -2031,6 +2119,7 @@ export class Game {
       } else if (feature.kind === 'snowman') {
         this.audio.playSnowmanPoof(feature.cleared);
         if (!feature.cleared) {
+          this.impactFlash.trigger({ x: feature.x, y: feature.y + 1, z: feature.z }, 0xe6f4ff, 8.5, 0.12);
           const energy = computeImpactEnergy(feature.speed, 'snowman');
           this.cameraCtrl.addTrauma(energy * SURFACE_IMPACTS.snowman.traumaScale);
           if (energy > 0.4 && !this.duelState && this.mode === 'RIDING') {
@@ -2066,6 +2155,7 @@ export class Game {
           gift.collected = true;
           this.activeSlopeWorld.collectGift(gift.id);
           this.audio.playGiftPickup(res.giftStreak, gift.golden);
+          this.impactFlash.trigger(pulled ?? { x: gift.x, y: gift.y + 0.5, z: gift.z }, 0xffcf5a, gift.golden ? 11.5 : 7.5, 0.13);
         }
       }
     }
@@ -2448,6 +2538,8 @@ export class Game {
 
   public dispose(): void {
     this.disposed = true;
+    this.cleanupLookCheck?.();
+    this.impactFlash.dispose();
     cancelAnimationFrame(this.rafId);
     if (this.orientationTimer !== null) window.clearTimeout(this.orientationTimer);
     window.removeEventListener('resize', this.handleResize);
