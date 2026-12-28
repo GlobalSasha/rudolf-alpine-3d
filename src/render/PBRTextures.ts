@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyTreeWindMaterial } from './TreeWind';
 
 export interface PBRTextureSet {
   map: THREE.Texture;
@@ -2236,6 +2237,56 @@ function resolveMaterialKind(
   return null;
 }
 
+const macroRockNoise = `
+  varying vec3 vMacroWorldPos;
+
+  // Hash all four corners of an XY slice together, then interpolate between slices.
+  vec4 rockCorners(float base) {
+    vec4 h = fract((base + vec4(0.0, 1.0, 57.0, 58.0)) * 0.1031);
+    h *= h + 33.33;
+    return fract(h * (h + h));
+  }
+
+  float rockNoise(vec3 p) {
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float base = dot(floor(p), vec3(1.0, 57.0, 113.0));
+    vec4 corners = mix(rockCorners(base), rockCorners(base + 113.0), f.z);
+    vec2 rows = mix(corners.xz, corners.yw, f.x);
+    return mix(rows.x, rows.y, f.y);
+  }
+`;
+
+export function applyMacroRockVariation(mat: THREE.MeshStandardMaterial): void {
+  if (mat.userData.__macroRockApplied === true) return;
+  mat.userData.__macroRockApplied = true;
+  const previous = mat.onBeforeCompile;
+  mat.onBeforeCompile = function (shader, renderer) {
+    previous?.call(this, shader, renderer);
+    shader.vertexShader = 'varying vec3 vMacroWorldPos;\n' + shader.vertexShader.replace(
+      '#include <project_vertex>', `
+        #include <project_vertex>
+        vec4 rockPosition = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          rockPosition = instanceMatrix * rockPosition;
+        #endif
+        vMacroWorldPos = (modelMatrix * rockPosition).xyz;
+      `,
+    );
+    shader.fragmentShader = macroRockNoise + shader.fragmentShader.replace(
+      '#include <color_fragment>', `
+        #include <color_fragment>
+        float n = rockNoise(vMacroWorldPos / 14.0);
+        float mineral = rockNoise(vMacroWorldPos / 4.5) * 2.0 - 1.0;
+        diffuseColor.rgb *= 1.0 + (n * 2.0 - 1.0) * 0.13;
+        diffuseColor.rgb *= vec3(1.0) + mineral * vec3(0.038, 0.013, -0.024);
+      `,
+    );
+  };
+  mat.customProgramCacheKey = () => 'alpine-macro-rock-v1';
+  mat.needsUpdate = true;
+}
+
 const FROND_RE = /frond|needlecard|needle_card/;
 
 export function applyPBRTexturesToModel(
@@ -2263,6 +2314,7 @@ export function applyPBRTexturesToModel(
         isFrondObject = true;
         // Never cast flat rectangular shadows from alpha-cutout branch cards; solid 3D trunks & foliage cast organic shadows!
         obj.castShadow = false;
+        applyTreeWindMaterial(rawMat, true);
         if (processedMaterials.has(rawMat) || rawMat.userData.__frondApplied) {
           continue;
         }
@@ -2281,7 +2333,12 @@ export function applyPBRTexturesToModel(
         continue;
       }
 
-      if (shouldSkipMaterial(rawMat, matName, meshName, context)) continue;
+      if (shouldSkipMaterial(rawMat, matName, meshName, context)) {
+        if (context === 'tree' && /birchwhite|birchband/.test(matName)) {
+          applyTreeWindMaterial(rawMat, false);
+        }
+        continue;
+      }
 
       // Leaded-glass glowing windows, transparent panoramic glass & warm lit interiors for 'alpine_chalets.glb'
       if (context === 'chalets' && matName === 'windowwarm') {
@@ -2402,6 +2459,9 @@ export function applyPBRTexturesToModel(
       }
 
       rawMat.userData.__pbrKind = kind;
+      if (context === 'tree' && (kind === 'pineNeedles' || kind === 'treeBark')) {
+        applyTreeWindMaterial(rawMat, false);
+      }
       rawMat.needsUpdate = true;
     }
 

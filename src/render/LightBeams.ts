@@ -19,6 +19,7 @@ const vertexShader = `
   varying vec2 vUv;
   varying vec3 vNormalView;
   varying vec3 vViewDir;
+  varying vec3 vToLight;
   varying vec4 vTint;
   varying float vDistanceFade;
 
@@ -28,6 +29,7 @@ const vertexShader = `
     mat4 toView = modelViewMatrix * instanceMatrix;
     vec4 view = toView * vec4(local, 1.0);
     vec3 axis = toView[1].xyz;
+    vToLight = normalize(axis);
     float along = clamp(dot(toView[3].xyz, axis) / dot(axis, axis), 0.0, aRadiiHeight.z);
     float distanceToAxis = length(toView[3].xyz - axis * along);
     vDistanceFade = smoothstep(1.8, 3.8, distanceToAxis)
@@ -47,15 +49,24 @@ const fragmentShader = `
   varying vec2 vUv;
   varying vec3 vNormalView;
   varying vec3 vViewDir;
+  varying vec3 vToLight;
   varying vec4 vTint;
   varying float vDistanceFade;
 
   void main() {
-    float edge = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 1.75);
-    float vertical = vUv.y * vUv.y * (1.0 - smoothstep(0.88, 1.0, vUv.y));
+    vec3 toCamera = normalize(vViewDir);
+    float edge = pow(abs(dot(normalize(vNormalView), toCamera)), 1.75);
+    // Forward scattering peaks when the view ray points up the beam toward the lamp.
+    const float g = 0.35;
+    float cosTheta = clamp(dot(-toCamera, vToLight), -1.0, 1.0);
+    float denom = max(1.0 + g * g - 2.0 * g * cosTheta, 0.05);
+    float phase = (1.0 - g * g) / pow(denom, 1.5);
+    float scatter = mix(0.75, 1.45, clamp(phase / 3.2, 0.0, 1.0));
+    float vertical = smoothstep(0.0, 0.22, vUv.y) * (1.0 - smoothstep(0.88, 1.0, vUv.y));
+    vertical *= mix(0.14, 1.0, vUv.y * vUv.y);
     float mist = 0.95 + 0.05 * sin(vUv.y * 13.0 + uTime * 0.65
                + 1.4 * sin(vUv.x * 12.56637 - uTime * 0.35));
-    float alpha = vTint.a * uStrength * edge * vertical * mist * vDistanceFade;
+    float alpha = vTint.a * uStrength * edge * vertical * mist * vDistanceFade * scatter;
     gl_FragColor = vec4(vTint.rgb, alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>

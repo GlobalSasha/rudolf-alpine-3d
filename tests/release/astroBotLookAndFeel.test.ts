@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AudioEngine, type FootstepSurface } from '../../src/audio/AudioEngine';
+import type { WeatherState } from '../../src/core/Contracts';
 import {
   HAPTIC_PATTERNS,
   HAPTIC_STORAGE_KEY,
@@ -9,8 +10,10 @@ import {
   setHapticsEnabled,
   triggerHaptic,
 } from '../../src/core/Haptics';
+import { DiamondDust } from '../../src/render/DiamondDust';
 import { ImpactFlashLight } from '../../src/render/ImpactFlashLight';
 import { LightBeams, type LightBeamSpec } from '../../src/render/LightBeams';
+import { applyTreeWindMaterial, updateTreeWind } from '../../src/render/TreeWind';
 
 const LANTERNS: LightBeamSpec[] = [
   { x: -4, y: 3.2, z: -20 },
@@ -389,5 +392,184 @@ describe('AudioEngine.playFootstep', () => {
     ctx.currentTime += 0.02;
     audio.playFootstep('stone', 3);
     expect(ctx.sources).toHaveLength(2);
+  });
+});
+
+function expectFiniteUniforms(uniforms: Record<string, THREE.IUniform>) {
+  for (const [name, { value }] of Object.entries(uniforms)) {
+    if (typeof value === 'number') expect(Number.isFinite(value), name).toBe(true);
+    else if (typeof value?.toArray === 'function') expect(value.toArray().every(Number.isFinite), name).toBe(true);
+  }
+}
+
+describe('TreeWind', () => {
+  const weather = (kind: WeatherState['kind']): WeatherState => ({
+    kind, sunIntensity: 0.8, snowfall: 0.3, fogDensity: 0.002, wind: { x: 3, y: 0, z: -2 }, sparkleStrength: 0.5,
+    skyTopHex: 0x3a78c8, skyHorizonHex: 0xcfe4f5, sunColorHex: 0xfff0d0, ambientColorHex: 0x9fb8d8,
+  });
+
+  /** Runs the material hook on the few chunks it patches, without a GL context. */
+  const compile = (isFrond: boolean) => {
+    const material = new THREE.MeshStandardMaterial();
+    applyTreeWindMaterial(material, isFrond);
+    const shader = {
+      uniforms: {} as Record<string, THREE.IUniform>,
+      vertexShader: '#include <common>\nvoid main() {\n#include <begin_vertex>\n}',
+      fragmentShader: '#include <common>\nvoid main() {\n#include <emissivemap_fragment>\n}',
+    };
+    material.onBeforeCompile(
+      shader as unknown as Parameters<THREE.Material['onBeforeCompile']>[0],
+      {} as THREE.WebGLRenderer,
+    );
+    return shader;
+  };
+
+  afterEach(() => updateTreeWind(0, weather('sun'), new THREE.Vector3(0, 1, 0)));
+
+  it.each([
+    [true, 'alpine-frond-wind-v1'],
+    [false, 'alpine-tree-wind-v1'],
+  ])('flags the material and shares one program key (frond: %s)', (isFrond, key) => {
+    const first = new THREE.MeshStandardMaterial(), second = new THREE.MeshStandardMaterial();
+    applyTreeWindMaterial(first, isFrond);
+    applyTreeWindMaterial(second, isFrond);
+    for (const material of [first, second]) {
+      expect(material.userData.__treeWindApplied).toBe(true);
+      expect(material.userData.__treeWindFrond).toBe(isFrond);
+      expect(material.customProgramCacheKey()).toBe(key);
+    }
+  });
+
+  it.each([true, false])('keeps the same hook when applied twice (frond: %s)', isFrond => {
+    const material = new THREE.MeshStandardMaterial();
+    const untouched = material.onBeforeCompile;
+    applyTreeWindMaterial(material, isFrond);
+    const hook = material.onBeforeCompile, key = material.customProgramCacheKey();
+    expect(hook).not.toBe(untouched);
+    expect(() => applyTreeWindMaterial(material, isFrond)).not.toThrow();
+    expect(material.onBeforeCompile).toBe(hook);
+    expect(material.customProgramCacheKey()).toBe(key);
+    expect(material.userData.__treeWindApplied).toBe(true);
+    expect(material.userData.__treeWindFrond).toBe(isFrond);
+  });
+
+  it.each([true, false])('injects the wind uniforms into the vertex shader (frond: %s)', isFrond => {
+    const { uniforms, vertexShader } = compile(isFrond);
+    expect(uniforms).toHaveProperty('uWindTime');
+    expect(uniforms).toHaveProperty('uWindStrength');
+    expect(vertexShader).toContain('uWindTime');
+    expect(vertexShader).toContain('uWindStrength');
+    expectFiniteUniforms(uniforms);
+  });
+
+  it('drives compiled materials with the wind strength of each weather', () => {
+    const { uniforms } = compile(true);
+    const sunDir = new THREE.Vector3(0.4, 0.8, 0.2).normalize();
+    const strengths = [['sun', 0.11], ['snow', 0.24], ['blizzard', 0.42]] as const;
+    strengths.forEach(([kind, strength], i) => {
+      updateTreeWind(i + 1.5, weather(kind), sunDir);
+      expect(uniforms.uWindTime.value).toBeCloseTo(i + 1.5);
+      expect(uniforms.uWindStrength.value, kind).toBeCloseTo(strength);
+      expectFiniteUniforms(uniforms);
+    });
+  });
+
+  it('never leaks NaN into the wind uniforms', () => {
+    const { uniforms } = compile(true);
+    const calm = weather('snow');
+    const broken: WeatherState = { ...calm, sunIntensity: NaN, wind: { x: NaN, y: NaN, z: NaN } };
+    const up = new THREE.Vector3(0, 1, 0);
+    const calls: Parameters<typeof updateTreeWind>[] = [
+      [1.5],
+      [NaN, calm, up],
+      [Infinity, calm, up],
+      [1.5, calm, new THREE.Vector3(0, 0, 0)],
+      [1.5, calm, new THREE.Vector3(NaN, NaN, NaN)],
+      [1.5, broken, up],
+    ];
+    for (const args of calls) {
+      expect(() => updateTreeWind(...args)).not.toThrow();
+      expectFiniteUniforms(uniforms);
+    }
+  });
+});
+
+describe('DiamondDust', () => {
+  const focus = new THREE.Vector3(3, 12, -40);
+  const uniformsOf = (dust: DiamondDust) => (dust.points!.material as THREE.ShaderMaterial).uniforms;
+
+  it('builds no motes when disabled for mobileLite', () => {
+    const dust = new DiamondDust(false, 280);
+    expect(dust.points).toBeNull();
+    expect(dust.moteCount).toBe(0);
+    expect(dust.visible).toBe(false);
+    expect(dust.children).toHaveLength(0);
+    expect(() => { dust.update(1.5, focus, 0xffe0b0, 0.8); dust.dispose(); dust.dispose(); }).not.toThrow();
+  });
+
+  it('batches every mote into one additive points cloud', () => {
+    const dust = new DiamondDust(true, 160);
+    const points = dust.points!;
+    expect(points).toBeInstanceOf(THREE.Points);
+    expect(dust.children).toHaveLength(1);
+    expect(dust.children[0]).toBe(points);
+    expect(dust.moteCount).toBe(160);
+    expect(dust.userData.__excludeAO).toBe(true);
+    expect(points.userData.__excludeAO).toBe(true);
+    expect(points.frustumCulled).toBe(false);
+    const material = points.material as THREE.Material;
+    expect(material.transparent).toBe(true);
+    expect(material.depthWrite).toBe(false);
+    expect(material.blending).toBe(THREE.AdditiveBlending);
+    dust.dispose();
+  });
+
+  it('is enabled with 280 motes by default', () => {
+    const dust = new DiamondDust();
+    expect(dust.points).not.toBeNull();
+    expect(dust.moteCount).toBe(280);
+    dust.dispose();
+  });
+
+  it('passes time, focus, tint and strength to the shader', () => {
+    const dust = new DiamondDust(true, 160);
+    dust.update(1.5, focus, 0xffe0b0, 0.8);
+    const { uTime, uFocus, uTint, uStrength } = uniformsOf(dust);
+    expect(uTime.value).toBeCloseTo(1.5);
+    expect(uFocus.value.toArray()).toEqual([3, 12, -40]);
+    expect((uTint.value as THREE.Color).getHex()).toBe(0xffe0b0);
+    expect(uStrength.value).toBeCloseTo(0.8);
+    dust.dispose();
+  });
+
+  it('keeps its uniforms finite when fed broken numbers', () => {
+    const dust = new DiamondDust(true, 160);
+    const calls: Parameters<DiamondDust['update']>[] = [
+      [NaN, focus, 0xffe0b0, 0.8],
+      [Infinity, focus, 0xffe0b0, 0.8],
+      [1.5, focus, 0xffe0b0, NaN],
+      [1.5, focus, 0xffe0b0, Infinity],
+      [1.5, new THREE.Vector3(NaN, 12, -40), 0xffe0b0, 0.8],
+      [1.5, focus, NaN, 0.8],
+    ];
+    for (const args of calls) {
+      expect(() => dust.update(...args)).not.toThrow();
+      expectFiniteUniforms(uniformsOf(dust));
+    }
+    dust.dispose();
+  });
+
+  it('detaches its points on dispose and tolerates a second call', () => {
+    const dust = new DiamondDust(true, 160);
+    const points = dust.points!;
+    const geometryFreed = vi.fn(), materialFreed = vi.fn();
+    points.geometry.addEventListener('dispose', geometryFreed);
+    (points.material as THREE.Material).addEventListener('dispose', materialFreed);
+    expect(() => dust.dispose()).not.toThrow();
+    expect(points.parent).toBeNull();
+    expect(dust.children).toHaveLength(0);
+    expect(geometryFreed).toHaveBeenCalled();
+    expect(materialFreed).toHaveBeenCalled();
+    expect(() => dust.dispose()).not.toThrow();
   });
 });

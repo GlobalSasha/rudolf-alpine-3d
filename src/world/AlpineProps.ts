@@ -7,7 +7,7 @@ import type {
   TrackDefinition,
 } from '../core/Contracts';
 import { ChimneySmoke, LightPools, type LightPool } from '../render/LightPools';
-import { ensureBoxUVs, getLeadedWindowTexture } from '../render/PBRTextures';
+import { applyMacroRockVariation, ensureBoxUVs, getLeadedWindowTexture } from '../render/PBRTextures';
 
 interface FencePostBase {
   x: number;
@@ -2729,6 +2729,7 @@ export class AlpineResortProps {
         metalness: 0.06,
       }),
     );
+    applyMacroRockVariation(graniteMat);
     const snowCapMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xf0f6ff,

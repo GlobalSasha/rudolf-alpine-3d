@@ -41,6 +41,8 @@ import { SnowTrails } from '../render/SnowTrails';
 import { AlpineSky } from '../render/Sky';
 import { PostFXPipeline } from '../render/PostFX';
 import { ImpactFlashLight } from '../render/ImpactFlashLight';
+import { DiamondDust } from '../render/DiamondDust';
+import { updateTreeWind } from '../render/TreeWind';
 import { createTechGym, type TechGymHandle, type TechGymId } from '../debug/TechGyms';
 import {
   detectGpuTier,
@@ -104,6 +106,14 @@ import { ChessModal } from '../ui/ChessModal';
 const FIXED_DT = 1 / 120;
 const WALK_SPEED = 3.4;
 const FOOTSTEP_DISTANCE = 0.88;
+const DUST_PRESETS = {
+  sun: { tintHex: 0xfff4d6, strength: 0.78 },
+  snow: { tintHex: 0xddeeff, strength: 0.55 },
+  blizzard: { tintHex: 0xcde4ff, strength: 0.36 },
+  night_aurora: { tintHex: 0x9ce7ff, strength: 0.62 },
+  twilight: { tintHex: 0xbddcff, strength: 0.52 },
+  goldenHour: { tintHex: 0xffd49c, strength: 0.68 },
+} as const;
 /** Charge the Northern Boost gets from the rewards that only the game sees. Physics adds the rest. */
 const BOOST_CHARGE = { nearMiss: 0.18, slalom: 0.16 };
 /** Metres: how close a star or a power-up is picked up, how far the magnet reaches and where it lets a parcel in. */
@@ -135,6 +145,7 @@ export class Game {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly postFX: PostFXPipeline;
   private readonly impactFlash: ImpactFlashLight;
+  private readonly diamondDust: DiamondDust;
   private readonly mobileLite: boolean;
   private cleanupLookCheck?: () => void;
   private readonly sky: AlpineSky;
@@ -305,6 +316,9 @@ export class Game {
 
     this.chaletWorld = new ChaletWorld({ mobileLiteLights: isMobile });
     this.impactFlash = new ImpactFlashLight(this.scene, !this.mobileLite);
+    this.diamondDust = new DiamondDust(!this.mobileLite, 280);
+    this.diamondDust.visible = false;
+    this.scene.add(this.diamondDust);
     this.scene.add(this.chaletWorld.group);
 
     this.rudolf = new RudolfController();
@@ -1540,8 +1554,9 @@ export class Game {
     }
 
     // Update mode-specific simulation
+    let insideVillageBuilding = false;
     if (this.mode === 'CHALET' || this.mode === 'YARD' || (this.mode === 'GEAR_SELECT' && !this.activeSlopeWorld)) {
-      this.updateChaletAndYard(dt);
+      insideVillageBuilding = this.updateChaletAndYard(dt);
     } else if (this.mode === 'COUNTDOWN') {
       this.updateCountdown(dt);
     } else if (this.mode === 'RIDING' || this.mode === 'WIPEOUT' || this.mode === 'RECOVERY') {
@@ -1558,6 +1573,7 @@ export class Game {
 
     this.weather.update(dt, focusPos, this.sky, this.snowUniforms);
     this.sky.update(dt, this.weather.getState(), this.camera.position);
+    updateTreeWind(this.elapsedTime, this.weather.getState(), this.sky.getSunDirection());
 
     const isInsideChalet = this.mode === 'CHALET';
     updateHeroRim(this.sky.getSunDirection(), this.weather.getState(), isInsideChalet);
@@ -1565,6 +1581,13 @@ export class Game {
     const weatherKind = this.weather.getState().kind;
     const isTwilight = !this.chaletWorld.group.visible && this.activeTrack.twilight === true;
     const goldenHour = !this.chaletWorld.group.visible && this.activeTrack.goldenHour === true;
+    this.diamondDust.visible = !this.mobileLite && !(this.chaletWorld.group.visible && (isInsideChalet || insideVillageBuilding));
+    if (this.diamondDust.visible) {
+      const aurora = !this.chaletWorld.group.visible && this.activeTrack.theme === 'night_aurora';
+      const preset = aurora ? 'night_aurora' : isTwilight ? 'twilight' : goldenHour ? 'goldenHour' : weatherKind;
+      const { tintHex, strength } = DUST_PRESETS[preset];
+      this.diamondDust.update(this.elapsedTime, focusPos, tintHex, strength);
+    }
     this.postFX.updateGodRays(
       this.sky.getSunDirection(),
       this.godRaysEnabled && !isInsideChalet,
@@ -1635,7 +1658,8 @@ export class Game {
     }
   }
 
-  private updateChaletAndYard(dt: number): void {
+  /** Returns whether the current village room has indoor camera bounds. */
+  private updateChaletAndYard(dt: number): boolean {
     this.chaletWorld.update(dt, this.elapsedTime, this.weather.getState(), this.sky.getSunDirection(), this.walkPos);
 
     const orbit = this.input.getOrbitDelta();
@@ -1836,6 +1860,7 @@ export class Game {
       });
     }
     this.chaletWorld.updateCameraOcclusion(this.camera.position, this.walkPos);
+    return zone?.indoorBounds != null;
   }
 
   private handleInteraction(id: InteractablePrompt['id']): void {
@@ -2622,6 +2647,7 @@ export class Game {
     this.disposed = true;
     this.cleanupLookCheck?.();
     this.impactFlash.dispose();
+    this.diamondDust.dispose();
     cancelAnimationFrame(this.rafId);
     if (this.orientationTimer !== null) window.clearTimeout(this.orientationTimer);
     window.removeEventListener('resize', this.handleResize);

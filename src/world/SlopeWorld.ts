@@ -23,7 +23,7 @@ import type {
 } from '../core/Contracts';
 import { createSnowMaterial, type SnowUniforms } from '../render/SnowMaterial';
 import { AlpineMountainRange } from '../render/AlpineMountains';
-import { applyPBRTexturesToModel, ensureBoxUVs, getLeadedWindowTexture, getPBRTextureSet } from '../render/PBRTextures';
+import { applyMacroRockVariation, applyPBRTexturesToModel, ensureBoxUVs, getLeadedWindowTexture, getPBRTextureSet } from '../render/PBRTextures';
 import { createLightBerryGeometry } from '../render/LightBerryGeometry';
 import { AlpineResortProps } from './AlpineProps';
 import { SlopeGrinchAmbush, type SlopeAmbushEvent } from '../gameplay/SnowballFight';
@@ -2896,6 +2896,7 @@ export class SlopeWorld {
         }),
       );
 
+      applyMacroRockVariation(rockMat);
       const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, cliffs.length);
       const capInst = new THREE.InstancedMesh(capGeo, capMat, cliffs.length);
       rockInst.castShadow = true;
@@ -3057,8 +3058,8 @@ export class SlopeWorld {
                 : src.geometry.clone(),
             );
             const mat = Array.isArray(src.material)
-              ? src.material.map((m) => this.trackMat(m.clone()))
-              : this.trackMat(src.material.clone());
+              ? src.material.map((m) => this.cloneTreeMaterial(m))
+              : this.cloneTreeMaterial(src.material);
             const localMat = new THREE.Matrix4().multiplyMatrices(invRoot, src.matrixWorld);
             return { geo, mat, localMat, isBerryPart, isSnowPart, isBirchBark, isFrondPart };
           });
@@ -3359,6 +3360,7 @@ export class SlopeWorld {
       }),
     );
 
+    applyMacroRockVariation(rockMat);
     const inst = new THREE.InstancedMesh(rockGeo, rockMat, rocks.length);
     inst.name = 'SlopeRocks';
     inst.castShadow = true;
@@ -4473,7 +4475,7 @@ export class SlopeWorld {
     // Both are culled around the rider, who has just been at the finish.
     this.iceReflections?.update(0);
     const { centerX, height } = this.surface.sampleSurface(0, 0);
-    this.town?.update(0, { x: centerX, y: height, z: 0 });
+    if (this.town) this.updateTown(0, { x: centerX, y: height, z: 0 });
   }
 
   private resetPickupVisual(visual: PickupVisual): void {
@@ -4713,7 +4715,8 @@ export class SlopeWorld {
   }
 
   public updateTown(dt: number, position: Vec3): boolean {
-    return this.town?.update(dt, position) ?? false;
+    const night = this.track.theme === 'night_aurora' || this.track.id === 'starspire';
+    return this.town?.update(dt, position, night ? 1.18 : 0.95) ?? false;
   }
 
   public updateGrinchAmbush(
@@ -4758,7 +4761,7 @@ export class SlopeWorld {
     const beamMesh = this.town?.beams.mesh ?? this.beams?.mesh;
     if (beamMesh) beamMesh.count = beamMesh.instanceMatrix.count - (this.finishArch?.visible === false ? 2 : 0);
     const storm = Math.max(weather?.snowfall ?? 0, 1 - (weather?.sunIntensity ?? 1));
-    this.beams?.update(elapsedTime, this.track.theme === 'night_aurora' ? 0.95 : 0.42 + 0.53 * storm);
+    this.beams?.update(elapsedTime, this.track.theme === 'night_aurora' ? 1.24 : 0.46 + 0.56 * storm);
 
     if (this.delivery) {
       this.delivery.visible = !riderPos || riderPos.z > this.track.length - 180;
@@ -5001,6 +5004,16 @@ export class SlopeWorld {
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
     this.disposableGeos.push(geo);
     return geo;
+  }
+
+  private cloneTreeMaterial(source: THREE.Material): THREE.Material {
+    // Three copies userData but drops shader callbacks when cloning a material.
+    const mat = this.trackMat(source.clone());
+    if (source.userData.__treeWindApplied) {
+      mat.onBeforeCompile = source.onBeforeCompile;
+      mat.customProgramCacheKey = source.customProgramCacheKey;
+    }
+    return mat;
   }
 
   private trackMat<T extends THREE.Material>(mat: T): T {

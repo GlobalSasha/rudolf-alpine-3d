@@ -841,9 +841,9 @@ export class MagicTownWorld {
     this.blocks.clear();
 
     // Compile GLB assets:
-    //  - Static meshes (all 24 house styles, towers, stalls, lamps, spruces, Christmas tree)
+    //  - Static meshes (all 24 house styles, towers, stalls, lamps)
     //    are merged by material per 450m chunk -> ~25 draw calls total even with 24 distinct styles!
-    //  - Animated actors (villagers, vendors, horse carriages) use GPU InstancedMesh.
+    //  - Actors and wind-animated trees use GPU InstancedMesh to retain local coordinates.
     const tintedMats = new Map<THREE.Material, THREE.Material>();
     const getTintedMat = (base: THREE.Material) => {
       let cloned = tintedMats.get(base);
@@ -861,9 +861,10 @@ export class MagicTownWorld {
 
       for (const [sub, items] of block) {
         const staticItems: GlbInstanceItem[] = [];
-        const movingItems: GlbInstanceItem[] = [];
+        const instancedItems: GlbInstanceItem[] = [];
         for (const it of items) {
-          if (it.pivot) movingItems.push(it);
+          // Baking the downhill elevation into position.y would erase the wind's root mask.
+          if (it.pivot || sub.mat.userData.__treeWindApplied) instancedItems.push(it);
           else staticItems.push(it);
         }
 
@@ -899,21 +900,21 @@ export class MagicTownWorld {
           }
         }
 
-        if (movingItems.length > 0) {
-          const mesh = new THREE.InstancedMesh(sub.geo, sub.mat, movingItems.length);
+        if (instancedItems.length > 0) {
+          const mesh = new THREE.InstancedMesh(sub.geo, sub.mat, instancedItems.length);
           const moving: Batch['moving'] = [];
           let hasTint = false;
-          movingItems.forEach(({ local, tint, pivot }, index) => {
-            moving.push({ index, local, pivot: pivot! });
-            mesh.setMatrixAt(index, this.matrix.multiplyMatrices(pivot!.matrix, local));
+          instancedItems.forEach(({ local, tint, pivot }, index) => {
+            if (pivot) moving.push({ index, local, pivot });
+            mesh.setMatrixAt(index, pivot ? this.matrix.multiplyMatrices(pivot.matrix, local) : local);
             if (sub.tintable) {
               hasTint = true;
               mesh.setColorAt(index, color.setHex(tint ?? 0xf2e8dc));
             }
           });
           if (hasTint && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-          mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-          mesh.castShadow = sub.mat.name !== 'WindowGold' && sub.mat.name !== 'WindowIvory';
+          if (moving.length) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          mesh.castShadow = !sub.mat.userData.__treeWindFrond && sub.mat.name !== 'WindowGold' && sub.mat.name !== 'WindowIvory';
           mesh.receiveShadow = true;
           mesh.frustumCulled = false;
           this.root.add(mesh);
@@ -948,10 +949,10 @@ export class MagicTownWorld {
     };
   }
 
-  update(dt: number, rider: Vec3): boolean {
+  update(dt: number, rider: Vec3, strength = 0.95): boolean {
     this.time += dt;
     this.smoke.update(this.time);
-    this.beams.update(this.time, 0.95);
+    this.beams.update(this.time, strength);
     this.cooldown = Math.max(0, this.cooldown - dt);
     for (const actor of this.actors) {
       if (actor.z < rider.z - 260 || actor.z > rider.z + 640) continue;

@@ -3031,7 +3031,7 @@ export class ChaletWorld {
       this.hasPlayerPos = true;
     }
 
-    this.village?.update(safeDt, elapsedTime, this.hasPlayerPos ? this.lastPlayerPos : undefined);
+    this.village?.update(safeDt, elapsedTime, this.hasPlayerPos ? this.lastPlayerPos : undefined, weather?.kind);
     this.fireBoost = Math.max(0, this.fireBoost - safeDt / 18.0);
     if (this.backdropMountains && weather && sunDir) {
       this.backdropMountains.update(weather, sunDir);

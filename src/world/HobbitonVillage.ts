@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Vec3 } from '../core/Contracts';
+import type { Vec3, WeatherKind } from '../core/Contracts';
 import type { ChaletBounds } from '../player/CameraController';
 import { ChimneySmoke, LightPools, radialTexture, type LightPool } from '../render/LightPools';
 import { LightBeams, type LightBeamSpec } from '../render/LightBeams';
@@ -32,6 +32,7 @@ function cameraRoom(bounds: ChaletBounds): ChaletBounds {
   return { minX: bounds.minX + 0.32, maxX: bounds.maxX - 0.32, minZ: bounds.minZ + 0.37,
     maxZ: bounds.maxZ - 0.37, minY: bounds.minY, maxY: (bounds.maxY ?? 4) - 0.38 };
 }
+const BEAM_STRENGTH: Record<WeatherKind, number> = { sun: 0.45, snow: 0.95, blizzard: 1.15 };
 const zones: Record<string, VillageZoneInfo> = {
   pub: { label: 'Паб «Зелёный олень»', indoorBounds: cameraRoom(VILLAGE_ROOMS.pub), insideBuilding: 'pub' },
   grumm: { label: 'Дом Грумма', indoorBounds: cameraRoom(VILLAGE_ROOMS.grumm), insideBuilding: 'grumm' },
@@ -1859,14 +1860,14 @@ export class HobbitonVillage {
 
   private sparkMatrix = new THREE.Matrix4();
 
-  public update(dt: number, elapsedTime: number, playerPos?: Vec3): void {
+  public update(dt: number, elapsedTime: number, playerPos?: Vec3, weatherKind?: WeatherKind): void {
     const t = elapsedTime, step = Math.max(0, dt);
     this.cheer = Math.max(0, this.cheer - step);
     this.workshop = Math.max(0, this.workshop - step);
     this.cocoa = Math.max(0, this.cocoa - step);
     this.boost = Math.max(0, this.boost - step);
     this.smoke.update(t);
-    this.beams.update(t, 0.62);
+    this.beams.update(t, weatherKind ? BEAM_STRENGTH[weatherKind] : 0.62);
     this.fireTime.value = t;
     this.twinkleUniforms.uTime.value = t;
     this.sign.rotation.x = 0.108 * Math.sin(t * 1.54);
