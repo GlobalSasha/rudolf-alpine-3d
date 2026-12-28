@@ -23,3 +23,5 @@ macos-dist/
 
 .omx/
 store-assets/trailer/*.mp4
+__pycache__/
+*.pyc
