@@ -1,6 +1,6 @@
 :root {
-  --alpine-glass: rgba(13, 19, 29, 0.72);
-  --alpine-glass-strong: rgba(11, 16, 25, 0.86);
+  --alpine-glass: rgba(12, 20, 34, 0.80);
+  --alpine-glass-strong: rgba(11, 16, 25, 0.90);
   --alpine-glass-border: rgba(255, 245, 228, 0.14);
   --alpine-glass-border-hi: rgba(245, 184, 92, 0.45);
   --alpine-text: #f7f4ee;
@@ -611,9 +611,7 @@ body,
   border-radius: 999px;
   background: var(--alpine-glass);
   border: 1px solid var(--alpine-glass-border);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
 }
 
 .alpine-location-block {
@@ -642,9 +640,8 @@ body,
   color: var(--alpine-text-muted);
   padding: 6px 12px;
   border-radius: 10px;
-  background: rgba(10, 15, 24, 0.54);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(10px);
+  background: rgba(10, 15, 24, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .alpine-top-right {
@@ -661,7 +658,6 @@ body,
   border-radius: 999px;
   background: var(--alpine-glass);
   border: 1px solid var(--alpine-glass-border);
-  backdrop-filter: blur(14px);
 }
 
 .alpine-weather-btn {
@@ -702,7 +698,6 @@ body,
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  backdrop-filter: blur(14px);
   transition: var(--press-spring), background 0.16s ease, border-color 0.16s ease;
 }
 
@@ -755,7 +750,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   border-radius: 14px;
   background: var(--alpine-glass-strong);
   border: 1px solid var(--alpine-glass-border-hi);
-  backdrop-filter: blur(16px);
   box-shadow: var(--alpine-shadow);
   animation: alpineFloatIn 0.2s ease-out;
 }
@@ -796,7 +790,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   border-radius: var(--alpine-radius);
   background: var(--alpine-glass);
   border: 1px solid var(--alpine-glass-border);
-  backdrop-filter: blur(14px);
 }
 
 .alpine-metric {
@@ -857,7 +850,9 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   width: 100%;
   background: linear-gradient(90deg, #ffd48a, #f29d38);
   border-radius: 99px;
-  transition: width 0.08s linear;
+  transform-origin: left center;
+  transform: scaleX(1);
+  transition: transform 0.08s linear;
 }
 
 /* Track progress curvy piste map top center */
@@ -877,8 +872,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   border-radius: 18px;
   background: var(--alpine-glass);
   border: 1px solid var(--alpine-glass-border);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 10px 28px rgba(4, 10, 20, 0.34);
 }
 
@@ -988,15 +981,13 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 }
 
 .alpine-track-rudolf {
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6));
+  /* Drop-shadow filter omitted during live WebGL riding to avoid per-frame SVG repaint cost */
 }
 
 .alpine-track-rudolf.is-airborne {
-  filter: drop-shadow(0 4px 8px rgba(255, 212, 120, 0.55));
 }
 
 .alpine-track-rudolf.is-wipeout {
-  filter: drop-shadow(0 0 8px rgba(255, 90, 82, 0.85));
 }
 
 /* Speedometer bottom-right */
@@ -1012,7 +1003,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   border-radius: 18px;
   background: var(--alpine-glass);
   border: 1px solid var(--alpine-glass-border);
-  backdrop-filter: blur(16px);
   min-width: 146px;
 }
 
@@ -1078,12 +1068,11 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 .alpine-alert-banner {
   padding: 8px 16px;
   border-radius: 12px;
-  background: rgba(190, 48, 42, 0.82);
+  background: rgba(190, 48, 42, 0.90);
   border: 1px solid rgba(255, 168, 160, 0.45);
   color: #fff;
   font-size: 13px;
   font-weight: 700;
-  backdrop-filter: blur(10px);
   box-shadow: 0 8px 24px rgba(120, 20, 20, 0.35);
 }
 
@@ -1092,9 +1081,8 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   color: var(--alpine-text-muted);
   padding: 6px 14px;
   border-radius: 999px;
-  background: rgba(10, 15, 24, 0.56);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(10px);
+  background: rgba(10, 15, 24, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   text-align: center;
   max-width: min(92vw, 940px);
 }
@@ -1114,8 +1102,6 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   font-weight: 800;
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 8px 26px rgba(4, 10, 20, 0.42);
   animation: alpineHazardPulse 1.15s ease-in-out infinite;
   pointer-events: none;
@@ -1151,10 +1137,8 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   line-height: 1.25;
   padding: 11px 24px;
   border-radius: 26px;
-  background: linear-gradient(135deg, rgba(245, 184, 72, 0.26) 0%, rgba(56, 189, 248, 0.26) 100%);
-  border: 1.5px solid rgba(255, 222, 138, 0.75);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: linear-gradient(135deg, rgba(245, 184, 72, 0.42) 0%, rgba(20, 48, 72, 0.88) 55%, rgba(56, 189, 248, 0.40) 100%);
+  border: 1.5px solid rgba(255, 222, 138, 0.78);
   box-shadow:
     0 12px 38px rgba(4, 10, 22, 0.5),
     0 0 28px rgba(245, 184, 72, 0.34),

@@ -2765,6 +2765,27 @@ export class AlpineResortProps {
 
       tint.setRGB(p.shade * 0.96, p.shade * 0.98, p.shade * 1.04);
       rockInst.setColorAt(i, tint);
+
+      // Register solid collider matching the granite boulder footprint while keeping
+      // the groomed piste shoulder and auto-recovery corridor completely clear.
+      if (p.z >= 16 && p.z <= this.track.length - 16) {
+        const c = this.surface.sampleSurface(0, p.z);
+        const distFromCenter = Math.abs(p.x - c.centerX);
+        const rawRadius = Math.max(p.sx, p.sz) * 0.92;
+        const maxAllowedRadius = distFromCenter - (c.trackHalfWidth + 1.6);
+        const radius = Math.min(rawRadius, maxAllowedRadius);
+        if (radius >= 0.45) {
+          this.structureColliders.push({
+            id: `${this.track.id}-granite-cluster-${i}`,
+            kind: 'rock',
+            x: p.x,
+            y: this.surface.sampleSurface(p.x, p.z).height,
+            z: p.z,
+            radius,
+            height: Math.max(1.2, p.sy * 1.45),
+          });
+        }
+      }
     }
 
     rockInst.instanceMatrix.needsUpdate = true;

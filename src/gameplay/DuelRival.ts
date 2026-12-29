@@ -36,6 +36,8 @@ const DUEL_BOOST_PAUSE = 8;
 export interface DuelSimState {
   gear: GearType;
   position: Vec3;
+  surfaceNormal: Vec3;
+  boardClearanceY: number;
   velocity: Vec3;
   speed: number;
   yaw: number;
@@ -72,6 +74,168 @@ export interface DuelSimState {
   collectedGiftIds: Set<string>;
 }
 
+interface GearFootprint {
+  halfLen: number;
+  halfWidth: number;
+  baseBottomOffset: number;
+}
+
+const DUEL_GEAR_FOOTPRINT: Record<GearType, GearFootprint> = {
+  snowboard: { halfLen: 0.88, halfWidth: 0.24, baseBottomOffset: 0.015 },
+  ski: { halfLen: 1.05, halfWidth: 0.26, baseBottomOffset: 0.01 },
+  sled: { halfLen: 0.90, halfWidth: 0.38, baseBottomOffset: 0.03 },
+  saucer: { halfLen: 0.68, halfWidth: 0.68, baseBottomOffset: 0.02 },
+};
+
+const GEAR_SNOW_MARGIN = 0.02;
+
+function normalizeVec3(v: Vec3): Vec3 {
+  const len = Math.hypot(v.x, v.y, v.z);
+  if (len < 1e-6) return { x: 0, y: 1, z: 0 };
+  return { x: v.x / len, y: v.y / len, z: v.z / len };
+}
+
+function crossVec3(a: Vec3, b: Vec3): Vec3 {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  };
+}
+
+function dotVec3(a: Vec3, b: Vec3): number {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+function buildGearBasis(upIn: Vec3, yaw: number, bank: number): { right: Vec3; up: Vec3; forward: Vec3 } {
+  const upBase = normalizeVec3(upIn);
+  const sinY = Math.sin(yaw);
+  const cosY = Math.cos(yaw);
+  const heading = { x: sinY, y: 0, z: cosY };
+  // Project desired horizontal heading onto the slope plane perpendicular to upBase.
+  const hDotU = dotVec3(heading, upBase);
+  const fwdProj = {
+    x: heading.x - upBase.x * hDotU,
+    y: heading.y - upBase.y * hDotU,
+    z: heading.z - upBase.z * hDotU,
+  };
+  const forward = Math.hypot(fwdProj.x, fwdProj.y, fwdProj.z) > 1e-5
+    ? normalizeVec3(fwdProj)
+    : { x: sinY, y: 0, z: cosY };
+  // Right-handed basis: cross(up, forward) = right (matches (0,1,0) x (0,0,1) = (1,0,0)).
+  const rightBase = normalizeVec3(crossVec3(upBase, forward));
+  if (Math.abs(bank) < 1e-6) {
+    return { right: rightBase, up: upBase, forward };
+  }
+  const cosB = Math.cos(bank);
+  const sinB = Math.sin(bank);
+  // Rotate right & up around local +Z (forward): Rz(bank) maps X->X cos + Y sin, Y->-X sin + Y cos.
+  const right = normalizeVec3({
+    x: rightBase.x * cosB + upBase.x * sinB,
+    y: rightBase.y * cosB + upBase.y * sinB,
+    z: rightBase.z * cosB + upBase.z * sinB,
+  });
+  const up = normalizeVec3({
+    x: -rightBase.x * sinB + upBase.x * cosB,
+    y: -rightBase.y * sinB + upBase.y * cosB,
+    z: -rightBase.z * sinB + upBase.z * cosB,
+  });
+  return { right, up, forward };
+}
+
+/**
+ * Computes the slope-aligned terrain normal and minimum vertical lift required so all
+ * four corners of Grumm's gear base ride strictly on top of the snow (never clipping on
+ * steep drops, concave transitions, cross-slopes, or hard carving banks).
+ */
+export function computeDuelGearPlacement(
+  pos: Vec3,
+  yaw: number,
+  bank: number,
+  gear: GearType,
+  surface: SurfaceSampler,
+): { surfaceNormal: Vec3; boardClearanceY: number } {
+  const fp = DUEL_GEAR_FOOTPRINT[gear];
+  const sinY = Math.sin(yaw);
+  const cosY = Math.cos(yaw);
+
+  const center = surface.sampleSurface(pos.x, pos.z);
+  const frontX = pos.x + sinY * fp.halfLen;
+  const frontZ = pos.z + cosY * fp.halfLen;
+  const backX = pos.x - sinY * fp.halfLen;
+  const backZ = pos.z - cosY * fp.halfLen;
+  const rightX = pos.x + cosY * fp.halfWidth;
+  const rightZ = pos.z - sinY * fp.halfWidth;
+  const leftX = pos.x - cosY * fp.halfWidth;
+  const leftZ = pos.z + sinY * fp.halfWidth;
+
+  const front = surface.sampleSurface(frontX, frontZ);
+  const back = surface.sampleSurface(backX, backZ);
+  const right = surface.sampleSurface(rightX, rightZ);
+  const left = surface.sampleSurface(leftX, leftZ);
+
+  const tanFwd: Vec3 = { x: frontX - backX, y: front.height - back.height, z: frontZ - backZ };
+  const tanRight: Vec3 = { x: rightX - leftX, y: right.height - left.height, z: rightZ - leftZ };
+  // cross(forward, right) points upward (+Z x +X = +Y)
+  let rawNormal = normalizeVec3(crossVec3(tanFwd, tanRight));
+  if (rawNormal.y < 0) {
+    rawNormal = { x: -rawNormal.x, y: -rawNormal.y, z: -rawNormal.z };
+  }
+  // Blend with exact center normal to keep small ripples smooth and responsive
+  const surfaceNormal = normalizeVec3({
+    x: rawNormal.x * 0.72 + center.normal.x * 0.28,
+    y: rawNormal.y * 0.72 + center.normal.y * 0.28,
+    z: rawNormal.z * 0.72 + center.normal.z * 0.28,
+  });
+
+  const basis = buildGearBasis(surfaceNormal, yaw, bank);
+  let boardClearanceY = GEAR_SNOW_MARGIN;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const lx = sx * fp.halfWidth;
+      const ly = fp.baseBottomOffset;
+      const lz = sz * fp.halfLen;
+      const wx = pos.x + basis.right.x * lx + basis.up.x * ly + basis.forward.x * lz;
+      const wy = pos.y + basis.right.y * lx + basis.up.y * ly + basis.forward.y * lz;
+      const wz = pos.z + basis.right.z * lx + basis.up.z * ly + basis.forward.z * lz;
+      const groundH = surface.sampleSurface(wx, wz).height;
+      const deficit = groundH + GEAR_SNOW_MARGIN - wy;
+      if (deficit > boardClearanceY) {
+        boardClearanceY = deficit;
+      }
+    }
+  }
+
+  return { surfaceNormal, boardClearanceY: Math.max(0, boardClearanceY) };
+}
+
+/**
+ * Samples the signed vertical clearance (worldY - snowHeight) of all 4 corners of Grumm's
+ * gear base in world space for automated non-clipping verification tests.
+ */
+export function sampleDuelGearCornerClearances(
+  state: Pick<DuelSimState, 'position' | 'surfaceNormal' | 'boardClearanceY' | 'yaw' | 'bank' | 'gear' | 'airborne'>,
+  surface: SurfaceSampler,
+): number[] {
+  const fp = DUEL_GEAR_FOOTPRINT[state.gear];
+  const up = state.airborne ? { x: 0, y: 1, z: 0 } : state.surfaceNormal;
+  const basis = buildGearBasis(up, state.yaw, state.bank);
+  const rootY = state.position.y + (state.airborne ? 0 : state.boardClearanceY);
+  const out: number[] = [];
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const lx = sx * fp.halfWidth;
+      const ly = fp.baseBottomOffset;
+      const lz = sz * fp.halfLen;
+      const wx = state.position.x + basis.right.x * lx + basis.up.x * ly + basis.forward.x * lz;
+      const wy = rootY + basis.right.y * lx + basis.up.y * ly + basis.forward.y * lz;
+      const wz = state.position.z + basis.right.z * lx + basis.up.z * ly + basis.forward.z * lz;
+      out.push(wy - surface.sampleSurface(wx, wz).height);
+    }
+  }
+  return out;
+}
+
 /**
  * Create an initial pure simulation state for Grinch at the start gate beside Rudolf.
  * `rng` is injectable so automated tests can verify exact ~50% win-rate balance deterministically.
@@ -97,9 +261,14 @@ export function createDuelRivalState(
   const magnitude = 0.032 + rng() * 0.036; // 3.2% .. 6.8% edge either way
   const raceForm = sprintTier * magnitude;
 
+  const startPos = { x: startX, y: ground.height, z: startZ };
+  const placement = computeDuelGearPlacement(startPos, 0, 0, gear, surface);
+
   return {
     gear,
-    position: { x: startX, y: ground.height, z: startZ },
+    position: startPos,
+    surfaceNormal: placement.surfaceNormal,
+    boardClearanceY: placement.boardClearanceY,
     velocity: { x: 0, y: 0, z: 0 },
     speed: 0,
     yaw: 0,
@@ -173,6 +342,9 @@ export function stepDuelRival(
     state.bank *= Math.max(0, 1 - safeDt * 5.0);
     state.airHeight = 0;
     state.airborne = false;
+    const finishPlacement = computeDuelGearPlacement(state.position, state.yaw, state.bank, state.gear, surface);
+    state.surfaceNormal = finishPlacement.surfaceNormal;
+    state.boardClearanceY = finishPlacement.boardClearanceY;
     return { justFinished: false, justLandedTrick: false, justCollectedGift: false };
   }
 
@@ -346,9 +518,17 @@ export function stepDuelRival(
     }
   }
 
-  // Ground vertical placement
+  // Ground vertical placement + slope-aligned normal & corner clearance so gear never sinks into snow
   const groundAfter = surface.sampleSurface(state.position.x, state.position.z);
   state.position.y = groundAfter.height + state.airHeight;
+  if (state.airborne) {
+    state.surfaceNormal = groundAfter.normal;
+    state.boardClearanceY = 0;
+  } else {
+    const placement = computeDuelGearPlacement(state.position, state.yaw, state.bank, state.gear, surface);
+    state.surfaceNormal = placement.surfaceNormal;
+    state.boardClearanceY = placement.boardClearanceY;
+  }
   state.progress = Math.min(1, Math.max(0, state.position.z / trackLen));
 
   // 4. Score accumulation (distance pace + gift grabs)
@@ -450,6 +630,17 @@ export class DuelGrinchVisual {
   private readonly beacon: THREE.Mesh;
   private readonly geos: THREE.BufferGeometry[] = [];
   private readonly mats: THREE.Material[] = [];
+  private readonly tmpUp = new THREE.Vector3(0, 1, 0);
+  private readonly tmpFwd = new THREE.Vector3(0, 0, 1);
+  private readonly tmpRight = new THREE.Vector3(1, 0, 0);
+  private readonly tmpBasis = new THREE.Matrix4();
+  private readonly tmpTargetQuat = new THREE.Quaternion();
+  private readonly tmpRollQuat = new THREE.Quaternion();
+  private readonly tmpSpinQuat = new THREE.Quaternion();
+  private readonly tmpPitchQuat = new THREE.Quaternion();
+  private readonly axisZ = new THREE.Vector3(0, 0, 1);
+  private readonly axisX = new THREE.Vector3(1, 0, 0);
+  private hasPose = false;
 
   constructor(gear: GearType) {
     this.root.name = 'DuelGrinchRival';
@@ -555,12 +746,51 @@ export class DuelGrinchVisual {
   }
 
   public update(dt: number, elapsedTime: number, state: DuelSimState, playerPos: Vec3): void {
-    this.root.position.set(state.position.x, state.position.y, state.position.z);
-    this.riderPivot.rotation.set(
-      state.airborne ? -0.18 : 0.12,
-      state.yaw + (state.airborne ? state.spinAngle : state.gear === 'saucer' ? elapsedTime * 2.2 : 0),
-      state.bank,
-    );
+    const yLift = state.airborne ? 0 : state.boardClearanceY;
+    this.root.position.set(state.position.x, state.position.y + yLift, state.position.z);
+
+    if (state.airborne) {
+      this.tmpUp.set(0, 1, 0);
+    } else {
+      this.tmpUp.set(state.surfaceNormal.x, state.surfaceNormal.y, state.surfaceNormal.z);
+      if (this.tmpUp.lengthSq() < 1e-6) this.tmpUp.set(0, 1, 0);
+      else this.tmpUp.normalize();
+    }
+
+    const sinY = Math.sin(state.yaw);
+    const cosY = Math.cos(state.yaw);
+    this.tmpFwd.set(sinY, 0, cosY);
+    const dotFU = this.tmpFwd.dot(this.tmpUp);
+    this.tmpFwd.addScaledVector(this.tmpUp, -dotFU);
+    if (this.tmpFwd.lengthSq() < 1e-6) this.tmpFwd.set(sinY, 0, cosY);
+    this.tmpFwd.normalize();
+    // Right-handed basis matching (0,1,0) x (0,0,1) = (1,0,0)
+    this.tmpRight.crossVectors(this.tmpUp, this.tmpFwd).normalize();
+
+    this.tmpBasis.makeBasis(this.tmpRight, this.tmpUp, this.tmpFwd);
+    this.tmpTargetQuat.setFromRotationMatrix(this.tmpBasis);
+
+    if (state.airborne) {
+      this.tmpSpinQuat.setFromAxisAngle(this.tmpUp, state.spinAngle);
+      this.tmpTargetQuat.premultiply(this.tmpSpinQuat);
+      this.tmpPitchQuat.setFromAxisAngle(this.axisX, -0.16);
+      this.tmpTargetQuat.multiply(this.tmpPitchQuat);
+    } else if (state.gear === 'saucer') {
+      this.tmpSpinQuat.setFromAxisAngle(this.tmpUp, elapsedTime * 2.2);
+      this.tmpTargetQuat.premultiply(this.tmpSpinQuat);
+    }
+
+    // Apply carving roll around local forward axis (+Z)
+    this.tmpRollQuat.setFromAxisAngle(this.axisZ, state.bank);
+    this.tmpTargetQuat.multiply(this.tmpRollQuat);
+
+    if (!this.hasPose || dt <= 0.02) {
+      this.riderPivot.quaternion.copy(this.tmpTargetQuat);
+      this.hasPose = true;
+    } else {
+      const alpha = Math.min(1, dt * 16);
+      this.riderPivot.quaternion.slerp(this.tmpTargetQuat, alpha);
+    }
 
     const isSeated = state.gear === 'sled' || state.gear === 'saucer';
     this.grinch.update(dt, elapsedTime, isSeated ? 'sit_sofa' : 'slope_ambush', {

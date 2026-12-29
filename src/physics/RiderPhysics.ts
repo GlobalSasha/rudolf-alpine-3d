@@ -351,6 +351,31 @@ function tryAbsorbWipeout(r: RiderState, speed = r.speed): boolean {
   return true;
 }
 
+function separateFromNeighbors(r: RiderState, surface: SurfaceSampler) {
+  const near = surface.getObstaclesNear(r.position.z, 6);
+  if (near.length === 0) return;
+  for (let pass = 0; pass < 2; pass++) {
+    let moved = false;
+    for (let i = 0; i < near.length; i++) {
+      const o = near[i];
+      if (r.position.y + 1.38 < o.y || r.position.y + RADIUS > o.y + o.height) continue;
+      const dx = r.position.x - o.x;
+      const dz = r.position.z - o.z;
+      const minDist = o.radius + RADIUS + 0.01;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist) {
+        const dist = Math.sqrt(distSq);
+        const nx = dist > 1e-4 ? dx / dist : (r.position.x < surface.sampleSurface(0, r.position.z).centerX ? 1 : -1);
+        const nz = dist > 1e-4 ? dz / dist : 0;
+        r.position.x = o.x + nx * minDist;
+        r.position.z = o.z + nz * minDist;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+}
+
 /** Sets a rider whose shield has just taken a trunk beside it, still going the same way. */
 function slipPast(r: RiderState, obs: ObstacleCollider, centerX: number) {
   const speed = length(r.velocity);
@@ -1403,8 +1428,13 @@ function tick(r: RiderState, input: RiderInput, surface: SurfaceSampler, weather
     if (shielded) {
       if (r.kidsAssist && dot(r.velocity, normal) < -2) r.velocity = scale(r.velocity, 0.8);
       glanceOff(r, normal, snow.centerX);
+      separateFromNeighbors(r, surface);
+      const after = surface.sampleSurface(r.position.x, r.position.z);
+      r.position.y = Math.max(r.position.y, after.height);
+      updateSurface(r, after);
     } else if (tryAbsorbWipeout(r, impactSpeed)) {
       slipPast(r, obs, snow.centerX);
+      separateFromNeighbors(r, surface);
       const beside = surface.sampleSurface(r.position.x, r.position.z);
       r.position.y = r.mode === 'ground' ? beside.height : Math.max(r.position.y, beside.height);
       updateSurface(r, beside);

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { SurfaceSampler, TrackDefinition, Vec3 } from '../core/Contracts';
+import type { ObstacleCollider, SurfaceSampler, TrackDefinition, Vec3 } from '../core/Contracts';
 import {
   ensureBoxUVs,
   getLeadedWindowTexture,
@@ -176,6 +176,7 @@ export class MagicTownWorld {
   private readonly chimneyOrigins: THREE.Vector3[] = [];
   private readonly smoke: ChimneySmoke;
   private readonly flues = new Map<string, THREE.Vector3>();
+  private readonly extraColliders: ObstacleCollider[] = [];
   private readonly matrix = new THREE.Matrix4();
   private readonly transform = new THREE.Object3D();
   private readonly actors: { pivot: THREE.Object3D; z: number; animate: (time: number) => void }[] = [];
@@ -1128,6 +1129,24 @@ export class MagicTownWorld {
 
   private snowPine(x: number, z: number, scale = 1, festive = false, yOverride?: number) {
     const y = yOverride ?? this.height(x, z);
+    if (z >= 14 && z <= this.track.length - 8) {
+      const c = this.surface.sampleSurface(0, z);
+      const dist = Math.abs(x - c.centerX);
+      if (dist <= c.trackHalfWidth + 20) {
+        const rawRadius = Math.min(1.25, Math.max(0.45, 0.48 * scale));
+        if (dist - rawRadius >= c.trackHalfWidth + 1.2) {
+          this.extraColliders.push({
+            id: `${this.track.id}-town-pine-${this.extraColliders.length}`,
+            kind: 'tree',
+            x,
+            y,
+            z,
+            radius: rawRadius,
+            height: Math.max(4.5, 6.4 * scale),
+          });
+        }
+      }
+    }
     const assetIdx = Math.abs(Math.round(x * 7 + z * 13)) % SPRUCE_ASSETS.length;
     const assetName = SPRUCE_ASSETS[assetIdx]!;
     const yaw = ((x * 0.37 + z * 0.19) % TAU);
@@ -2748,5 +2767,9 @@ export class MagicTownWorld {
         () => this.buildVillagerParts(coat, hat, i % 2 === 0, i % 5 === 0),
       );
     }
+  }
+
+  public getExtraColliders(): ObstacleCollider[] {
+    return this.extraColliders;
   }
 }

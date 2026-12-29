@@ -670,6 +670,28 @@ export class UIManager {
   private finishRouteDetailsEl!: HTMLDetailsElement;
   private starChimeTimers: number[] = [];
   private lastHudProgressPct = 0;
+  private lastHudKmh = -1;
+  private lastHudGear = '';
+  private lastHudSnow = '';
+  private lastHudScore = -1;
+  private lastHudGifts = '';
+  private lastHudPauseMeta = '';
+  private lastHudDuelText = '';
+  private lastHudDuelClass = '';
+  private lastHudHazardText = '';
+  private lastHudHazardClass = '';
+  private lastHudAlertText = '';
+  private lastHudAlertHidden = true;
+  private lastHudComboShown = false;
+  private lastHudComboText = '';
+  private lastHudComboScale = -1;
+  private lastHudProgressPctStr = '';
+  private lastHudBoostReady: boolean | null = null;
+  private lastHudBoostBurning: boolean | null = null;
+  private lastHudBoostPct = -1;
+  private comboPopRaf: number | null = null;
+  private calloutPopRaf: number | null = null;
+  private trickPopRaf: number | null = null;
   private toastEl!: HTMLElement;
   private weatherButtons: HTMLButtonElement[] = [];
   private muteButtons: HTMLButtonElement[] = [];
@@ -1181,25 +1203,49 @@ export class UIManager {
     this.boostDuration = burning ? Math.max(this.boostDuration, rider.boostTimer) : 0;
     const charge = burning ? rider.boostTimer / (this.boostDuration || 1) : rider.boostCharge;
     const percent = Math.round(Math.max(0, Math.min(1, charge)) * 100);
-    if (this.boostEl.getAttribute('aria-valuenow') !== String(percent)) {
+    if (this.lastHudBoostPct !== percent) {
+      this.lastHudBoostPct = percent;
       this.boostFillEl.style.transform = `scaleX(${percent / 100})`;
       this.boostEl.setAttribute('aria-valuenow', String(percent));
     }
-    this.boostEl.classList.toggle('ready', ready);
-    this.boostEl.classList.toggle('burning', burning);
+    if (this.lastHudBoostReady !== ready) {
+      this.lastHudBoostReady = ready;
+      this.boostEl.classList.toggle('ready', ready);
+    }
+    if (this.lastHudBoostBurning !== burning) {
+      this.lastHudBoostBurning = burning;
+      this.boostEl.classList.toggle('burning', burning);
+    }
     this.touchControls?.setBoost(ready, burning, this.kidsAssist);
 
     const kmh = Math.round(rider.speed * 3.6);
-    this.speedNumEl.textContent = String(kmh);
-    this.gearTagEl.textContent = GEAR_SHORT_LABELS[rider.gear] ?? 'Лыжи';
+    if (kmh !== this.lastHudKmh) {
+      this.lastHudKmh = kmh;
+      this.speedNumEl.textContent = String(kmh);
+    }
+    const gearLabel = GEAR_SHORT_LABELS[rider.gear] ?? 'Лыжи';
+    if (gearLabel !== this.lastHudGear) {
+      this.lastHudGear = gearLabel;
+      this.gearTagEl.textContent = gearLabel;
+    }
 
-    this.surfaceTagEl.textContent = SNOW_LABELS[rider.snowType];
-    this.surfaceTagEl.className = `alpine-surface-tag ${rider.snowType}`;
+    if (rider.snowType !== this.lastHudSnow) {
+      this.lastHudSnow = rider.snowType;
+      this.surfaceTagEl.textContent = SNOW_LABELS[rider.snowType];
+      this.surfaceTagEl.className = `alpine-surface-tag ${rider.snowType}`;
+    }
 
-    this.scoreValEl.textContent = score.score.toLocaleString('ru-RU');
-    this.giftsValEl.textContent = this.compactHud
+    if (score.score !== this.lastHudScore) {
+      this.lastHudScore = score.score;
+      this.scoreValEl.textContent = score.score.toLocaleString('ru-RU');
+    }
+    const giftsText = this.compactHud
       ? `${score.giftsCollected}/${score.totalGifts}`
       : `${score.giftsCollected} / ${score.totalGifts}`;
+    if (giftsText !== this.lastHudGifts) {
+      this.lastHudGifts = giftsText;
+      this.giftsValEl.textContent = giftsText;
+    }
 
     const resolvedTrack =
       activeTrack ??
@@ -1231,7 +1277,11 @@ export class UIManager {
     if (this.progressTimerEl.textContent !== time) this.progressTimerEl.textContent = time;
     this.lastHudProgressPct = Math.max(0, Math.min(100, Math.round(rider.progress * 100)));
     if (this.pauseMetaEl && resolvedName) {
-      this.pauseMetaEl.textContent = `${resolvedName} · ${this.lastHudProgressPct}%`;
+      const pauseMeta = `${resolvedName} · ${this.lastHudProgressPct}%`;
+      if (pauseMeta !== this.lastHudPauseMeta) {
+        this.lastHudPauseMeta = pauseMeta;
+        this.pauseMetaEl.textContent = pauseMeta;
+      }
     }
     // Run time stands still while paused or wiped out, so it counts seconds actually ridden.
     if (
@@ -1242,8 +1292,11 @@ export class UIManager {
       this.closeHint();
     }
     if (this.compactHud) {
-      const progress = Math.max(0, Math.min(1, rider.progress));
-      this.progressRailEl.style.setProperty('--progress', `${(progress * 100).toFixed(2)}%`);
+      const pctStr = `${(Math.max(0, Math.min(1, rider.progress)) * 100).toFixed(1)}%`;
+      if (pctStr !== this.lastHudProgressPctStr) {
+        this.lastHudProgressPctStr = pctStr;
+        this.progressRailEl.style.setProperty('--progress', pctStr);
+      }
     } else {
       this.trackMiniMap.update(rider, duel?.progress);
     }
@@ -1271,24 +1324,45 @@ export class UIManager {
         const lead = gap < 2 ? 'рядом' : `${duel.gapMeters < 0 ? 'впереди' : 'позади'} ${gap} м`;
         statusText = `Грумм · ${duel.grinchFinished ? 'финиш' : lead}`;
       }
-      this.duelPillEl.textContent = statusText;
-      this.duelPillEl.className = `alpine-duel-pill ${leadClass}`;
-    } else {
-      this.duelPillEl.className = 'alpine-duel-pill alpine-hidden';
+      const nextClass = `alpine-duel-pill ${leadClass}`;
+      if (statusText !== this.lastHudDuelText) {
+        this.lastHudDuelText = statusText;
+        this.duelPillEl.textContent = statusText;
+      }
+      if (nextClass !== this.lastHudDuelClass) {
+        this.lastHudDuelClass = nextClass;
+        this.duelPillEl.className = nextClass;
+      }
+    } else if (this.lastHudDuelClass !== 'alpine-duel-pill alpine-hidden') {
+      this.lastHudDuelClass = 'alpine-duel-pill alpine-hidden';
+      this.duelPillEl.className = this.lastHudDuelClass;
     }
 
     // Combo badge
     const showCombo = score.combo > 1.0 && score.comboTimer > 0;
-    this.comboBadgeEl.classList.toggle('alpine-hidden', !showCombo);
+    if (showCombo !== this.lastHudComboShown) {
+      this.lastHudComboShown = showCombo;
+      this.comboBadgeEl.classList.toggle('alpine-hidden', !showCombo);
+    }
     if (showCombo) {
-      this.comboTextEl.textContent = `×${score.combo.toFixed(2).replace(/\.00$/, '')}`;
-      const ratio = Math.max(0, Math.min(1, score.comboTimer / score.comboDuration));
-      this.comboFillEl.style.width = `${(ratio * 100).toFixed(1)}%`;
+      const comboText = `×${score.combo.toFixed(2).replace(/\.00$/, '')}`;
+      if (comboText !== this.lastHudComboText) {
+        this.lastHudComboText = comboText;
+        this.comboTextEl.textContent = comboText;
+      }
+      const scaleVal = Math.round(Math.max(0, Math.min(1, score.comboTimer / score.comboDuration)) * 100) / 100;
+      if (scaleVal !== this.lastHudComboScale) {
+        this.lastHudComboScale = scaleVal;
+        this.comboFillEl.style.transform = `scaleX(${scaleVal})`;
+      }
 
       if (score.combo > this.lastComboDisplayed) {
         this.comboBadgeEl.classList.remove('pop');
-        void this.comboBadgeEl.offsetWidth;
-        this.comboBadgeEl.classList.add('pop');
+        if (this.comboPopRaf !== null) cancelAnimationFrame(this.comboPopRaf);
+        this.comboPopRaf = requestAnimationFrame(() => {
+          this.comboPopRaf = null;
+          this.comboBadgeEl.classList.add('pop');
+        });
         window.setTimeout(() => this.comboBadgeEl.classList.remove('pop'), 180);
       }
     }
@@ -1318,23 +1392,47 @@ export class UIManager {
           break;
       }
       const symbol = HAZARD_ICONS[rider.upcomingHazard.kind];
-      this.hazardPillEl.textContent = this.compactHud ? `${symbol} ${dist} м` : label;
-      this.hazardPillEl.setAttribute('aria-label', label);
-      this.hazardPillEl.className = `alpine-hazard-pill ${kindClass}`;
-    } else {
-      this.hazardPillEl.className = 'alpine-hazard-pill alpine-hidden';
+      const text = this.compactHud ? `${symbol} ${dist} м` : label;
+      const nextClass = `alpine-hazard-pill ${kindClass}`;
+      if (text !== this.lastHudHazardText) {
+        this.lastHudHazardText = text;
+        this.hazardPillEl.textContent = text;
+        this.hazardPillEl.setAttribute('aria-label', label);
+      }
+      if (nextClass !== this.lastHudHazardClass) {
+        this.lastHudHazardClass = nextClass;
+        this.hazardPillEl.className = nextClass;
+      }
+    } else if (this.lastHudHazardClass !== 'alpine-hazard-pill alpine-hidden') {
+      this.lastHudHazardClass = 'alpine-hazard-pill alpine-hidden';
+      this.hazardPillEl.className = this.lastHudHazardClass;
     }
 
     // Contextual alerts
     if (rider.mode === 'wipeout') {
-      this.alertBannerEl.textContent = 'Падение! Рудольф поднимается…';
-      this.alertBannerEl.classList.remove('alpine-hidden');
+      const alertText = 'Падение! Рудольф поднимается…';
+      if (alertText !== this.lastHudAlertText) {
+        this.lastHudAlertText = alertText;
+        this.alertBannerEl.textContent = alertText;
+      }
+      if (this.lastHudAlertHidden) {
+        this.lastHudAlertHidden = false;
+        this.alertBannerEl.classList.remove('alpine-hidden');
+      }
     } else if (rider.offPiste) {
-      this.alertBannerEl.textContent = isTouchDevice()
+      const alertText = isTouchDevice()
         ? 'Вне трассы · нажмите ↺'
         : 'Вне трассы — вернитесь на склон или нажмите [R]';
-      this.alertBannerEl.classList.remove('alpine-hidden');
-    } else {
+      if (alertText !== this.lastHudAlertText) {
+        this.lastHudAlertText = alertText;
+        this.alertBannerEl.textContent = alertText;
+      }
+      if (this.lastHudAlertHidden) {
+        this.lastHudAlertHidden = false;
+        this.alertBannerEl.classList.remove('alpine-hidden');
+      }
+    } else if (!this.lastHudAlertHidden) {
+      this.lastHudAlertHidden = true;
       this.alertBannerEl.classList.add('alpine-hidden');
     }
   }
@@ -1555,8 +1653,11 @@ export class UIManager {
     this.trickPopupEl.textContent = text;
     this.trickPopupEl.classList.remove('alpine-hidden', 'fade-out');
     this.trickPopupEl.classList.remove('pop');
-    void this.trickPopupEl.offsetWidth;
-    this.trickPopupEl.classList.add('pop');
+    if (this.trickPopRaf !== null) cancelAnimationFrame(this.trickPopRaf);
+    this.trickPopRaf = requestAnimationFrame(() => {
+      this.trickPopRaf = null;
+      this.trickPopupEl.classList.add('pop');
+    });
 
     if (this.trickTimeout !== null) {
       window.clearTimeout(this.trickTimeout);
@@ -1576,8 +1677,11 @@ export class UIManager {
     if (this.compactHud && this.shownHint === 'riding') this.closeHint();
     this.calloutEl.textContent = text;
     this.calloutEl.className = `alpine-callout ${side}`;
-    void this.calloutEl.offsetWidth;
-    this.calloutEl.classList.add('pop');
+    if (this.calloutPopRaf !== null) cancelAnimationFrame(this.calloutPopRaf);
+    this.calloutPopRaf = requestAnimationFrame(() => {
+      this.calloutPopRaf = null;
+      this.calloutEl.classList.add('pop');
+    });
   }
 
   /** 0..1. Skips changes too small to see, so cruising at a steady speed leaves the DOM alone. */

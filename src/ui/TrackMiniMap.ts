@@ -80,6 +80,11 @@ export class TrackMiniMap {
   private totalLength = 280;
   private jumpNodes: Array<{ t: number; node: SVGGElement }> = [];
   private lastGear: GearType | null = null;
+  private lastMode: RiderState['mode'] | null = null;
+  private lastQProgress = -1;
+  private lastQDuel = -1;
+  private lastQEdge = 999;
+  private lastUpdateAt = 0;
   private reducedMotion = false;
 
   constructor() {
@@ -334,6 +339,34 @@ export class TrackMiniMap {
     if (!this.samples.length) return;
 
     const progress = clamp(rider.progress, 0, 1);
+    const qProgress = Math.round(progress * 2000);
+    const qDuel = typeof grinchProgress === 'number' && Number.isFinite(grinchProgress)
+      ? Math.round(clamp(grinchProgress, 0, 1) * 1000)
+      : -1;
+    const qEdge = Math.round(rider.edgeAngle * 20);
+    const stateChanged =
+      this.lastGear !== rider.gear ||
+      this.lastMode !== rider.mode ||
+      (qDuel === -1) !== (this.lastQDuel === -1);
+
+    const now = typeof performance !== 'undefined' ? performance.now() : 0;
+    if (
+      !stateChanged &&
+      qProgress === this.lastQProgress &&
+      qDuel === this.lastQDuel &&
+      qEdge === this.lastQEdge
+    ) {
+      return;
+    }
+    if (!stateChanged && now > 0 && this.lastUpdateAt > 0 && now - this.lastUpdateAt < 45) {
+      return;
+    }
+    this.lastUpdateAt = now;
+    this.lastQProgress = qProgress;
+    this.lastQDuel = qDuel;
+    this.lastQEdge = qEdge;
+    this.lastMode = rider.mode;
+
     const sample = this.evaluate(progress);
 
     if (typeof grinchProgress === 'number' && Number.isFinite(grinchProgress)) {

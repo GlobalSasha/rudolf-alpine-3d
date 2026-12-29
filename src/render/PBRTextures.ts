@@ -1849,6 +1849,29 @@ function lightenMaterialForPhotoDiffuse(mat: THREE.MeshStandardMaterial): void {
   mat.userData.__realDiffuseLightened = true;
 }
 
+const photoUpgradeQueue: Array<() => void> = [];
+let photoUpgradeRaf: number | null = null;
+
+function flushNextPhotoUpgrade(): void {
+  photoUpgradeRaf = null;
+  const next = photoUpgradeQueue.shift();
+  if (next) next();
+  if (photoUpgradeQueue.length > 0 && typeof requestAnimationFrame === 'function') {
+    photoUpgradeRaf = requestAnimationFrame(flushNextPhotoUpgrade);
+  }
+}
+
+function enqueuePhotoUpgrade(fn: () => void): void {
+  if (typeof requestAnimationFrame !== 'function') {
+    fn();
+    return;
+  }
+  photoUpgradeQueue.push(fn);
+  if (photoUpgradeRaf === null) {
+    photoUpgradeRaf = requestAnimationFrame(flushNextPhotoUpgrade);
+  }
+}
+
 function triggerRealTextureUpgrade(kind: PBRMaterialKind): void {
   const paths = REAL_PBR_PATHS[kind];
   if (!paths || realUpgradeStarted.has(kind)) return;
@@ -1871,71 +1894,75 @@ function triggerRealTextureUpgrade(kind: PBRMaterialKind): void {
     loader.loadAsync(paths.rough),
   ])
     .then(([diffTex, norTex, roughTex]) => {
-      if (myGen !== disposeGeneration) {
-        diffTex?.dispose();
-        norTex.dispose();
-        roughTex.dispose();
-        return;
-      }
-
-      if (diffTex) configurePhotoTexture(diffTex, true);
-      configurePhotoTexture(norTex, false);
-      configurePhotoTexture(roughTex, false);
-
-      // Also upgrade placeholder Texture images in-place so any cloned materials
-      // created before async load completed immediately inherit the 1K JPGs.
-      const prevSet = textureCache.get(kind);
-      if (prevSet) {
-        // WebGL2 texture storage is immutable. Release the smaller procedural
-        // allocation before uploading a photo through the same Texture handle.
-        prevSet.normalMap.dispose();
-        prevSet.roughnessMap.dispose();
-        if (diffTex && !paths.normalRoughOnly) {
-          prevSet.map.dispose();
-          prevSet.map.image = diffTex.image;
-          prevSet.map.needsUpdate = true;
-          retiredTextures.push(prevSet.map);
+      const applyUpgrade = () => {
+        if (myGen !== disposeGeneration) {
+          diffTex?.dispose();
+          norTex.dispose();
+          roughTex.dispose();
+          return;
         }
-        prevSet.normalMap.image = norTex.image;
-        prevSet.normalMap.needsUpdate = true;
-        prevSet.roughnessMap.image = roughTex.image;
-        prevSet.roughnessMap.needsUpdate = true;
-        retiredTextures.push(prevSet.normalMap, prevSet.roughnessMap);
-      }
 
-      const realSet: PBRTextureSet = {
-        map: diffTex && !paths.normalRoughOnly ? diffTex : (prevSet?.map ?? norTex),
-        normalMap: norTex,
-        roughnessMap: roughTex,
+        if (diffTex) configurePhotoTexture(diffTex, true);
+        configurePhotoTexture(norTex, false);
+        configurePhotoTexture(roughTex, false);
+
+        // Also upgrade placeholder Texture images in-place so any cloned materials
+        // created before async load completed immediately inherit the 1K JPGs.
+        const prevSet = textureCache.get(kind);
+        if (prevSet) {
+          // WebGL2 texture storage is immutable. Release the smaller procedural
+          // allocation before uploading a photo through the same Texture handle.
+          prevSet.normalMap.dispose();
+          prevSet.roughnessMap.dispose();
+          if (diffTex && !paths.normalRoughOnly) {
+            prevSet.map.dispose();
+            prevSet.map.image = diffTex.image;
+            prevSet.map.needsUpdate = true;
+            retiredTextures.push(prevSet.map);
+          }
+          prevSet.normalMap.image = norTex.image;
+          prevSet.normalMap.needsUpdate = true;
+          prevSet.roughnessMap.image = roughTex.image;
+          prevSet.roughnessMap.needsUpdate = true;
+          retiredTextures.push(prevSet.normalMap, prevSet.roughnessMap);
+        }
+
+        const realSet: PBRTextureSet = {
+          map: diffTex && !paths.normalRoughOnly ? diffTex : (prevSet?.map ?? norTex),
+          normalMap: norTex,
+          roughnessMap: roughTex,
+        };
+        textureCache.set(kind, realSet);
+        realLoadedKinds.add(kind);
+
+        const tracked = liveMaterialsByKind.get(kind);
+        if (tracked) {
+          for (const mat of tracked) {
+            const hadMap = Boolean(mat.map);
+            const hadNor = Boolean(mat.normalMap);
+            const hadRough = Boolean(mat.roughnessMap);
+            if (!paths.normalRoughOnly && diffTex && !mat.userData.__preserveColorTint) {
+              mat.map = realSet.map;
+              lightenMaterialForPhotoDiffuse(mat);
+            }
+            mat.normalMap = realSet.normalMap;
+            mat.roughnessMap = realSet.roughnessMap;
+            const tuning = MATERIAL_TUNING[kind];
+            if (tuning && !mat.userData.__preserveRoughness) {
+              mat.roughness = Math.min(1.0, Math.max(0.55, tuning.meanRoughness / 0.85));
+            }
+            if (
+              (!hadMap && Boolean(mat.map)) ||
+              (!hadNor && Boolean(mat.normalMap)) ||
+              (!hadRough && Boolean(mat.roughnessMap))
+            ) {
+              mat.needsUpdate = true;
+            }
+          }
+        }
       };
-      textureCache.set(kind, realSet);
-      realLoadedKinds.add(kind);
 
-      const tracked = liveMaterialsByKind.get(kind);
-      if (tracked) {
-        for (const mat of tracked) {
-          const hadMap = Boolean(mat.map);
-          const hadNor = Boolean(mat.normalMap);
-          const hadRough = Boolean(mat.roughnessMap);
-          if (!paths.normalRoughOnly && diffTex && !mat.userData.__preserveColorTint) {
-            mat.map = realSet.map;
-            lightenMaterialForPhotoDiffuse(mat);
-          }
-          mat.normalMap = realSet.normalMap;
-          mat.roughnessMap = realSet.roughnessMap;
-          const tuning = MATERIAL_TUNING[kind];
-          if (tuning && !mat.userData.__preserveRoughness) {
-            mat.roughness = Math.min(1.0, Math.max(0.55, tuning.meanRoughness / 0.85));
-          }
-          if (
-            (!hadMap && Boolean(mat.map)) ||
-            (!hadNor && Boolean(mat.normalMap)) ||
-            (!hadRough && Boolean(mat.roughnessMap))
-          ) {
-            mat.needsUpdate = true;
-          }
-        }
-      }
+      enqueuePhotoUpgrade(applyUpgrade);
     })
     .catch(() => {
       // Gracefully keep instant procedural PBR textures if any JPG fails to load
@@ -1985,6 +2012,11 @@ export function getPBRTextureSet(kind: PBRMaterialKind): PBRTextureSet {
 
 export function disposePBRTextures(): void {
   disposeGeneration++;
+  photoUpgradeQueue.length = 0;
+  if (photoUpgradeRaf !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(photoUpgradeRaf);
+    photoUpgradeRaf = null;
+  }
   for (const set of textureCache.values()) {
     set.map.dispose();
     set.normalMap.dispose();

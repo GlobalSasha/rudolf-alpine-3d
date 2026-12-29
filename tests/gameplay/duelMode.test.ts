@@ -3,9 +3,11 @@ import { TRACKS } from '../../src/data/tracks';
 import { TrackSurface } from '../../src/world/Surface';
 import {
   buildDuelLiveSnapshot,
+  computeDuelGearPlacement,
   createDuelRivalState,
   finalizeDuelResult,
   pickRandomDuelGear,
+  sampleDuelGearCornerClearances,
   stepDuelRival,
 } from '../../src/gameplay/DuelRival';
 import type { GearType, TrackId } from '../../src/core/Contracts';
@@ -176,5 +178,69 @@ describe('Duel Mode — Rudolf vs Grinch', () => {
 
     // Grinch should stay excitingly close visually rather than bolting 200m+ ahead
     expect(maxGap).toBeLessThan(95);
+  });
+
+  it('keeps all 4 corners of Grumm snowboard and skis above snow across steep, curved, and banked slopes', () => {
+    const steepTracks: TrackId[] = ['mausefalle', 'streif', 'starspire'];
+    for (const id of steepTracks) {
+      const track = TRACKS[id];
+      const surface = new TrackSurface(track);
+      for (const gear of ['snowboard', 'ski'] as const) {
+        const duel = createDuelRivalState(track, surface, 0, makeRng(101), gear);
+        for (let z = 25; z < track.length - 40; z += 45) {
+          const center = surface.sampleSurface(0, z);
+          for (const bank of [-0.55, -0.32, 0, 0.32, 0.55]) {
+            const x = center.centerX + Math.sin(z * 0.03) * (center.trackHalfWidth * 0.45);
+            const g = surface.sampleSurface(x, z);
+            const pos = { x, y: g.height, z };
+            const yaw = Math.sin(z * 0.02) * 0.35;
+            const placement = computeDuelGearPlacement(pos, yaw, bank, gear, surface);
+            const clearances = sampleDuelGearCornerClearances(
+              {
+                position: pos,
+                surfaceNormal: placement.surfaceNormal,
+                boardClearanceY: placement.boardClearanceY,
+                yaw,
+                bank,
+                gear,
+                airborne: false,
+              },
+              surface,
+            );
+            expect(clearances).toHaveLength(4);
+            for (const c of clearances) {
+              expect(c).toBeGreaterThanOrEqual(0.01);
+            }
+          }
+        }
+        // Also step through the real race loop on this steep track and verify zero corner sinking
+        let playerZ = 2;
+        for (let step = 0; step < 320; step++) {
+          playerZ += 20 * 0.05;
+          stepDuelRival(
+            duel,
+            0.05,
+            track,
+            surface,
+            [],
+            {
+              position: { x: 0, y: 0, z: playerZ },
+              speed: 20,
+              progress: Math.min(1, playerZ / track.length),
+              finished: false,
+              wipeoutCount: 0,
+              mode: 'ground',
+            },
+            makeRng(step + 5),
+          );
+          if (!duel.airborne) {
+            const clearances = sampleDuelGearCornerClearances(duel, surface);
+            for (const c of clearances) {
+              expect(c).toBeGreaterThanOrEqual(0.005);
+            }
+          }
+        }
+      }
+    }
   });
 });

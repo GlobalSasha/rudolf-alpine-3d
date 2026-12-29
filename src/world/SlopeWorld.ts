@@ -57,11 +57,21 @@ interface PickupVisual {
 }
 
 interface BurstParticle {
-  mesh: THREE.Mesh;
-  vel: THREE.Vector3;
+  px: number;
+  py: number;
+  pz: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
   age: number;
   life: number;
+  floorY: number;
+  color: THREE.Color;
 }
+
+const MAX_BURST_PARTICLES = 96;
 
 interface FeaturePart {
   mesh: THREE.InstancedMesh;
@@ -457,6 +467,9 @@ export class SlopeWorld {
     owned: { core: THREE.MeshStandardMaterial; halo: THREE.SpriteMaterial; inner: THREE.MeshBasicMaterial; outline: THREE.MeshBasicMaterial };
   } | null = null;
   private readonly burstParticles: BurstParticle[] = [];
+  private readonly burstMesh: THREE.InstancedMesh;
+  private readonly burstDummy = new THREE.Object3D();
+  private readonly burstTmpColor = new THREE.Color();
   private readonly burstGeo: THREE.BufferGeometry;
   private readonly burstGoldMat: THREE.MeshStandardMaterial;
   private readonly burstRedMat: THREE.MeshStandardMaterial;
@@ -507,6 +520,7 @@ export class SlopeWorld {
   private iceReflections: IceReflectionLayer | null = null;
   private cloudSea: THREE.InstancedMesh | null = null;
   private cloudSeaData: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; phase: number; drift: number }> = [];
+  private cloudAnimAccum = 0.05;
   private readonly cloudDummy = new THREE.Object3D();
   private nightTrailGroup: THREE.Group | null = null;
   private nightLightPools: LightPools | null = null;
@@ -631,6 +645,25 @@ export class SlopeWorld {
         roughness: 0.25,
       }),
     );
+    // Single pre-allocated pooled InstancedMesh for all gameplay bursts (gifts, stars, gates, snowmen, near-miss)
+    // Eliminates runtime new THREE.Mesh / group.add / VAO churn & GC spikes mid-ride.
+    const burstPoolMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.55,
+        roughness: 0.25,
+        metalness: 0.1,
+      }),
+    );
+    this.burstMesh = new THREE.InstancedMesh(this.burstGeo, burstPoolMat, MAX_BURST_PARTICLES);
+    this.burstMesh.name = 'SlopeBurstParticlesPool';
+    this.burstMesh.setColorAt(0, new THREE.Color(0xffe066));
+    this.burstMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.burstMesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+    this.burstMesh.count = 0;
+    this.burstMesh.frustumCulled = false;
+    this.burstMesh.visible = false;
 
     const additive = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false };
     this.particles = new THREE.InstancedMesh(
@@ -643,6 +676,7 @@ export class SlopeWorld {
     this.particles.frustumCulled = false;
     this.particles.visible = false;
     this.finishEffects.add(this.particles);
+    this.finishEffects.add(this.burstMesh);
 
     const pixels = new Uint8Array(64 * 64 * 4).fill(255);
     for (let i = 0; i < 64 * 64; i++) {
@@ -670,10 +704,6 @@ export class SlopeWorld {
     const hidden: THREE.Object3D[] = [];
     const culled: THREE.Mesh[] = [];
     const empty: THREE.InstancedMesh[] = [];
-    // A gate can be the first non-instanced spark on the mobile render path.
-    const sparks = this.town ? [this.burstGoldMat, this.burstRedMat, this.chevCyanMat, this.snowChunkMat]
-      .flatMap(mat => mat ? [new THREE.Mesh(this.burstGeo, mat)] : []) : [];
-    for (const mesh of sparks) this.finishEffects.add(mesh);
     this.finishEffects.scale.setScalar(0);
     this.finishEffects.traverse(obj => {
       if (!obj.visible) {
@@ -693,7 +723,6 @@ export class SlopeWorld {
       render();
       this.needsFinishWarmup = false;
     } finally {
-      for (const mesh of sparks) mesh.removeFromParent();
       this.finishEffects.scale.setScalar(1);
       for (const obj of hidden) obj.visible = false;
       for (const mesh of culled) mesh.frustumCulled = true;
@@ -731,6 +760,7 @@ export class SlopeWorld {
     if (town) {
       this.buildFinishArch(propsRoot);
       this.town = new MagicTownWorld(this.track, this.surface, townGlb, spruceRoot, this.mobileLite, this.beamSpecs);
+      this.surface.registerObstacles?.(this.town.getExtraColliders());
       this.group.add(this.town.root);
     } else if (isFreeride) {
       // Pure wild high-mountain powder freeride: zero lifts, zero huts, zero fences, zero piste markers, zero Grumm ambush!
@@ -2306,6 +2336,7 @@ export class SlopeWorld {
     const layers = isTaiga ? 4 : isFreeride ? 1 : 3;
     const cliffOutcrops: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; rx: number; rz: number }> = [];
     const snowMounds: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }> = [];
+    const extraForestColliders: ObstacleCollider[] = [];
     for (let z = -14; z < this.track.length + 55; z += stepZ) {
       for (const side of [-1, 1]) {
         for (let l = 0; l < layers; l++) {
@@ -2328,18 +2359,34 @@ export class SlopeWorld {
           // Taiga glade is dominated by towering snow-laden spruces & firs
           const speciesIdx = isTaiga ? (nextRand() < 0.78 ? (nextRand() < 0.5 ? 0 : 1) : 2) : pickSpecies(false);
           const baseScale = isTaiga ? 1.02 + nextRand() * 0.88 : 0.80 + nextRand() * 0.72;
+          const scaleXZ = baseScale * (0.86 + nextRand() * 0.30);
+          const scaleY = baseScale * (isTaiga ? 0.96 + nextRand() * 0.48 : 0.82 + nextRand() * 0.46);
           treeTransforms.push({
             x,
             y: s.height - 0.18,
             z: tz,
-            scaleXZ: baseScale * (0.86 + nextRand() * 0.30),
-            scaleY: baseScale * (isTaiga ? 0.96 + nextRand() * 0.48 : 0.82 + nextRand() * 0.46),
+            scaleXZ,
+            scaleY,
             rotY: nextRand() * Math.PI * 2,
             tiltX: (nextRand() - 0.5) * (isTaiga ? 0.08 : 0.12),
             tiltZ: (nextRand() - 0.5) * (isTaiga ? 0.08 : 0.12),
             speciesIdx,
             tint: 0.84 + nextRand() * 0.28,
           });
+          if (tz >= 14 && tz <= this.track.length - 10 && offset <= tCenter.trackHalfWidth + 19.5) {
+            const radius = THREE.MathUtils.clamp(0.45 * scaleXZ, 0.42, 1.15);
+            if (Math.abs(x - tCenter.centerX) - radius >= tCenter.trackHalfWidth + 1.6) {
+              extraForestColliders.push({
+                id: `${this.track.id}-forest-tree-${extraForestColliders.length}`,
+                kind: 'tree',
+                x,
+                y: s.height,
+                z: tz,
+                radius,
+                height: Math.max(4.5, 6.2 * scaleY),
+              });
+            }
+          }
         }
 
         // Lush snowy mugo bushes + natural wind-sculpted snow pillows along the off-piste treeline
@@ -2351,18 +2398,34 @@ export class SlopeWorld {
             const bx = bCenter.centerX + side * bushOffset;
             const bs = this.surface.sampleSurface(bx, bz);
             const bScale = 0.68 + nextRand() * 0.68;
+            const scaleXZ = bScale * (0.9 + nextRand() * 0.34);
+            const scaleY = bScale * (0.82 + nextRand() * 0.32);
             treeTransforms.push({
               x: bx,
               y: bs.height - 0.12,
               z: bz,
-              scaleXZ: bScale * (0.9 + nextRand() * 0.34),
-              scaleY: bScale * (0.82 + nextRand() * 0.32),
+              scaleXZ,
+              scaleY,
               rotY: nextRand() * Math.PI * 2,
               tiltX: (nextRand() - 0.5) * 0.08,
               tiltZ: (nextRand() - 0.5) * 0.08,
               speciesIdx: 5,
               tint: 0.88 + nextRand() * 0.22,
             });
+            if (bz >= 14 && bz <= this.track.length - 10 && bushOffset <= bCenter.trackHalfWidth + 19.5) {
+              const radius = THREE.MathUtils.clamp(0.55 * scaleXZ, 0.45, 1.05);
+              if (Math.abs(bx - bCenter.centerX) - radius >= bCenter.trackHalfWidth + 1.6) {
+                extraForestColliders.push({
+                  id: `${this.track.id}-forest-bush-${extraForestColliders.length}`,
+                  kind: 'tree',
+                  x: bx,
+                  y: bs.height,
+                  z: bz,
+                  radius,
+                  height: Math.max(1.1, 1.45 * scaleY),
+                });
+              }
+            }
           }
         }
 
@@ -2388,6 +2451,20 @@ export class SlopeWorld {
               rx: (nextRand() - 0.5) * 0.35,
               rz: (nextRand() - 0.5) * 0.35,
             });
+            if (cz >= 14 && cz <= this.track.length - 10 && cliffOff <= cCenter.trackHalfWidth + 24.0) {
+              const radius = THREE.MathUtils.clamp(Math.max(sx, sz) * 0.48, 1.1, 3.8);
+              if (Math.abs(cx - cCenter.centerX) - radius >= cCenter.trackHalfWidth + 1.6) {
+                extraForestColliders.push({
+                  id: `${this.track.id}-cliff-outcrop-${extraForestColliders.length}`,
+                  kind: 'rock',
+                  x: cx,
+                  y: cs.height,
+                  z: cz,
+                  radius,
+                  height: Math.max(2.0, sy * 1.15),
+                });
+              }
+            }
           }
         }
 
@@ -2411,6 +2488,10 @@ export class SlopeWorld {
           }
         }
       }
+    }
+
+    if (extraForestColliders.length > 0) {
+      this.surface.registerObstacles?.(extraForestColliders);
     }
 
     // Build multi-species InstancedMesh Alpine forest
@@ -4280,11 +4361,30 @@ export class SlopeWorld {
     px: number, py: number, pz: number,
     vx: number, vy: number, vz: number,
     life: number,
+    floorY?: number,
   ): void {
-    const mesh = new THREE.Mesh(this.burstGeo, mat);
-    mesh.position.set(px, py, pz);
-    this.group.add(mesh);
-    this.burstParticles.push({ mesh, vel: new THREE.Vector3(vx, vy, vz), age: 0, life });
+    const resolvedFloor = floorY ?? (this.surface.sampleSurface(px, pz).height + 0.08);
+    const stdMat = mat as THREE.MeshStandardMaterial;
+    const srcColor = stdMat.color ?? this.burstTmpColor.setHex(0xffe066);
+    if (this.burstParticles.length >= MAX_BURST_PARTICLES) {
+      // Recycle the oldest slot instead of allocating new objects
+      const oldest = this.burstParticles.shift()!;
+      oldest.px = px; oldest.py = py; oldest.pz = pz;
+      oldest.vx = vx; oldest.vy = vy; oldest.vz = vz;
+      oldest.rx = 0; oldest.ry = 0;
+      oldest.age = 0; oldest.life = life;
+      oldest.floorY = resolvedFloor;
+      oldest.color.copy(srcColor);
+      this.burstParticles.push(oldest);
+      return;
+    }
+    this.burstParticles.push({
+      px, py, pz, vx, vy, vz,
+      rx: 0, ry: 0,
+      age: 0, life,
+      floorY: resolvedFloor,
+      color: srcColor.clone(),
+    });
   }
 
   /** Writes base * anim * local for every part of a record. */
@@ -4412,26 +4512,23 @@ export class SlopeWorld {
     visual.collected = true;
     visual.popTimer = 0.26;
 
-    // Spawn sparkle burst at gift location
-    const burstCount = visual.golden ? 20 : 12;
+    // Spawn sparkle burst at gift location (zero allocations via pooled InstancedMesh)
+    const burstCount = visual.golden ? 18 : 12;
     const mat = visual.golden ? this.burstGoldMat : this.burstRedMat;
+    const { x, y, z } = visual.root.position;
+    const floorY = this.surface.sampleSurface(x, z).height + 0.08;
     for (let i = 0; i < burstCount; i++) {
-      const pMesh = new THREE.Mesh(this.burstGeo, mat);
-      pMesh.position.copy(visual.root.position);
       const ang = (i / burstCount) * Math.PI * 2 + Math.random() * 0.3;
       const spd = 2.8 + Math.random() * 3.8;
-      const vel = new THREE.Vector3(
+      this.spawnBurst(
+        mat,
+        x, y, z,
         Math.cos(ang) * spd,
         2.6 + Math.random() * 3.4,
         Math.sin(ang) * spd,
+        0.48 + Math.random() * 0.28,
+        floorY,
       );
-      this.group.add(pMesh);
-      this.burstParticles.push({
-        mesh: pMesh,
-        vel,
-        age: 0,
-        life: 0.48 + Math.random() * 0.28,
-      });
     }
   }
 
@@ -4463,8 +4560,9 @@ export class SlopeWorld {
       this.applyTreeShakeMatrix(sh.record, this.treeSpeciesGroups[sh.record.speciesIdx], 0, sh.dirX, sh.dirZ);
     }
     this.activeTreeShakes.length = 0;
-    for (const bp of this.burstParticles) this.group.remove(bp.mesh);
     this.burstParticles.length = 0;
+    this.burstMesh.count = 0;
+    this.burstMesh.visible = false;
     this.highlightRail(null);
 
     if (this.finishArch) this.finishArch.visible = true;
@@ -4808,17 +4906,21 @@ export class SlopeWorld {
       this.resortProps.update(safeDt, elapsedTime, focusZ);
     }
     if (this.cloudSea && this.cloudSeaData.length > 0) {
-      for (let i = 0; i < this.cloudSeaData.length; i++) {
-        const c = this.cloudSeaData[i]!;
-        const driftX = Math.sin(elapsedTime * 0.055 * c.drift + c.phase) * 7.5;
-        const bobY = Math.cos(elapsedTime * 0.11 + c.phase) * 0.85;
-        this.cloudDummy.position.set(c.x + driftX, c.y + bobY, c.z);
-        this.cloudDummy.rotation.set(0, c.ry, 0);
-        this.cloudDummy.scale.set(c.sx, c.sy, c.sz);
-        this.cloudDummy.updateMatrix();
-        this.cloudSea.setMatrixAt(i, this.cloudDummy.matrix);
+      this.cloudAnimAccum += safeDt;
+      if (this.cloudAnimAccum >= 0.05) {
+        this.cloudAnimAccum = 0;
+        for (let i = 0; i < this.cloudSeaData.length; i++) {
+          const c = this.cloudSeaData[i]!;
+          const driftX = Math.sin(elapsedTime * 0.055 * c.drift + c.phase) * 7.5;
+          const bobY = Math.cos(elapsedTime * 0.11 + c.phase) * 0.85;
+          this.cloudDummy.position.set(c.x + driftX, c.y + bobY, c.z);
+          this.cloudDummy.rotation.set(0, c.ry, 0);
+          this.cloudDummy.scale.set(c.sx, c.sy, c.sz);
+          this.cloudDummy.updateMatrix();
+          this.cloudSea.setMatrixAt(i, this.cloudDummy.matrix);
+        }
+        this.cloudSea.instanceMatrix.needsUpdate = true;
       }
-      this.cloudSea.instanceMatrix.needsUpdate = true;
     }
     if (this.nightMotes) {
       const mMat = this.nightMotes.material as THREE.PointsMaterial;
@@ -4980,29 +5082,45 @@ export class SlopeWorld {
       this.updatePickup(visual, safeDt, elapsedTime);
     }
 
-    // Update gift-collect sparkle bursts
-    for (let i = this.burstParticles.length - 1; i >= 0; i--) {
-      const bp = this.burstParticles[i];
-      bp.age += safeDt;
-      if (bp.age >= bp.life) {
-        this.group.remove(bp.mesh);
-        this.burstParticles.splice(i, 1);
-        continue;
+    // Update pooled sparkle/snow bursts (single InstancedMesh draw call, zero runtime allocations)
+    if (this.burstParticles.length > 0) {
+      let writeIdx = 0;
+      for (let i = 0; i < this.burstParticles.length; i++) {
+        const bp = this.burstParticles[i];
+        bp.age += safeDt;
+        if (bp.age >= bp.life) continue;
+        bp.vy -= 9.5 * safeDt;
+        bp.px += bp.vx * safeDt;
+        bp.py += bp.vy * safeDt;
+        bp.pz += bp.vz * safeDt;
+        if (bp.py < bp.floorY && bp.vy < 0) {
+          bp.py = bp.floorY;
+          bp.vy = -bp.vy * 0.42;
+          bp.vx *= 0.78;
+          bp.vz = bp.vz * 0.78 + 1.4;
+        }
+        bp.rx += safeDt * 7.0;
+        bp.ry += safeDt * 9.0;
+        const s = Math.max(0.01, 1.0 - bp.age / bp.life);
+        this.burstDummy.position.set(bp.px, bp.py, bp.pz);
+        this.burstDummy.rotation.set(bp.rx, bp.ry, 0);
+        this.burstDummy.scale.setScalar(s);
+        this.burstDummy.updateMatrix();
+        this.burstMesh.setMatrixAt(writeIdx, this.burstDummy.matrix);
+        this.burstMesh.setColorAt(writeIdx, bp.color);
+        if (writeIdx !== i) this.burstParticles[writeIdx] = bp;
+        writeIdx++;
       }
-      bp.vel.y -= 9.5 * safeDt;
-      bp.mesh.position.addScaledVector(bp.vel, safeDt);
-      // Physical ground bounce for shattered snow/ice chunks & tumbling sparkle debris
-      const groundY = this.surface.sampleSurface(bp.mesh.position.x, bp.mesh.position.z).height + 0.08;
-      if (bp.mesh.position.y < groundY && bp.vel.y < 0) {
-        bp.mesh.position.y = groundY;
-        bp.vel.y = -bp.vel.y * 0.42;
-        bp.vel.x *= 0.78;
-        bp.vel.z = bp.vel.z * 0.78 + 1.4;
+      this.burstParticles.length = writeIdx;
+      this.burstMesh.count = writeIdx;
+      this.burstMesh.visible = writeIdx > 0;
+      if (writeIdx > 0) {
+        this.burstMesh.instanceMatrix.needsUpdate = true;
+        this.burstMesh.instanceColor!.needsUpdate = true;
       }
-      bp.mesh.rotation.x += safeDt * 7.0;
-      bp.mesh.rotation.y += safeDt * 9.0;
-      const s = Math.max(0.01, 1.0 - bp.age / bp.life);
-      bp.mesh.scale.setScalar(s);
+    } else if (this.burstMesh.visible) {
+      this.burstMesh.count = 0;
+      this.burstMesh.visible = false;
     }
 
     if (this.iceReflections && riderPos) {
@@ -5213,10 +5331,10 @@ export class SlopeWorld {
     }
     this.nightMotes = null;
 
-    for (const bp of this.burstParticles) {
-      this.group.remove(bp.mesh);
-    }
     this.burstParticles.length = 0;
+    this.burstMesh.count = 0;
+    this.burstMesh.visible = false;
+    this.burstMesh.dispose();
 
     this.particles.dispose();
     this.fireworkRockets.length = 0;
