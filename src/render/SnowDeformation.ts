@@ -31,6 +31,8 @@ export class SnowDeformationSystem {
   private initialized = false;
   private enabled = false;
   private dirty = false;
+  private frameTick = 0;
+  private forceFlush = false;
 
   private prevRiderValid = false;
   private prevRiderX = 0;
@@ -73,6 +75,8 @@ export class SnowDeformationSystem {
     this.prevRiderValid = false;
     this.wasInAir = false;
     this.wasWipeout = false;
+    this.frameTick = 0;
+    this.forceFlush = false;
     this.texture.needsUpdate = true;
     this.dirty = false;
   }
@@ -98,6 +102,7 @@ export class SnowDeformationSystem {
       this.initialized = true;
       this.syncOrigin();
       this.dirty = true;
+      this.forceFlush = true;
       return;
     }
 
@@ -130,6 +135,7 @@ export class SnowDeformationSystem {
     this.originCellZ = targetCellZ;
     this.syncOrigin();
     this.dirty = true;
+    this.forceFlush = true;
   }
 
   /** Stamp gear-specific 3D snow grooves, raised carve berms, and crash craters. */
@@ -250,7 +256,8 @@ export class SnowDeformationSystem {
     if (!this.enabled) return;
     this.updateFocus(worldX, worldZ);
     this.stampTrench(worldX, worldZ, radius, depth, rim);
-    this.flush();
+    this.forceFlush = true;
+    this.flush(true);
   }
 
   /** Sample current encoded depth [0..1] at a world coordinate (useful for tests & QA). */
@@ -343,10 +350,12 @@ export class SnowDeformationSystem {
     this.origin.set(this.originCellX * CELL_SIZE, this.originCellZ * CELL_SIZE);
   }
 
-  private flush(): void {
-    if (this.dirty) {
+  private flush(force = false): void {
+    if (!this.dirty) return;
+    if (force || this.forceFlush || (this.frameTick++ & 1) === 0) {
       this.texture.needsUpdate = true;
       this.dirty = false;
+      this.forceFlush = false;
     }
   }
 

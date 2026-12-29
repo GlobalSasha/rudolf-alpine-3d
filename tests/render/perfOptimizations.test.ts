@@ -77,10 +77,10 @@ describe('Deep performance pass #2 invariants', () => {
     };
 
     const chunks = [
-      makeChunk(0, 160),      // near + shadow at focusZ=0 (state 3)
-      makeChunk(240, 400),    // near no-shadow at focusZ=0 (state 2)
-      makeChunk(640, 800),    // far LOD at focusZ=0 (state 1)
-      makeChunk(1400, 1560),  // culled beyond farDist=1250 (state 0)
+      makeChunk(0, 80),       // near + shadow at focusZ=0 (state 3)
+      makeChunk(120, 200),    // near no-shadow at focusZ=0 (state 2: 90 < 120 <= 165)
+      makeChunk(520, 600),    // far LOD at focusZ=0 (state 1: 165 < 520 <= 1000)
+      makeChunk(1200, 1280),  // culled beyond farDist=1000 (state 0)
     ];
 
     const fake = Object.create(SlopeWorld.prototype) as {
@@ -109,8 +109,8 @@ describe('Deep performance pass #2 invariants', () => {
     expect(chunks[3]!.highMeshes[0]!.visible).toBe(false);
     expect(chunks[3]!.lodMeshes[0]!.visible).toBe(false);
 
-    // Advance down the slope: chunk 0 is now behind camera (> 55 m), chunk 3 is in shadow range
-    fake.updateTreeChunkLods(1300);
+    // Advance down the slope: chunk 0 is now behind camera (> 32 m), chunk 3 is in shadow range (<= 1140 + 90)
+    fake.updateTreeChunkLods(1140);
     expect(chunks.map((c) => c.lastState)).toEqual([0, 0, 0, 3]);
     expect(chunks[0]!.highMeshes[0]!.visible).toBe(false);
     expect(chunks[0]!.lodMeshes[0]!.visible).toBe(false);

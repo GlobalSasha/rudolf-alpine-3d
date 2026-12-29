@@ -479,6 +479,8 @@ export class SlopeWorld {
   // Jump flags & finish line celebration fireworks
   private readonly jumpFlagAnims: JumpFlagAnim[] = [];
   private readonly wildlifeSpectators: WildlifeSpectator[] = [];
+  private readonly slalomGateRoots: Array<{ root: THREE.Object3D; z: number }> = [];
+  private readonly slopeChaletRoots: Array<{ root: THREE.Object3D; z: number }> = [];
   private readonly finishArchOrigin = new THREE.Vector3();
   private readonly pendingFireworks: PendingFirework[] = [];
   private readonly fireworkRockets: FireworkRocket[] = [];
@@ -778,6 +780,7 @@ export class SlopeWorld {
     // 5. Animated 3D Gifts with glowing sparkle rings
     this.buildGifts(propsRoot);
     this.buildPickups();
+    this.applyDistanceCulling(0);
   }
 
   /**
@@ -2498,6 +2501,7 @@ export class SlopeWorld {
         });
 
         village.add(instance);
+        this.slopeChaletRoots.push({ root: instance, z: p.z });
         colliders.push({
           id: `golden-chalet-${i}`,
           kind: 'rock',
@@ -3023,7 +3027,7 @@ export class SlopeWorld {
 
         const invRoot = new THREE.Matrix4();
         const combinedMat = new THREE.Matrix4();
-        const CHUNK_Z = 160;
+        const CHUNK_Z = 80;
         const chunkMap = new Map<
           number,
           {
@@ -3394,6 +3398,7 @@ export class SlopeWorld {
           }
         });
         this.group.add(clone);
+        this.slalomGateRoots.push({ root: clone, z: g.z });
       }
       return;
     }
@@ -4770,7 +4775,9 @@ export class SlopeWorld {
       }
       this.delivery.update(dt);
     }
-    this.updateTreeChunkLods(riderPos ? riderPos.z : this.lastTreeFocusZ);
+    const focusZ = riderPos ? riderPos.z : this.lastTreeFocusZ;
+    this.updateTreeChunkLods(focusZ);
+    this.applyDistanceCulling(focusZ);
     if (this.tunnelPoolLights.length > 0 && this.tunnelLightAnchors.length > this.tunnelPoolLights.length) {
       const fz = riderPos ? riderPos.z : 0;
       let best0 = -1, best0D = Infinity, best1 = -1, best1D = Infinity;
@@ -4798,7 +4805,7 @@ export class SlopeWorld {
       this.mountainRange.update(weather, sunDir);
     }
     if (this.resortProps) {
-      this.resortProps.update(safeDt, elapsedTime);
+      this.resortProps.update(safeDt, elapsedTime, focusZ);
     }
     if (this.cloudSea && this.cloudSeaData.length > 0) {
       for (let i = 0; i < this.cloudSeaData.length; i++) {
@@ -4824,6 +4831,12 @@ export class SlopeWorld {
       const cheerLerp = 1 - Math.exp(-safeDt * 6.5);
       for (let i = 0; i < this.wildlifeSpectators.length; i++) {
         const w = this.wildlifeSpectators[i];
+        const ahead = w.baseZ - focusZ;
+        if (ahead <= -25 || ahead >= 170) {
+          w.root.visible = false;
+          continue;
+        }
+        w.root.visible = true;
         let targetCheer = 0;
         let dx = 0;
         let dz = 0;
@@ -4935,12 +4948,10 @@ export class SlopeWorld {
         continue;
       }
 
-      // On a straight boulevard every distant parcel otherwise enters the frustum.
-      if (this.town && riderPos) {
-        const ahead = visual.root.position.z - riderPos.z;
-        visual.root.visible = ahead > -25 && ahead < 165;
-        if (!visual.root.visible) continue;
-      }
+      // Distance-cull uncollected gifts across every track so far gifts do not burn draw calls.
+      const ahead = visual.root.position.z - focusZ;
+      visual.root.visible = ahead > -25 && ahead < 190;
+      if (!visual.root.visible) continue;
       visual.root.rotation.y = elapsedTime * (visual.golden ? 2.1 : 1.45) + visual.phase;
       visual.root.position.y = visual.baseY + Math.sin(elapsedTime * 2.8 + visual.phase) * 0.18;
       visual.ring.rotation.z = -elapsedTime * 1.8;
@@ -4950,11 +4961,23 @@ export class SlopeWorld {
 
     for (let i = 0; i < this.stars.length; i++) {
       const visual = this.starVisuals.get(this.stars[i].id);
-      if (visual) this.updatePickup(visual, safeDt, elapsedTime);
+      if (!visual) continue;
+      if (!visual.collected) {
+        const ahead = visual.root.position.z - focusZ;
+        visual.root.visible = ahead > -25 && ahead < 195;
+        if (!visual.root.visible) continue;
+      }
+      this.updatePickup(visual, safeDt, elapsedTime);
     }
     for (let i = 0; i < this.powerUps.length; i++) {
       const visual = this.powerUpVisuals.get(this.powerUps[i].id);
-      if (visual) this.updatePickup(visual, safeDt, elapsedTime);
+      if (!visual) continue;
+      if (!visual.collected) {
+        const ahead = visual.root.position.z - focusZ;
+        visual.root.visible = ahead > -25 && ahead < 195;
+        if (!visual.root.visible) continue;
+      }
+      this.updatePickup(visual, safeDt, elapsedTime);
     }
 
     // Update gift-collect sparkle bursts
@@ -5031,15 +5054,49 @@ export class SlopeWorld {
     this.updateTreeChunkLods(this.lastTreeFocusZ);
   }
 
+  private applyDistanceCulling(focusZ: number): void {
+    for (let i = 0; i < this.slalomGateRoots.length; i++) {
+      const g = this.slalomGateRoots[i]!;
+      const ahead = g.z - focusZ;
+      g.root.visible = ahead > -25 && ahead < 195;
+    }
+    for (let i = 0; i < this.slopeChaletRoots.length; i++) {
+      const c = this.slopeChaletRoots[i]!;
+      const ahead = c.z - focusZ;
+      c.root.visible = ahead > -45 && ahead < 340;
+    }
+    for (let i = 0; i < this.wildlifeSpectators.length; i++) {
+      const w = this.wildlifeSpectators[i]!;
+      const ahead = w.baseZ - focusZ;
+      w.root.visible = ahead > -25 && ahead < 170;
+    }
+    for (const visual of this.giftVisuals.values()) {
+      if (visual.collected || visual.pulled) continue;
+      const ahead = visual.root.position.z - focusZ;
+      visual.root.visible = ahead > -25 && ahead < 190;
+    }
+    for (const visual of this.starVisuals.values()) {
+      if (visual.collected) continue;
+      const ahead = visual.root.position.z - focusZ;
+      visual.root.visible = ahead > -25 && ahead < 195;
+    }
+    for (const visual of this.powerUpVisuals.values()) {
+      if (visual.collected) continue;
+      const ahead = visual.root.position.z - focusZ;
+      visual.root.visible = ahead > -25 && ahead < 195;
+    }
+    this.resortProps?.cullProps(focusZ);
+  }
+
   public updateTreeChunkLods(focusZ: number): void {
     this.lastTreeFocusZ = focusZ;
-    const nearDist = this.fastTerrain ? 220 : 320;
-    const shadowDist = this.fastTerrain ? 110 : 160;
-    const farDist = this.fastTerrain ? 820 : 1250;
+    const nearDist = this.fastTerrain ? 120 : 165;
+    const shadowDist = this.fastTerrain ? 60 : 90;
+    const farDist = this.fastTerrain ? 720 : 1000;
     for (let i = 0; i < this.treeChunkLods.length; i++) {
       const chunk = this.treeChunkLods[i]!;
       let state: number;
-      if (chunk.maxZ < focusZ - 55 || chunk.minZ > focusZ + farDist) {
+      if (chunk.maxZ < focusZ - 32 || chunk.minZ > focusZ + farDist) {
         state = 0;
       } else if (chunk.minZ <= focusZ + shadowDist) {
         state = 3;
@@ -5065,12 +5122,24 @@ export class SlopeWorld {
     }
   }
 
-  /** Temporarily unhide distance-culled town, forest LOD & reflection meshes for one-shot GPU shader compilation. */
+  /** Temporarily unhide distance-culled town, forest LOD, props & reflection meshes for one-shot GPU shader compilation. */
   public prepareForCompile(): () => void {
     const restoreIce = this.iceReflections?.prepareForCompile();
     const restoreTown = this.town?.prepareForCompile?.();
+    const restoreResort = this.resortProps?.prepareForCompile();
     const prevPenguins = this.penguinSquad?.group.visible ?? false;
     if (this.penguinSquad) this.penguinSquad.group.visible = true;
+    const savedVis: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
+    const showTemp = (obj: THREE.Object3D) => {
+      savedVis.push({ obj, vis: obj.visible });
+      obj.visible = true;
+    };
+    for (const w of this.wildlifeSpectators) showTemp(w.root);
+    for (const g of this.slalomGateRoots) showTemp(g.root);
+    for (const c of this.slopeChaletRoots) showTemp(c.root);
+    for (const v of this.giftVisuals.values()) showTemp(v.root);
+    for (const v of this.starVisuals.values()) showTemp(v.root);
+    for (const v of this.powerUpVisuals.values()) showTemp(v.root);
     const firstChunk = this.treeChunkLods[0];
     if (firstChunk) {
       for (const m of firstChunk.highMeshes) m.visible = true;
@@ -5088,6 +5157,10 @@ export class SlopeWorld {
       if (scene && roots) scene.children = roots;
       restoreIce?.();
       restoreTown?.();
+      restoreResort?.();
+      for (let i = 0; i < savedVis.length; i++) {
+        savedVis[i]!.obj.visible = savedVis[i]!.vis;
+      }
       if (this.penguinSquad) this.penguinSquad.group.visible = prevPenguins;
       if (firstChunk) {
         firstChunk.lastState = -1;
@@ -5150,6 +5223,8 @@ export class SlopeWorld {
     this.pendingFireworks.length = 0;
     this.jumpFlagAnims.length = 0;
     this.wildlifeSpectators.length = 0;
+    this.slalomGateRoots.length = 0;
+    this.slopeChaletRoots.length = 0;
     this.giftVisuals.clear();
     this.starVisuals.clear();
     this.powerUpVisuals.clear();

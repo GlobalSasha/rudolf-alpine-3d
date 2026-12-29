@@ -128,6 +128,7 @@ export class AlpineResortProps {
   private readonly disposableMats: THREE.Material[] = [];
   private readonly disposableTexs: THREE.Texture[] = [];
   private readonly structureColliders: ObstacleCollider[] = [];
+  private readonly culledProps: Array<{ root: THREE.Object3D; z: number }> = [];
 
   private built = false;
 
@@ -2026,6 +2027,7 @@ export class AlpineResortProps {
           }
         });
         this.group.add(lodge);
+        this.culledProps.push({ root: lodge, z });
         lodge.updateMatrixWorld(true);
         const pots = lodge.getObjectByName(plan.style + '__PotClay');
         if (pots) {
@@ -2360,6 +2362,7 @@ export class AlpineResortProps {
       hut.add(chimneyCap);
 
       this.group.add(hut);
+      this.culledProps.push({ root: hut, z });
 
       // Compute exact world-space chimney mouth for rising smoke wisps
       hut.updateMatrixWorld(true);
@@ -2903,8 +2906,20 @@ export class AlpineResortProps {
     });
   }
 
-  public update(dt: number, elapsedTime: number): void {
+  public cullProps(focusZ: number): void {
+    for (let i = 0; i < this.culledProps.length; i++) {
+      const entry = this.culledProps[i]!;
+      const ahead = entry.z - focusZ;
+      entry.root.visible = ahead > -50 && ahead < 360;
+    }
+  }
+
+  public update(dt: number, elapsedTime: number, focusZ?: number): void {
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
+
+    if (focusZ !== undefined && this.culledProps.length > 0) {
+      this.cullProps(focusZ);
+    }
 
     // 1. Glide all 28 gondola cabins along the exact catenary cable loop with gentle wind sway
     this.gondolaTravel = (this.gondolaTravel + safeDt * GONDOLA_SPEED) % Math.max(1, this.cableLoopTotalLen);
@@ -2952,7 +2967,20 @@ export class AlpineResortProps {
     return tex;
   }
 
+  public prepareForCompile(): () => void {
+    const prev = this.culledProps.map((e) => e.root.visible);
+    for (let i = 0; i < this.culledProps.length; i++) {
+      this.culledProps[i]!.root.visible = true;
+    }
+    return () => {
+      for (let i = 0; i < this.culledProps.length; i++) {
+        this.culledProps[i]!.root.visible = prev[i]!;
+      }
+    };
+  }
+
   public dispose(): void {
+    this.culledProps.length = 0;
     this.smokeMesh?.removeFromParent().dispose();
     this.lightPools?.removeFromParent().dispose();
     this.lightPools = null;
