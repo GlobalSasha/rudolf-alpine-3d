@@ -179,6 +179,9 @@ export class RudolfController {
   private smoothedGrab = 0;
   private smoothedFlipAngle = 0;
   private smoothedFlipTuck = 0;
+  private prevSmoothedLean = 0;
+  private carveTransitionLift = 0;
+  private carveApexSquat = 0;
   private lastFlipKind: RiderState['flipKind'] = 'none';
   private dodgeTimer = 0;
   private dodgeSide = 1;
@@ -1395,6 +1398,9 @@ export class RudolfController {
       this.smoothedGrab = 0;
       this.smoothedFlipAngle = 0;
       this.smoothedFlipTuck = 0;
+      this.prevSmoothedLean = 0;
+      this.carveTransitionLift = 0;
+      this.carveApexSquat = 0;
       this.lastFlipKind = 'none';
       this.animateFinish(safeDt);
       this.updateNoseLight(weather);
@@ -1411,6 +1417,9 @@ export class RudolfController {
         this.smoothedGrab = 0;
         this.smoothedFlipAngle = 0;
         this.smoothedFlipTuck = 0;
+        this.prevSmoothedLean = 0;
+        this.carveTransitionLift = 0;
+        this.carveApexSquat = 0;
         this.lastFlipKind = 'none';
         this.wipeoutRoll = 0;
         this.wipeoutPitch = 0;
@@ -1434,6 +1443,9 @@ export class RudolfController {
       this.smoothedGrab = 0;
       this.smoothedFlipAngle = 0;
       this.smoothedFlipTuck = 0;
+      this.prevSmoothedLean = 0;
+      this.carveTransitionLift = 0;
+      this.carveApexSquat = 0;
       this.lastFlipKind = 'none';
       this.modelPivot.visible = true;
       this.animateRecover(safeDt, state.modeTimer, state.protectTimer > 0);
@@ -1456,6 +1468,8 @@ export class RudolfController {
     const targetBoardStance = state.gear === 'snowboard' ? 1 : 0;
     this.smoothedBoardStance = damp(this.smoothedBoardStance, targetBoardStance, 12, safeDt);
     this.smoothedLean = damp(this.smoothedLean, clamp(state.edgeAngle, -1.1, 1.1), 14, safeDt);
+    const rawEdgeRate = safeDt > 1e-4 ? clamp((this.smoothedLean - this.prevSmoothedLean) / safeDt, -7, 7) : 0;
+    this.prevSmoothedLean = this.smoothedLean;
     this.smoothedCrouch = damp(this.smoothedCrouch, state.grinding ? 0.83 : state.tuck * 0.8, 14, safeDt);
     // The knee spring is already smooth. Damping it again would swallow the landing.
     const squat = clamp(state.landingCompression, -0.15, 1);
@@ -1532,20 +1546,31 @@ export class RudolfController {
     const absLean = Math.abs(lean);
     // Speed lets the rider lie into the arc: hips drop inside it and the inner paw reaches for the snow
     const depth = inAir ? 0 : absLean * clamp((state.speed - 8) / 14, 0, 1);
+    const groundedCarve = !inAir && !state.grinding;
+    const speedFactor = clamp((state.speed - 5) / 10, 0, 1);
+    const targetTransitionLift = groundedCarve && absLean < 0.45 && Math.abs(rawEdgeRate) > 0.6
+      ? clamp((Math.abs(rawEdgeRate) - 0.6) / 3.8, 0, 1) * (1 - absLean / 0.45) * 0.068 * speedFactor
+      : 0;
+    this.carveTransitionLift = damp(this.carveTransitionLift, targetTransitionLift, 16, safeDt);
+    const targetApexSquat = groundedCarve
+      ? clamp(state.carveFlow * 0.055 + absLean * depth * 0.045, 0, 0.095)
+      : 0;
+    this.carveApexSquat = damp(this.carveApexSquat, targetApexSquat, 10, safeDt);
 
     if (state.gear === 'ski') {
       // Real athletic semi-bent alpine ski stance ("на полусогнутых"):
-      // Hips drop ~14-24cm down so knees stay visibly flexed even when cruising straight,
-      // and shift laterally into the turn while exact 2-bone IK locks BOTH boots into the bindings!
+      // Hips unweight/extend on fast edge switches and squat deeper into G-load at carve apex,
+      // while exact 2-bone IK keeps BOTH boots firmly locked inside the bindings!
       const skiFlipTuck = flipTuck;
       const isMisty = activeFlipKind === 'misty';
       const hipDropY = Math.max(DEEPEST_SQUAT,
-        -(0.14 + crouchFactor * 0.12 + squat * 0.13 + absLean * 0.05 + depth * 0.05 + (inAir ? 0.06 : 0) + grab * 0.16 + skiFlipTuck * 0.22));
-      const hipShiftX = lean * (0.14 + depth * 0.09) + sway * 0.05;
+        -(0.14 + crouchFactor * 0.12 + squat * 0.13 + absLean * 0.055 + depth * 0.055 + this.carveApexSquat + (inAir ? 0.06 : 0) + grab * 0.16 + skiFlipTuck * 0.22)
+        + this.carveTransitionLift);
+      const hipShiftX = lean * (0.17 + depth * 0.11 + state.carveFlow * 0.04) + sway * 0.05;
       // Method arches the back with the skis kicked up behind, a tail grab folds forward over them.
       const tuckPitch = 0.24 + crouchFactor * 0.42 + absLean * 0.06 + grab * 0.32 + skiFlipTuck * (isMisty ? 0.36 : 0.46)
         - gw.method * 0.62 + gw.tail * 0.12;
-      const torsoRollZ = -lean * (0.18 + depth * 0.12) - sway * 0.34 + (isMisty ? skiFlipTuck * 0.24 : 0) + gw.method * 0.22;
+      const torsoRollZ = -lean * (0.21 + depth * 0.14) - rawEdgeRate * 0.018 - sway * 0.34 + (isMisty ? skiFlipTuck * 0.24 : 0) + gw.method * 0.22;
 
       // Grounded skis: each ski stays at Y=0 (+ edge half-width micro-lift so steel edge sits right ON the snow!)
       // In air with grab or ski flip: skis cross/spread stylishly!
@@ -1559,14 +1584,14 @@ export class RudolfController {
       this.setOffset('SkiLeft', -skiFlipTuck * (isMisty ? 0.06 : 0.02), skiEdgeLift, 0, skiAirPitch, skiCrossYaw, skiEdgeRoll - skiFlipTuck * 0.12 + skiGrabRoll);
       this.setOffset('SkiRight', skiFlipTuck * (isMisty ? 0.06 : 0.02), skiEdgeLift, 0, skiAirPitch, -skiCrossYaw, skiEdgeRoll + skiFlipTuck * 0.12 + skiGrabRoll);
 
-      // Torso crouches down & leans into turn with alpine counter-angulation
+      // Torso crouches down & leans into turn with alpine counter-angulation toward the fall line
       this.setOffset(
         'Torso',
         hipShiftX,
         hipDropY,
         -0.05 - crouchFactor * 0.05 + grab * 0.04,
         tuckPitch - (inAir ? 0.12 : 0),
-        -lean * 0.12,
+        -lean * (0.22 + depth * 0.14),
         torsoRollZ,
       );
 
@@ -1618,8 +1643,10 @@ export class RudolfController {
       const [rightFwd, rightSpread] = grabArm(baseFwd, baseSpread, [
         [gw.mute, -1.28, -0.14], [gw.indy, -1.28, -0.14], [gw.method, -2.6, 0.9], [gw.tail, 0.85, 0.35],
       ]);
-      this.setOffset('LeftArm', 0, 0, 0, leftFwd, -0.18 + gw.mute * 0.26, -leftSpread);
-      this.setOffset('RightArm', 0, 0, 0, rightFwd, 0.18 - (gw.mute + gw.indy) * 0.26, rightSpread);
+      // Subtle asymmetric carve counter-balance: inner paw reaches slightly lower toward the snow, outer arm opens up
+      const carveArmBias = groundedCarve && grab < 0.05 ? lean * depth : 0;
+      this.setOffset('LeftArm', 0, 0, 0, leftFwd - carveArmBias * 0.18, -0.18 + gw.mute * 0.26, -(leftSpread - carveArmBias * 0.16));
+      this.setOffset('RightArm', 0, 0, 0, rightFwd + carveArmBias * 0.18, 0.18 - (gw.mute + gw.indy) * 0.26, rightSpread + carveArmBias * 0.16);
       this.setOffset('SkiPoleLeft', 0, 0, 0, 0.18 + grab * 0.35, -0.22, -0.18);
       this.setOffset('SkiPoleRight', 0, 0, 0, 0.18 + grab * 0.35, 0.22, 0.18);
     } else if (state.gear === 'snowboard') {
@@ -1644,17 +1671,18 @@ export class RudolfController {
       // Regular stance: Torso rotated -1.42 rad (~-81 deg around Y) so chest faces -X (toes) and
       // +X hip (RightLeg node = character's left leg) sits forward at +Z, -X hip sits back at -Z!
       // Subtle counter-rotation into turns for realistic snowboard flow.
-      const boardYaw = -1.42 + skidYaw * 0.85 - lean * 0.18;
+      const boardYaw = -1.42 + skidYaw * 0.85 - lean * (0.24 + depth * 0.08);
       // Heel-side squats deeper backward over heels; toe-side drives knees & hips over toes!
-      // Indy Grab & Backflip drop hips into a tight athletic tuck!
+      // Edge-to-edge unweighting extends knees cleanly, carve apex G-load deepens the flex!
       const hipDropY = Math.max(DEEPEST_SQUAT,
-        -(0.16 + crouchFactor * 0.11 + squat * 0.12 + (isHeelSide ? absLean * 0.08 : absLean * 0.05) + depth * 0.05 + airTuck * 0.10 + grab * 0.18 + boardFlipTuck * 0.20));
-      const hipShiftX = lean * (0.16 + depth * 0.09) + sway * 0.05; // shifts center of mass cleanly over carving edge!
+        -(0.16 + crouchFactor * 0.11 + squat * 0.12 + (isHeelSide ? absLean * 0.085 : absLean * 0.055) + depth * 0.055 + this.carveApexSquat + airTuck * 0.10 + grab * 0.18 + boardFlipTuck * 0.20)
+        + this.carveTransitionLift);
+      const hipShiftX = lean * (0.19 + depth * 0.11 + state.carveFlow * 0.04) + sway * 0.05; // shifts center of mass cleanly over carving edge!
       // Local Torso pitch/roll in sideways Regular frame:
       // Torso forward (+Z_torso) points toward -X_world (toe-side), so positive X_torso pitch leans over toes!
-      const toeLeanPitch = 0.14 + crouchFactor * 0.18 + (-lean) * 0.26 + airTuck * 0.20 + grab * 0.42 + boardFlipTuck * 0.28
+      const toeLeanPitch = 0.14 + crouchFactor * 0.18 + (-lean) * (0.31 + depth * 0.08) + airTuck * 0.20 + grab * 0.42 + boardFlipTuck * 0.28
         - gw.method * 0.78;
-      const counterBankZ = lean * 0.06;
+      const counterBankZ = lean * 0.09 + rawEdgeRate * 0.015;
 
       this.setOffset(
         'Torso',
@@ -1711,23 +1739,24 @@ export class RudolfController {
       // Method: the front paw reaches back to the heel edge while the back paw punches up.
       // Tail: the back paw reaches down to the tail and the front paw points the way.
       const indyGrab = gw.indy;
+      const boardArmBias = groundedCarve && grab < 0.05 ? lean * depth : 0;
       this.setOffset(
         'RightArm',
         0,
         -indyGrab * 0.04,
         indyGrab * 0.05,
-        -0.28 - airTuck * 0.35 - indyGrab * 1.18 - gw.method * 0.32 - gw.tail * 1.3,
+        -0.28 - airTuck * 0.35 - indyGrab * 1.18 - gw.method * 0.32 - gw.tail * 1.3 + boardArmBias * 0.22,
         0.18 + indyGrab * 0.24,
-        0.78 + absLean * 0.20 - indyGrab * 0.94 - gw.method * 1.18 + gw.tail * 0.12,
+        0.78 + absLean * 0.22 + boardArmBias * 0.18 - indyGrab * 0.94 - gw.method * 1.18 + gw.tail * 0.12,
       );
       this.setOffset(
         'LeftArm',
         0,
         0,
         0,
-        -0.24 - airTuck * 0.25 - indyGrab * 0.30 - gw.method * 2.1 - gw.tail * 1.05,
+        -0.24 - airTuck * 0.25 - indyGrab * 0.30 - gw.method * 2.1 - gw.tail * 1.05 - boardArmBias * 0.22,
         -0.18 - indyGrab * 0.15,
-        -0.82 - absLean * 0.22 - indyGrab * 0.32 - gw.method * 0.38 + gw.tail * 0.5,
+        -0.82 - absLean * 0.24 + boardArmBias * 0.18 - indyGrab * 0.32 - gw.method * 0.38 + gw.tail * 0.5,
       );
     } else if (state.gear === 'sled') {
       // SEATED ALPINE TOBOGGAN SLED POSE:

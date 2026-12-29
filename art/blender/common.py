@@ -381,7 +381,7 @@ def create_tapered_curve_tube(
     return obj
 
 
-def export_glb(filepath: str):
+def export_glb(filepath: str, export_vertex_color: str = 'MATERIAL'):
     """Export current scene to Y-up GLB with applied modifiers and PBR materials."""
     ensure_dir(filepath)
     bpy.ops.export_scene.gltf(
@@ -392,6 +392,7 @@ def export_glb(filepath: str):
         export_materials='EXPORT',
         export_texcoords=True,
         export_normals=True,
+        export_vertex_color=export_vertex_color,
     )
     size_kb = os.path.getsize(filepath) / 1024.0
     print(f"[EXPORT] {filepath} ({size_kb:.1f} KB)")

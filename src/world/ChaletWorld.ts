@@ -322,10 +322,10 @@ export class ChaletWorld {
     const [chaletGltf, propsGltf, spruceGltf, wildlifeGltf, rudolfGltf, chaletsGltf, floorGI] = await Promise.all([
       this.tryLoadGltf('./assets/chalet.glb?v=7', progress),
       this.tryLoadGltf('./assets/props.glb?v=7', progress),
-      this.tryLoadGltf('./assets/spruce.glb?v=9', progress),
+      this.tryLoadGltf('./assets/spruce.glb?v=10', progress),
       this.tryLoadGltf('./assets/wildlife.glb?v=4', progress),
       this.tryLoadGltf('./assets/rudolf.glb?v=8', progress),
-      this.tryLoadGltf('./assets/alpine_chalets.glb?v=3'),
+      this.tryLoadGltf('./assets/alpine_chalets.glb?v=4'),
       new THREE.TextureLoader().loadAsync('./assets/textures/chalet_gi_lightmap.webp').catch(() => null),
     ]);
 

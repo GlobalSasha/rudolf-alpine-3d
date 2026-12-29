@@ -165,6 +165,7 @@ export class Game {
   private contextLost = false;
   private orientationTimer: number | null = null;
   private autoQualityFloor: ResolvedQuality | null = null;
+  private pendingAutoQualityApply = false;
   private slowFrameAccum = 0;
   private slowFrameCount = 0;
   private readonly focusPosTmp = new THREE.Vector3();
@@ -836,6 +837,10 @@ export class Game {
     this.ui.setPaused(false);
     this.ui.setMode(next);
     this.postFX.setGtaoSceneEnabled(next === 'CHALET' || next === 'YARD');
+    if (this.pendingAutoQualityApply && next !== 'RIDING' && next !== 'COUNTDOWN') {
+      this.pendingAutoQualityApply = false;
+      this.applySettings();
+    }
 
     if (next === 'CHALET') {
       this.ui.setChaletLocation('Альпийское шале');
@@ -1452,11 +1457,19 @@ export class Game {
         this.slowFrameAccum = 0;
         this.slowFrameCount = 0;
         const current = this.resolvedQualityAndTuning().preset;
-        const slowThresholdMs = Math.max(28, frameMs * 1.32);
+        // Account for 60 Hz VSync quantization on capped mobile frame rates (e.g. 45 FPS -> 33.3 ms frames).
+        const slowThresholdMs = frameMs > 0 ? Math.max(44, frameMs * 1.65) : 34;
         if (avgMs > slowThresholdMs && current !== 'low') {
           this.autoQualityFloor = stepDownQuality(current);
-          this.applySettings();
-          this.ui.showToast('Автооптимизация графики для плавного FPS', 2600);
+          if (this.mode === 'RIDING') {
+            // Defer full applySettings() until leaving RIDING so toggling shadows/directRender never freezes mid-run.
+            this.pendingAutoQualityApply = true;
+            const { tuning } = this.resolvedQualityAndTuning();
+            this.weather.setSnowParticleBudget(tuning.snowParticles);
+          } else {
+            this.applySettings();
+            this.ui.showToast('Автооптимизация графики для плавного FPS', 2600);
+          }
         }
       }
     } else {

@@ -53,7 +53,7 @@ def create_scalloped_bough_tier(
     mesh = bpy.data.meshes.new(name)
     bm = bmesh.new()
 
-    seg_u = lobes * 4
+    seg_u = lobes * 3
     rings_v = 4
     grid = []
 
@@ -196,7 +196,7 @@ def _append_fluffy_snow_pillow(
     yaw: float,
     droop_pitch: float,
     rng: random.Random,
-    subdivisions: int = 2,
+    subdivisions: int = 1,
 ) -> None:
     """Append a soft, puffy, cloud-like snow cushion sitting organically on top of a spruce bough."""
     res = bmesh.ops.create_icosphere(bm, subdivisions=subdivisions, radius=1.0)
@@ -315,8 +315,8 @@ def _add_gnarled_branch_limbs(
             pts,
             mat=mat_bark,
             parent=parent,
-            bevel_res=2,
-            curve_res=4,
+            bevel_res=0,
+            curve_res=2,
         )
         limb_idx += 1
 
@@ -362,8 +362,8 @@ def _add_gnarled_branch_limbs(
                 pts,
                 mat=mat_bark,
                 parent=parent,
-                bevel_res=2,
-                curve_res=4,
+                bevel_res=0,
+                curve_res=2,
             )
             limb_idx += 1
 
@@ -393,7 +393,7 @@ def _build_spruce_variant(
         r_top=base_radius * 0.025,
         height=trunk_h,
         location=(0.0, 0.0, trunk_h * 0.5),
-        segments=10,
+        segments=8,
         mat=mat_bark,
         parent=root,
     )
@@ -625,7 +625,7 @@ def _build_swiss_stone_pine(name: str, seed: int, mat_bark, mat_pine, mat_snow, 
         (0.12, 0.08, 5.6, 0.13),
         (0.05, -0.06, 6.8, 0.06),
     ]
-    create_tapered_curve_tube(f"{name}_Trunk", trunk_pts, mat=mat_bark, parent=root, bevel_res=4, curve_res=10)
+    create_tapered_curve_tube(f"{name}_Trunk", trunk_pts, mat=mat_bark, parent=root, bevel_res=3, curve_res=6)
 
     frond_bm = bmesh.new()
     frond_uv = frond_bm.loops.layers.uv.verify()
@@ -653,7 +653,7 @@ def _build_swiss_stone_pine(name: str, seed: int, mat_bark, mat_pine, mat_snow, 
             (mid[0], mid[1], mid[2], 0.08),
             (p1[0], p1[1], p1[2], 0.045),
         ]
-        create_tapered_curve_tube(f"{name}_Branch_{idx}", branch_pts, mat=mat_bark, parent=root, bevel_res=3, curve_res=6)
+        create_tapered_curve_tube(f"{name}_Branch_{idx}", branch_pts, mat=mat_bark, parent=root, bevel_res=0, curve_res=2)
 
         # Layered organic needle pad (two overlapping offset ellipsoids, slightly tightened for frond halo)
         create_ellipsoid(
@@ -664,8 +664,8 @@ def _build_swiss_stone_pine(name: str, seed: int, mat_bark, mat_pine, mat_snow, 
             mat=mat_pine,
             parent=root,
             subsurf=0,
-            segments=12,
-            rings=8,
+            segments=8,
+            rings=5,
         )
         create_ellipsoid(
             f"{name}_CanopyB_{idx}",
@@ -674,8 +674,8 @@ def _build_swiss_stone_pine(name: str, seed: int, mat_bark, mat_pine, mat_snow, 
             mat=mat_pine,
             parent=root,
             subsurf=0,
-            segments=10,
-            rings=7,
+            segments=7,
+            rings=5,
         )
         # Thick puffy snow blanket resting on top of the needle cloud
         create_ellipsoid(
@@ -685,8 +685,8 @@ def _build_swiss_stone_pine(name: str, seed: int, mat_bark, mat_pine, mat_snow, 
             mat=mat_snow,
             parent=root,
             subsurf=0,
-            segments=12,
-            rings=7,
+            segments=8,
+            rings=5,
         )
 
         # Radiating tufted Swiss pine needle fronds breaking up each canopy cloud silhouette
@@ -729,7 +729,7 @@ def _build_winter_larch(name: str, seed: int, mat_bark, mat_frost, mat_ochre):
         (-0.06, 0.05, 6.8, 0.08),
         (0.04, 0.0, 8.6, 0.03),
     ]
-    create_tapered_curve_tube(f"{name}_Trunk", trunk_pts, mat=mat_bark, parent=root, bevel_res=4, curve_res=10)
+    create_tapered_curve_tube(f"{name}_Trunk", trunk_pts, mat=mat_bark, parent=root, bevel_res=3, curve_res=6)
 
     # Graceful arching frosted limbs radiating up the trunk
     num_branches = 11
@@ -750,7 +750,7 @@ def _build_winter_larch(name: str, seed: int, mat_bark, mat_frost, mat_ochre):
             (p_mid[0], p_mid[1], p_mid[2], 0.052 * (1.0 - frac * 0.4)),
             (p_tip[0], p_tip[1], p_tip[2], 0.020),
         ]
-        create_tapered_curve_tube(f"{name}_Limb_{bi}", limb_pts, mat=mat_bark, parent=root, bevel_res=3, curve_res=6)
+        create_tapered_curve_tube(f"{name}_Limb_{bi}", limb_pts, mat=mat_bark, parent=root, bevel_res=0, curve_res=2)
 
         # Delicate frosted snow plume clinging to branch tip
         create_ellipsoid(
@@ -761,8 +761,8 @@ def _build_winter_larch(name: str, seed: int, mat_bark, mat_frost, mat_ochre):
             mat=mat_frost,
             parent=root,
             subsurf=0,
-            segments=10,
-            rings=6,
+            segments=7,
+            rings=4,
         )
         # Subtle warm golden-brown dried larch needles / cones accent on inner bough
         if bi % 2 == 0:
@@ -773,8 +773,8 @@ def _build_winter_larch(name: str, seed: int, mat_bark, mat_frost, mat_ochre):
                 mat=mat_ochre,
                 parent=root,
                 subsurf=0,
-                segments=8,
-                rings=6,
+                segments=6,
+                rings=4,
             )
 
     # Crown frost tuft at apex
@@ -785,8 +785,8 @@ def _build_winter_larch(name: str, seed: int, mat_bark, mat_frost, mat_ochre):
         mat=mat_frost,
         parent=root,
         subsurf=0,
-        segments=10,
-        rings=6,
+        segments=7,
+        rings=4,
     )
     return root
 
@@ -894,7 +894,7 @@ def _append_berry_cluster(
         bz = cz + drop_z
         br = cluster_radius * rng.uniform(0.19, 0.26)
 
-        res = bmesh.ops.create_uvsphere(bm, u_segments=5, v_segments=4, radius=br)
+        res = bmesh.ops.create_uvsphere(bm, u_segments=4, v_segments=3, radius=br)
         offset = Vector((bx, by, bz))
         for v in res["verts"]:
             v.co += offset
@@ -923,7 +923,7 @@ def _build_rowan_winter(
         r_top=0.20,
         height=0.38,
         location=(0.0, 0.0, 0.19),
-        segments=10,
+        segments=8,
         mat=mat_bark,
         parent=root,
     )
@@ -975,8 +975,8 @@ def _build_rowan_winter(
             stem_pts,
             mat=mat_bark,
             parent=root,
-            bevel_res=4,
-            curve_res=9,
+            bevel_res=3,
+            curve_res=6,
         )
 
         # Arching secondary limbs + berry clusters + snow fork cushions along each stem
@@ -1013,8 +1013,8 @@ def _build_rowan_winter(
                     b_pts,
                     mat=mat_bark,
                     parent=root,
-                    bevel_res=2,
-                    curve_res=5,
+                    bevel_res=0,
+                    curve_res=2,
                 )
                 limb_idx += 1
 
@@ -1028,7 +1028,7 @@ def _build_rowan_winter(
                     yaw=base_ang,
                     droop_pitch=math.radians(10.0),
                     rng=rng,
-                    subdivisions=2,
+                    subdivisions=1,
                 )
 
                 # Vivid crimson rowan berry cluster hanging richly near the arched limb tip!
@@ -1038,7 +1038,7 @@ def _build_rowan_winter(
                     berry_bm,
                     center=berry_center,
                     cluster_radius=cluster_r,
-                    berry_count=5,
+                    berry_count=3,
                     rng=rng,
                 )
                 # Cute little white snow cap perched right on top of the crimson berry bunch!
@@ -1051,7 +1051,7 @@ def _build_rowan_winter(
                     yaw=base_ang,
                     droop_pitch=math.radians(8.0),
                     rng=rng,
-                    subdivisions=2,
+                    subdivisions=1,
                 )
 
                 # Delicate airy hoarfrost twig puff near upper forks
@@ -1189,8 +1189,8 @@ def _build_birch_frost(
             t_pts,
             mat=mat_birch_white,
             parent=root,
-            bevel_res=5,
-            curve_res=10,
+            bevel_res=3,
+            curve_res=6,
         )
 
         # Natural ragged dark base bark patches fading upward into the chalk-white birch trunk
@@ -1200,14 +1200,13 @@ def _build_birch_frost(
             center=p_base,
             tangent=tan_base,
             radius=r_base,
-            height=0.22,
+            height=0.24,
             arc_start=0.0,
             arc_span=math.tau,
-            segments=12,
+            segments=7,
         )
         for base_i, (b_frac, b_h, b_span) in enumerate([
-            (0.055, 0.14, math.pi * 1.15),
-            (0.075, 0.10, math.pi * 0.85),
+            (0.055, 0.16, math.pi * 1.15),
         ]):
             pb, tb, rb = _sample_polyline_with_radius(t_pts, b_frac)
             _append_birch_lenticel_band(
@@ -1218,18 +1217,18 @@ def _build_birch_frost(
                 height=b_h,
                 arc_start=ti * 1.8 + base_i * 2.4,
                 arc_span=b_span,
-                segments=10,
+                segments=6,
             )
 
         # Signature horizontal dark charcoal lenticel bands scattered up the chalk-white trunk
-        n_bands = 16 if ti == 0 else 13
+        n_bands = 6 if ti == 0 else 5
         for bi in range(n_bands):
-            frac = 0.10 + (bi / max(1, n_bands - 1)) * 0.78 + rng.uniform(-0.015, 0.015)
+            frac = 0.12 + (bi / max(1, n_bands - 1)) * 0.74 + rng.uniform(-0.015, 0.015)
             pos, tan, rad = _sample_polyline_with_radius(t_pts, frac)
             # Alternate between dramatic dark ring knots and horizontal dash marks
-            is_wide = (bi % 3 == 0)
-            arc_span = rng.uniform(math.pi * 0.85, math.pi * 1.45) if is_wide else rng.uniform(math.pi * 0.45, math.pi * 0.90)
-            band_h = rng.uniform(0.055, 0.095) if is_wide else rng.uniform(0.030, 0.055)
+            is_wide = (bi % 2 == 0)
+            arc_span = rng.uniform(math.pi * 0.90, math.pi * 1.45) if is_wide else rng.uniform(math.pi * 0.55, math.pi * 0.95)
+            band_h = rng.uniform(0.075, 0.120) if is_wide else rng.uniform(0.045, 0.072)
             _append_birch_lenticel_band(
                 band_bm,
                 center=pos,
@@ -1238,7 +1237,7 @@ def _build_birch_frost(
                 height=band_h,
                 arc_start=rng.uniform(0.0, math.tau),
                 arc_span=arc_span,
-                segments=10 if is_wide else 7,
+                segments=5,
             )
 
         # Graceful weeping frosted upper boughs & cascading dark twigs
@@ -1277,8 +1276,8 @@ def _build_birch_frost(
                 limb_pts,
                 mat=mat_birch_band,
                 parent=root,
-                bevel_res=2,
-                curve_res=6,
+                bevel_res=0,
+                curve_res=2,
             )
             twig_idx += 1
 
@@ -1303,8 +1302,8 @@ def _build_birch_frost(
                 twig_pts,
                 mat=mat_birch_band,
                 parent=root,
-                bevel_res=2,
-                curve_res=5,
+                bevel_res=0,
+                curve_res=2,
             )
             twig_idx += 1
 
@@ -1394,7 +1393,7 @@ def _build_cedar_twisted(
         (0.76, 0.12, 4.65, 0.11),
         (1.02, 0.08, 5.25, 0.055),
     ]
-    create_tapered_curve_tube(f"{name}_Trunk", trunk_pts, mat=mat_bark, parent=root, bevel_res=5, curve_res=12)
+    create_tapered_curve_tube(f"{name}_Trunk", trunk_pts, mat=mat_bark, parent=root, bevel_res=3, curve_res=6)
 
     # Exposed curved gnarled krummholz roots gripping the snow slope cleanly at Z=0
     for ri in range(4):
@@ -1409,7 +1408,7 @@ def _build_cedar_twisted(
             (dx * r_len * 0.85 + perp_x * curve_sway * 0.6, dy * r_len * 0.85 + perp_y * curve_sway * 0.6, 0.075, 0.068),
             (dx * r_len, dy * r_len, 0.032, 0.032),
         ]
-        create_tapered_curve_tube(f"{name}_Root_{ri}", root_pts, mat=mat_bark, parent=root, bevel_res=3, curve_res=6)
+        create_tapered_curve_tube(f"{name}_Root_{ri}", root_pts, mat=mat_bark, parent=root, bevel_res=0, curve_res=2)
 
     # Sweeping asymmetric horizontal limbs carrying flat sculptural cloud-pads + snow cushions
     # Notice strong wind-swept asymmetry toward +X (krummholz silhouette!)
@@ -1433,7 +1432,7 @@ def _build_cedar_twisted(
             (mid.x, mid.y, mid.z, max(0.038, r_tr * 0.42)),
             (p1.x, p1.y, p1.z - 0.10, 0.026),
         ]
-        create_tapered_curve_tube(f"{name}_Limb_{idx}", limb_pts, mat=mat_bark, parent=root, bevel_res=3, curve_res=6)
+        create_tapered_curve_tube(f"{name}_Limb_{idx}", limb_pts, mat=mat_bark, parent=root, bevel_res=0, curve_res=2)
 
         # Layered flat sculpted bonsai/cedar cloud-pad (2 overlapping flat pillows)
         create_ellipsoid(
@@ -1444,8 +1443,8 @@ def _build_cedar_twisted(
             mat=mat_foliage,
             parent=root,
             subsurf=0,
-            segments=14,
-            rings=8,
+            segments=9,
+            rings=5,
         )
         create_ellipsoid(
             f"{name}_PadB_{idx}",

@@ -13,7 +13,12 @@ import {
 import { DiamondDust } from '../../src/render/DiamondDust';
 import { ImpactFlashLight } from '../../src/render/ImpactFlashLight';
 import { LightBeams, type LightBeamSpec } from '../../src/render/LightBeams';
+import { SnowSpraySystem } from '../../src/render/SnowTrails';
 import { applyTreeWindMaterial, updateTreeWind } from '../../src/render/TreeWind';
+import { TRACKS } from '../../src/data/tracks';
+import { createInitialRiderState } from '../../src/physics/RiderPhysics';
+import { RudolfController } from '../../src/player/RudolfController';
+import { TrackSurface } from '../../src/world/Surface';
 
 const LANTERNS: LightBeamSpec[] = [
   { x: -4, y: 3.2, z: -20 },
@@ -571,5 +576,111 @@ describe('DiamondDust', () => {
     expect(geometryFreed).toHaveBeenCalled();
     expect(materialFreed).toHaveBeenCalled();
     expect(() => dust.dispose()).not.toThrow();
+  });
+});
+
+describe('Carving biomechanics & phase-locked snow fan', () => {
+  it('extends knees on fast edge switch and squats/angulates inside deep carve apex', () => {
+    const surface = new TrackSurface(TRACKS.sunnegga);
+    const ctrl = new RudolfController();
+    const torso = new THREE.Object3D();
+    torso.name = 'Torso';
+    const internal = ctrl as unknown as {
+      parts: Record<string, THREE.Object3D | null>;
+      restPose: Map<string, { position: THREE.Vector3; rotation: THREE.Euler; scale: THREE.Vector3 }>;
+      activeGear: string;
+    };
+    internal.activeGear = 'ski';
+    internal.parts.Torso = torso;
+    internal.restPose.set('Torso', {
+      position: new THREE.Vector3(0, 0.85, 0),
+      rotation: new THREE.Euler(),
+      scale: new THREE.Vector3(1, 1, 1),
+    });
+
+    const state = createInitialRiderState('ski', surface);
+    state.speed = 20;
+    state.tuck = 0;
+
+    // 1. Deep high-speed carve apex
+    state.edgeAngle = 0.78;
+    state.carveFlow = 0.9;
+    for (let i = 0; i < 40; i++) ctrl.updateRiding(0.016, state);
+    const apexY = torso.position.y;
+    const apexX = torso.position.x;
+
+    // 2. Fast edge-to-edge switch crossing through flat
+    state.carveFlow = 0.0;
+    state.edgeAngle = -0.78;
+    let maxSwitchY = apexY;
+    for (let i = 0; i < 20; i++) {
+      ctrl.updateRiding(0.016, state);
+      if (torso.position.y > maxSwitchY) maxSwitchY = torso.position.y;
+    }
+
+    expect(apexX).toBeGreaterThan(0.18);
+    expect(maxSwitchY).toBeGreaterThan(apexY + 0.04);
+  });
+
+  it('bursts more spray on sharp edge bite than during a flat straight cruise', () => {
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    (globalThis as unknown as { window: unknown }).window = { devicePixelRatio: 1 };
+    (globalThis as unknown as { document: unknown }).document = {
+      createElement: () => ({
+        width: 128,
+        height: 128,
+        getContext: () => ({
+          createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+          putImageData: () => {},
+          createRadialGradient: () => ({ addColorStop: () => {} }),
+          fillRect: () => {},
+          clearRect: () => {},
+          set fillStyle(_v: unknown) {},
+        }),
+      }),
+    };
+    try {
+      const surface = new TrackSurface(TRACKS.sunnegga);
+      const countActive = (spray: SnowSpraySystem): number => {
+        const alphas = (spray.mesh.geometry.getAttribute('aAlpha') as THREE.BufferAttribute).array as Float32Array;
+        let n = 0;
+        for (let i = 0; i < alphas.length; i++) if (alphas[i] > 0.001) n++;
+        return n;
+      };
+
+      const flatSpray = new SnowSpraySystem();
+      const flatRider = createInitialRiderState('ski', surface);
+      flatRider.speed = 20;
+      flatRider.edgeAngle = 0;
+      flatRider.lateralSkid = 0;
+      flatRider.carveFlow = 0;
+      for (let i = 0; i < 12; i++) {
+        flatSpray.emitCarveAndWake(flatRider, 0.016);
+        flatSpray.update(0.016, { x: 0, y: 0, z: 0 });
+      }
+      const flatActive = countActive(flatSpray);
+
+      const carveSpray = new SnowSpraySystem();
+      const carveRider = createInitialRiderState('ski', surface);
+      carveRider.speed = 20;
+      carveRider.edgeAngle = 0;
+      carveRider.lateralSkid = 0.2;
+      carveRider.carveFlow = 0.85;
+      carveSpray.emitCarveAndWake(carveRider, 0.016);
+      carveRider.edgeAngle = 0.72;
+      for (let i = 0; i < 12; i++) {
+        carveSpray.emitCarveAndWake(carveRider, 0.016);
+        carveSpray.update(0.016, { x: 0, y: 0, z: 0 });
+      }
+      const carveActive = countActive(carveSpray);
+
+      expect(carveActive).toBeGreaterThan(flatActive * 2.5);
+      flatSpray.dispose();
+      carveSpray.dispose();
+    } finally {
+      (globalThis as unknown as { document: unknown }).document = prevDoc;
+      (globalThis as unknown as { window: unknown }).window = prevWin;
+    }
   });
 });

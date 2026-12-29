@@ -750,6 +750,107 @@ def build_village_bell_tower(M):
     return r
 
 
+def _fill_color_attr(mesh, rgba=(1.0, 1.0, 1.0, 1.0)):
+    attr = mesh.color_attributes.get("Color")
+    if attr is None:
+        attr = mesh.color_attributes.new(name="Color", type='BYTE_COLOR', domain='CORNER')
+    mesh.color_attributes.active_color = attr
+    mesh.color_attributes.active_color_index = list(mesh.color_attributes).index(attr)
+    attr.data.foreach_set("color", list(rgba) * len(attr.data))
+    return attr
+
+
+def bake_chalets_vertex_ao():
+    """Bake raytraced Cycles Ambient Occlusion into vertex Color attribute per chalet."""
+    scene = bpy.context.scene
+    scene.render.engine = 'CYCLES'
+    scene.cycles.device = 'CPU'
+    scene.cycles.samples = 16
+    scene.cycles.use_adaptive_sampling = True
+    scene.cycles.adaptive_threshold = 0.04
+    scene.cycles.max_bounces = 1
+    scene.cycles.use_denoising = False
+    scene.render.bake.target = 'VERTEX_COLORS'
+    scene.render.bake.use_clear = True
+
+    ao_mat = bpy.data.materials.new(name="__TempChaletAOBake__")
+    ao_mat.use_nodes = True
+    nt = ao_mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    emit = nt.nodes.new("ShaderNodeEmission")
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 16
+    ao.inputs["Distance"].default_value = 2.4
+    nt.links.new(ao.outputs["AO"], emit.inputs["Color"])
+    nt.links.new(emit.outputs["Emission"], out.inputs["Surface"])
+
+    skip_tokens = ("windowwarm", "glass", "glow", "bulb")
+    all_meshes = [o for o in bpy.data.objects if o.type == 'MESH']
+    orig_mats = {}
+    hidden = []
+    targets = []
+
+    for obj in all_meshes:
+        name_low = obj.name.lower()
+        mat_names = " ".join((m.name.lower() for m in obj.data.materials if m))
+        _fill_color_attr(obj.data, (1.0, 1.0, 1.0, 1.0))
+        if any(tok in name_low or tok in mat_names for tok in skip_tokens):
+            hidden.append((obj, obj.hide_render))
+            obj.hide_render = True
+            continue
+        orig_mats[obj] = list(obj.data.materials)
+        obj.data.materials.clear()
+        obj.data.materials.append(ao_mat)
+        targets.append(obj)
+
+    # Bake each chalet root separately so neighboring templates at origin never occlude each other
+    roots = [o for o in bpy.data.objects if o.parent is None and o.type == 'EMPTY']
+    for r in roots:
+        bpy.ops.object.select_all(action='DESELECT')
+        r_meshes = [o for o in targets if o.parent == r or o.parent in r.children_recursive]
+        if not r_meshes:
+            continue
+        # Temporarily hide other chalet templates at origin
+        temp_hidden = []
+        for other in targets:
+            if other not in r_meshes:
+                temp_hidden.append((other, other.hide_render))
+                other.hide_render = True
+        for o in r_meshes:
+            o.select_set(True)
+        bpy.context.view_layer.objects.active = r_meshes[0]
+        bpy.ops.object.bake(type='EMIT', target='VERTEX_COLORS')
+        for other, prev in temp_hidden:
+            other.hide_render = prev
+
+        # Remap baked linear AO into warm architectural bounce [0.50..1.00]
+        for o in r_meshes:
+            attr = o.data.color_attributes.get("Color")
+            if attr is None:
+                continue
+            buf = [0.0] * (len(attr.data) * 4)
+            attr.data.foreach_get("color", buf)
+            for i in range(0, len(buf), 4):
+                v = max(0.0, min(1.0, buf[i]))
+                buf[i] = 0.50 + 0.50 * v
+                buf[i + 1] = 0.48 + 0.52 * v
+                buf[i + 2] = 0.46 + 0.54 * v
+                buf[i + 3] = 1.0
+            attr.data.foreach_set("color", buf)
+
+    # Restore original materials & visibility cleanly
+    for obj, mats in orig_mats.items():
+        obj.data.materials.clear()
+        for m in mats:
+            obj.data.materials.append(m)
+    for obj, prev in hidden:
+        obj.hide_render = prev
+    bpy.data.materials.remove(ao_mat, do_unlink=True)
+    bpy.ops.object.select_all(action='DESELECT')
+    print(f"[AO BAKE] Baked warm Cycles vertex AO on {len(targets)} chalet meshes ({len(roots)} templates)")
+
+
 def main():
     clear_scene()
     M = make_materials()
@@ -760,11 +861,13 @@ def main():
     build_chalet_savoyard(M)
     build_village_bell_tower(M)
 
+    bake_chalets_vertex_ao()
+
     out_path = os.path.abspath(
         os.path.join(os.path.dirname(__file__), "..", "..", "public", "assets", "alpine_chalets.glb")
     )
     ensure_dir(out_path)
-    export_glb(out_path)
+    export_glb(out_path, export_vertex_color='ACTIVE')
 
 
 if __name__ == "__main__":

@@ -253,6 +253,8 @@ export class SnowSpraySystem {
   private readonly tmpWind = new THREE.Vector3();
   private readonly tmpSunColor = new THREE.Color(0xfff4df);
   private readonly tmpShadowColor = new THREE.Color(0x6e95c4);
+  private prevEdgeAngle = 0;
+  private prevEdgeValid = false;
 
   constructor() {
     this.group = new THREE.Group();
@@ -452,7 +454,15 @@ export class SnowSpraySystem {
     const isBoard = rider.gear === 'snowboard';
     const isSled = rider.gear === 'sled';
     const isSaucer = rider.gear === 'saucer';
+    const edgeDelta = this.prevEdgeValid && dt > 1e-4 ? Math.max(0, absEdge - Math.abs(this.prevEdgeAngle)) : 0;
+    const edgeSignFlip = this.prevEdgeValid && this.prevEdgeAngle * rider.edgeAngle < 0 && absEdge > 0.12;
+    const edgeBite = THREE.MathUtils.clamp((edgeDelta / Math.max(dt, 0.008)) / 3.2 + (edgeSignFlip ? 0.35 : 0), 0, 1.35);
+    this.prevEdgeAngle = rider.edgeAngle;
+    this.prevEdgeValid = true;
     const highSpeedCarve = THREE.MathUtils.clamp((speed - 8.5) / 14.0, 0, 1.35) * THREE.MathUtils.clamp(absEdge * 1.45 + absSkid / 5.5, 0, 1.45);
+    const carveFlow = THREE.MathUtils.clamp(rider.carveFlow ?? 0, 0, 1);
+    const quietFlatSwitch = !isSaucer && absEdge < 0.14 && absSkid < 0.75 && rider.brake < 0.15;
+    const phaseScale = quietFlatSwitch ? 0.28 : (1 + edgeBite * 0.65 + carveFlow * 0.35);
 
     // Determine true outward spray direction (opposite to turn lean / along lateral snow push)
     let spraySign: number;
@@ -469,11 +479,11 @@ export class SnowSpraySystem {
 
     // 1. Directional Edge Carve Plume & Rolling Aerodynamic Snow Vortex (вихрь при закантовке!)
     if (intensity > 0.14) {
-      const rate = (isBoard ? 245 : isSaucer ? 210 : isSled ? 195 : 215) * look.plumes * intensity * (1 + highSpeedCarve * 0.45);
+      const rate = (isBoard ? 245 : isSaucer ? 210 : isSled ? 195 : 215) * look.plumes * intensity * (1 + highSpeedCarve * 0.45) * phaseScale;
       const fCount = rate * dt;
       let count = Math.floor(fCount);
       if (Math.random() < fCount - count) count++;
-      count = Math.min(count, 32);
+      count = Math.min(count, 36);
 
       for (let i = 0; i < count; i++) {
         // Spawn directly along the biting edge / runners / spinning saucer rim!
@@ -491,7 +501,9 @@ export class SnowSpraySystem {
           edgeOffsetX = Math.cos(rimAng) * 0.36;
           alongEdge = Math.sin(rimAng) * 0.36;
         } else {
-          const skiSide = i % 2 === 0 ? -0.145 : 0.145;
+          // Bias 78% of the snow fan onto the loaded outside ski during active carving
+          const useOutside = absEdge > 0.16 ? Math.random() < 0.78 : (i % 2 === 0);
+          const skiSide = absEdge > 0.16 ? (useOutside ? spraySign * 0.145 : -spraySign * 0.145) : (useOutside ? -0.145 : 0.145);
           edgeOffsetX = skiSide + spraySign * 0.045;
           alongEdge = -0.58 + Math.random() * 0.92;
         }
@@ -502,15 +514,17 @@ export class SnowSpraySystem {
 
         // Fan-shaped high-speed rooster-tail sheet + billowing vortex curl back behind the carving arc!
         const speedBoost = 1.0 + highSpeedCarve * 0.55;
+        const curtainFocus = 1.0 + carveFlow * 0.22 + edgeBite * 0.15;
         // One draw decides both throw and loft, which lines the puffs up into a sheet from the edge to its crest
-        const reach = Math.random() ** 0.8;
-        const fanOut = (0.9 + reach * 6.2) * Math.min(1.9, 0.55 + intensity * 0.72) * speedBoost * look.out * spraySign;
-        const fanUp = (0.7 + reach * 4.1 + Math.random() * 0.8) * Math.min(1.9, 0.55 + intensity * 0.72) * speedBoost * look.up;
+        const reach = Math.random() ** (0.8 - carveFlow * 0.14);
+        const fanOut = (0.9 + reach * 6.2) * Math.min(1.9, 0.55 + intensity * 0.72) * speedBoost * curtainFocus * look.out * spraySign;
+        const fanUp = (0.7 + reach * 4.1 + Math.random() * (0.8 - carveFlow * 0.3)) * Math.min(1.9, 0.55 + intensity * 0.72) * speedBoost * look.up;
         const carryFwd = speed * (0.3 + Math.random() * 0.32);
 
-        const vx = rightX * fanOut + n.x * fanUp + h.x * carryFwd + (Math.random() - 0.5) * 0.95;
+        const spreadJitter = 0.95 - carveFlow * 0.32;
+        const vx = rightX * fanOut + n.x * fanUp + h.x * carryFwd + (Math.random() - 0.5) * spreadJitter;
         const vy = rightY * fanOut + n.y * fanUp + h.y * carryFwd + (Math.random() - 0.15) * 0.65;
-        const vz = rightZ * fanOut + n.z * fanUp + h.z * carryFwd + (Math.random() - 0.5) * 0.95;
+        const vz = rightZ * fanOut + n.z * fanUp + h.z * carryFwd + (Math.random() - 0.5) * spreadJitter;
 
         const isDenseCore = Math.random() < 0.52;
         const startSize = (isDenseCore ? 0.26 : 0.38) * (0.78 + Math.random() * 0.58) * look.size;
@@ -534,7 +548,7 @@ export class SnowSpraySystem {
       }
 
       // 2. Ballistic Sparkling Ice Chips & Snow Clumps off the steel edge!
-      const chipRate = 72 * look.chips * intensity * (1 + highSpeedCarve * 0.45);
+      const chipRate = 72 * look.chips * intensity * (1 + highSpeedCarve * 0.45) * phaseScale;
       const cFloat = chipRate * dt;
       let cCount = Math.floor(cFloat);
       if (Math.random() < cFloat - cCount) cCount++;
@@ -542,7 +556,10 @@ export class SnowSpraySystem {
 
       for (let i = 0; i < cCount; i++) {
         const along = (Math.random() - 0.55) * (isBoard ? 1.1 : 0.85);
-        const lat = isBoard ? spraySign * 0.13 : (i % 2 === 0 ? -0.145 : 0.145) + spraySign * 0.05;
+        const useOutside = absEdge > 0.16 ? Math.random() < 0.78 : (i % 2 === 0);
+        const lat = isBoard
+          ? spraySign * 0.13
+          : (absEdge > 0.16 ? (useOutside ? spraySign * 0.145 : -spraySign * 0.145) : (useOutside ? -0.145 : 0.145)) + spraySign * 0.05;
         const px = rider.position.x + rightX * lat + h.x * along + n.x * 0.08;
         const py = rider.position.y + rightY * lat + h.y * along + n.y * 0.08;
         const pz = rider.position.z + rightZ * lat + h.z * along + n.z * 0.08;
@@ -834,6 +851,8 @@ export class SnowSpraySystem {
   }
 
   public reset(): void {
+    this.prevEdgeAngle = 0;
+    this.prevEdgeValid = false;
     for (let i = 0; i < MAX_PLUMES; i++) {
       this.plumes[i].active = false;
       this.plumeAlphas[i] = 0;

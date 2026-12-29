@@ -527,11 +527,11 @@ export class SlopeWorld {
     if (SlopeWorld.preloadStarted) return;
     SlopeWorld.preloadStarted = true;
     const queue: Array<[string, ('tree' | 'props' | 'town' | 'chalets')?]> = [
-      ['./assets/spruce.glb?v=9', 'tree'],
+      ['./assets/spruce.glb?v=10', 'tree'],
       ['./assets/props.glb?v=7', 'props'],
       ['./assets/wildlife.glb?v=4'],
       ['./assets/penguins.glb?v=3'],
-      ['./assets/alpine_chalets.glb?v=3', 'chalets'],
+      ['./assets/alpine_chalets.glb?v=4', 'chalets'],
     ];
     let idx = 0;
     const scheduleNext = () => {
@@ -719,12 +719,12 @@ export class SlopeWorld {
     const isFreeride = this.track.theme === 'cloud_freeride';
     const isNightAurora = this.track.theme === 'night_aurora';
     const [spruceRoot, propsRoot, wildlifeRoot, penguinsRoot, townGlb, chaletsRoot] = await Promise.all([
-      SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=9', 'tree'),
+      SlopeWorld.loadCachedGltf('./assets/spruce.glb?v=10', 'tree'),
       SlopeWorld.loadCachedGltf('./assets/props.glb?v=7', 'props'),
       town || isFreeride ? null : SlopeWorld.loadCachedGltf('./assets/wildlife.glb?v=4'),
       SlopeWorld.loadCachedGltf('./assets/penguins.glb?v=3'),
       town ? SlopeWorld.loadCachedGltf('./assets/magic_town.glb?v=4', 'town') : null,
-      town || isFreeride ? null : SlopeWorld.loadCachedGltf('./assets/alpine_chalets.glb?v=3', 'chalets'),
+      town || isFreeride ? null : SlopeWorld.loadCachedGltf('./assets/alpine_chalets.glb?v=4', 'chalets'),
     ]);
 
     // 4. Instanced forest + rocks + slalom gates + mountain/ice tunnels + wildlife spectators + piste markers + jump kickers + living resort props + finish arch
