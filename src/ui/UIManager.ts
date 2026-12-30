@@ -1,4 +1,6 @@
 import { trackCover } from './TrackCoverArt';
+import { uiIcon } from './Icons';
+import './tokens.css';
 import './styles.css';
 import type {
   CampaignLiveTarget,
@@ -1004,11 +1006,15 @@ export class UIManager {
   public setProfileState(state: ProfileUIState): void {
     this.wave2.profile = state;
     const { active, rank, totalStars } = state;
-    const content = `<span class="club-avatar">${escapeUI(active.avatar)}</span>
+    const avatarHtml =
+      active.avatar === '🦌' ? uiIcon('rudolf', 'md') : escapeUI(active.avatar);
+    const content = `<span class="club-avatar">${avatarHtml}</span>
       <span class="club-identity"><b>${escapeUI(active.name)}</b><small>Ранг ${rank.rank}</small></span>
-      <span class="club-wallet">🍪 ${active.cookies} <strong>★ ${totalStars}/${TRACK_LIST.length * 3}</strong></span>`;
+      <span class="club-wallet"><span>${uiIcon('cookie', 'xs')} ${active.cookies}</span><strong>${uiIcon('star', 'xs')} ${totalStars}/${TRACK_LIST.length * 3}</strong></span>`;
     this.root.querySelectorAll('[data-role="profile"]').forEach(el => { el.innerHTML = content; });
     this.q('[data-role="total-stars"]').textContent = `★ ${totalStars} / ${TRACK_LIST.length * 3}`;
+    const menuTopStars = this.root.querySelector<HTMLElement>('[data-role="menu-top-stars"]');
+    if (menuTopStars) menuTopStars.textContent = `${totalStars}/${TRACK_LIST.length * 3}`;
     if (this.isGearSelectOpen()) {
       this.renderTrackCards();
       this.requestGhostOptions();
@@ -1188,7 +1194,7 @@ export class UIManager {
     this.muted = muted;
     this.muteButtons.forEach((btn) => {
       btn.classList.toggle('muted', muted);
-      btn.textContent = muted ? '🔇' : '🔊';
+      btn.innerHTML = uiIcon(muted ? 'soundOff' : 'soundOn', 'md');
       btn.title = muted ? 'Включить звук (M)' : 'Выключить звук (M)';
     });
     if (this.soundOnBtnEl && this.soundOffBtnEl) {
@@ -1888,15 +1894,20 @@ export class UIManager {
           <div class="ny-menu-scrim"></div>
         </div>
         <canvas class="ny-menu-canvas" data-role="menu-canvas" aria-hidden="true"></canvas>
+        <div class="ny-top-badge" aria-hidden="true">
+          <span class="ny-top-badge-item">${uiIcon('mountain', 'sm')}${TRACK_LIST.length} трасс</span>
+          <span class="ny-top-badge-sep">·</span>
+          <span>4 снаряда</span>
+          <span class="ny-top-badge-sep">·</span>
+          <span class="ny-top-badge-stars">${uiIcon('star', 'sm')}<span data-role="menu-top-stars">0/${TRACK_LIST.length * 3}</span></span>
+        </div>
         ${FULLSCREEN_BUTTON}
 
         <div class="ny-menu-layout">
           <div class="ny-menu-column">
             <header class="ny-menu-header">
               <div class="ny-eyebrow">
-                <svg aria-hidden="true" viewBox="0 0 32 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
-                  <path d="M1 15 11 2l10 13H1Zm16-6 5-6 9 12H21M7 8l4 2 3-3"/>
-                </svg>
+                ${uiIcon('mountain', 'sm')}
                 Зимнее приключение
               </div>
               <h1 class="ny-title">Альпы <span>Рудольфа</span></h1>
@@ -1904,14 +1915,14 @@ export class UIManager {
 
             <nav class="ny-menu-nav" aria-label="Меню запуска">
               <button type="button" class="club-entry" data-menu-item="club" data-action="open-club" aria-haspopup="dialog">
-                <span data-role="profile"></span><span class="club-link">Альпийский клуб ›</span>
+                <span data-role="profile"></span><span class="club-link">Клуб ›</span>
               </button>
               <button type="button" class="ny-menu-btn ny-btn-primary" data-action="continue-game" data-menu-item="0">
                 <span class="ny-btn-main">
                   <span class="ny-btn-title">Продолжить</span>
                   <span class="ny-btn-meta" data-role="continue-meta">Пока нет сохранения</span>
                 </span>
-                <span class="ny-btn-arrow" aria-hidden="true">▶</span>
+                <span class="ny-btn-arrow" aria-hidden="true">${uiIcon('playGreen', 'md')}</span>
               </button>
 
               <button type="button" class="ny-menu-btn ny-btn-glass" data-action="new-game" data-menu-item="1">
@@ -1919,7 +1930,7 @@ export class UIManager {
                   <span class="ny-btn-title">Новая игра</span>
                   <span class="ny-btn-meta">Начать в шале</span>
                 </span>
-                <span class="ny-btn-arrow" aria-hidden="true">＋</span>
+                <span class="ny-btn-arrow" aria-hidden="true">${uiIcon('plus', 'md')}</span>
               </button>
 
               <button type="button" class="ny-menu-btn ny-btn-glass" data-action="open-leaderboard" data-menu-item="2">
@@ -1927,7 +1938,7 @@ export class UIManager {
                   <span class="ny-btn-title">Рейтинг</span>
                   <span class="ny-btn-meta">Рекорды трасс</span>
                 </span>
-                <span class="ny-btn-arrow" aria-hidden="true">★</span>
+                <span class="ny-btn-arrow" aria-hidden="true">${uiIcon('starWhite', 'md')}</span>
               </button>
 
               <div class="ny-sound-row" data-role="menu-sound-row">
@@ -1951,7 +1962,7 @@ export class UIManager {
                   <span class="ny-btn-title">Выйти из игры</span>
                   <span class="ny-btn-meta">Закрыть программу</span>
                 </span>
-                <span class="ny-btn-arrow" aria-hidden="true">✕</span>
+                <span class="ny-btn-arrow ny-btn-arrow-danger" aria-hidden="true">${uiIcon('close', 'sm')}</span>
               </button>
             </nav>
 
@@ -2028,12 +2039,12 @@ export class UIManager {
 
           <div class="alpine-top-right alpine-hud-interactive">
             <div class="alpine-weather-group" role="group" aria-label="Погода">
-              <button type="button" class="alpine-weather-btn" data-weather="sun">Солнце</button>
-              <button type="button" class="alpine-weather-btn active" data-weather="snow">Снег</button>
-              <button type="button" class="alpine-weather-btn" data-weather="blizzard">Метель</button>
+              <button type="button" class="alpine-weather-btn" data-weather="sun">${uiIcon('sun', 'sm')}<span>Солнце</span></button>
+              <button type="button" class="alpine-weather-btn active" data-weather="snow">${uiIcon('snow', 'sm')}<span>Снег</span></button>
+              <button type="button" class="alpine-weather-btn" data-weather="blizzard">${uiIcon('blizzard', 'sm')}<span>Метель</span></button>
             </div>
-            <button type="button" class="alpine-icon-btn" data-action="next-chalet-track" title="Сменить мелодию" aria-label="Сменить мелодию">♪</button>
-            <button type="button" class="alpine-icon-btn" data-action="toggle-mute" title="Выключить звук (M)">🔊</button>
+            <button type="button" class="alpine-icon-btn" data-action="next-chalet-track" title="Сменить мелодию" aria-label="Сменить мелодию">${uiIcon('music', 'md')}</button>
+            <button type="button" class="alpine-icon-btn" data-action="toggle-mute" title="Выключить звук (M)">${uiIcon('soundOn', 'md')}</button>
             ${FULLSCREEN_BUTTON}
           </div>
         </div>
@@ -2051,18 +2062,18 @@ export class UIManager {
           <div class="alpine-ride-stats">
             <div class="alpine-score-card">
               <div class="alpine-metric">
-                <span class="alpine-metric-label">Счёт</span>
+                <span class="alpine-metric-label">${uiIcon('trophy', 'xs')} Счёт</span>
                 <span class="alpine-metric-value" data-role="score-val">0</span>
               </div>
               <div class="alpine-metric">
-                <span class="alpine-metric-label">Подарки</span>
+                <span class="alpine-metric-label">${uiIcon('gift', 'xs')} Подарки</span>
                 <span class="alpine-metric-value" data-role="gifts-val">0 / 0</span>
               </div>
             </div>
             <div class="club-ride">
               <span data-role="run-stars" aria-label="Звёзды заезда">☆ ☆ ☆</span>
               <span class="alpine-hidden" data-role="magnet"></span>
-              <span class="alpine-hidden" data-role="shield" aria-label="Щит">❄<span> Щит</span></span>
+              <span class="alpine-hidden" data-role="shield" aria-label="Щит">${uiIcon('shield', 'sm')}<span> Щит</span></span>
               <span class="alpine-hidden" data-role="run-modifiers"></span>
             </div>
             <div class="alpine-combo-badge alpine-hidden" data-role="combo-badge">
@@ -2079,7 +2090,7 @@ export class UIManager {
             <div class="alpine-glass-pill alpine-ride-weather">
               <span class="alpine-location-name" data-role="ride-weather">Снег</span>
             </div>
-            <button type="button" class="alpine-icon-btn" data-action="toggle-mute" title="Выключить звук (M)">🔊</button>
+            <button type="button" class="alpine-icon-btn" data-action="toggle-mute" title="Выключить звук (M)">${uiIcon('soundOn', 'md')}</button>
             ${FULLSCREEN_BUTTON}
           </div>
         </div>
@@ -2290,30 +2301,30 @@ export class UIManager {
       <div class="alpine-modal-backdrop alpine-hidden" data-role="pause-modal">
         <div class="alpine-modal alpine-modal-sm toy-pause-card" role="dialog" aria-label="Пауза">
           <div class="toy-ribbon toy-pause-ribbon"><span>ПАУЗА</span></div>
-          <button type="button" class="alpine-icon-btn toy-pause-close" data-action="resume-run" aria-label="Продолжить спуск" title="Продолжить спуск (Esc)">✕</button>
+          <button type="button" class="alpine-icon-btn toy-pause-close" data-action="resume-run" aria-label="Продолжить спуск" title="Продолжить спуск (Esc)">${uiIcon('close', 'sm')}</button>
           <div class="toy-pause-meta" data-role="pause-meta">Спуск приостановлен</div>
           <div class="toy-pause-actions">
-            <button type="button" class="toy-btn toy-btn-green toy-pause-resume" data-action="resume-run">▶ Продолжить</button>
+            <button type="button" class="toy-btn toy-btn-green toy-pause-resume" data-action="resume-run">${uiIcon('play', 'md')} Продолжить</button>
             <div class="toy-pause-grid">
-              <button type="button" class="toy-btn toy-btn-blue" data-action="retry-run">↻ Ещё раз</button>
-              <button type="button" class="toy-btn toy-btn-blue" data-action="open-gear-select">🎿 Трассы</button>
-              <button type="button" class="toy-btn toy-btn-gold" data-action="return-chalet">🏠 В шале</button>
-              <button type="button" class="toy-btn toy-btn-gold" data-action="open-main-menu">☰ Меню</button>
+              <button type="button" class="toy-btn toy-btn-blue" data-action="retry-run">${uiIcon('retry', 'md')} Ещё раз</button>
+              <button type="button" class="toy-btn toy-btn-blue" data-action="open-gear-select">${uiIcon('ski', 'md')} Трассы</button>
+              <button type="button" class="toy-btn toy-btn-gold" data-action="return-chalet">${uiIcon('chalet', 'md')} В шале</button>
+              <button type="button" class="toy-btn toy-btn-gold" data-action="open-main-menu">${uiIcon('menu', 'md')} Меню</button>
             </div>
           </div>
           <div class="toy-pause-utility">
             <button type="button" class="toy-toggle-chip" data-quick-toggle="musicVolume" aria-pressed="true">
-              <span>🎵 Музыка</span><span class="toy-switch"></span>
+              <span>${uiIcon('music', 'sm')} Музыка</span><span class="toy-switch"></span>
             </button>
             <button type="button" class="toy-toggle-chip" data-quick-toggle="sfxVolume" aria-pressed="true">
-              <span>🔊 Звуки</span><span class="toy-switch"></span>
+              <span>${uiIcon('soundOn', 'sm')} Звуки</span><span class="toy-switch"></span>
             </button>
             <button type="button" class="toy-toggle-chip" data-haptics aria-pressed="true">
-              <span>📳 Виброотклик</span><span class="toy-switch"></span>
+              <span>${uiIcon('haptics', 'sm')} Виброотклик</span><span class="toy-switch"></span>
             </button>
           </div>
           <details class="toy-pause-settings">
-            <summary class="toy-pause-settings-btn">⚙ Настройки графики и шале</summary>
+            <summary class="toy-pause-settings-btn">${uiIcon('gear', 'sm')} Настройки графики и шале</summary>
             ${renderSettingsPanel()}
           </details>
         </div>
@@ -2336,7 +2347,7 @@ export class UIManager {
           <div class="toy-duel-compare alpine-hidden" data-role="finish-duel-compare"></div>
           <div class="club-rewards alpine-hidden" data-role="finish-rewards" aria-label="Награды" tabindex="0"></div>
           <details class="toy-route-peek" data-role="finish-route-details">
-            <summary>🗺 Показать маршрут спуска</summary>
+            <summary>${uiIcon('map', 'sm')} Показать маршрут спуска</summary>
             <div class="delivery-map">
               <div data-role="finish-route"></div>
               <div class="delivery-key"><span>● Подарки</span><span>★ Трюки</span><span>✕ Падения</span><span>ϟ Пик</span></div>
@@ -2344,11 +2355,11 @@ export class UIManager {
           </details>
           <footer class="toy-finish-actions">
             <div class="near-medal alpine-hidden" data-role="near-medal"></div>
-            <button type="button" class="toy-btn toy-btn-green toy-finish-retry" data-action="retry-run">↻ Ещё раз${keyHint('R')}</button>
+            <button type="button" class="toy-btn toy-btn-green toy-finish-retry" data-action="retry-run">${uiIcon('retry', 'md')} Ещё раз${keyHint('R')}</button>
             <div class="toy-finish-sub-actions">
-              <button type="button" class="toy-btn toy-btn-blue toy-finish-next" data-action="next-track">Дальше ▶</button>
-              <button type="button" class="toy-btn toy-btn-round" data-action="return-chalet" aria-label="В шале" title="В шале">🏠</button>
-              <button type="button" class="toy-btn toy-btn-round" data-action="open-gear-select" aria-label="Выбор трассы и снаряжения" title="Снаряжение и трассы">🎿</button>
+              <button type="button" class="toy-btn toy-btn-blue toy-finish-next" data-action="next-track">Дальше ${uiIcon('play', 'sm')}</button>
+              <button type="button" class="toy-btn toy-btn-round" data-action="return-chalet" aria-label="В шале" title="В шале">${uiIcon('chalet', 'md')}</button>
+              <button type="button" class="toy-btn toy-btn-round" data-action="open-gear-select" aria-label="Выбор трассы и снаряжения" title="Снаряжение и трассы">${uiIcon('ski', 'md')}</button>
             </div>
           </footer>
         </section>
@@ -3058,7 +3069,7 @@ export class UIManager {
     const newTitle = this.newGameBtnEl.querySelector<HTMLElement>('.ny-btn-title');
     if (newTitle) newTitle.textContent = hasSave ? 'Новая игра' : 'Играть';
     const newArrow = this.newGameBtnEl.querySelector<HTMLElement>('.ny-btn-arrow');
-    if (newArrow) newArrow.textContent = hasSave ? '＋' : '▶';
+    if (newArrow) newArrow.innerHTML = hasSave ? uiIcon('plus', 'md') : uiIcon('playGreen', 'md');
 
     if (this.savedSession) {
       const loc = this.savedSession.location === 'yard' ? 'Заснеженный двор' : 'Альпийское шале';

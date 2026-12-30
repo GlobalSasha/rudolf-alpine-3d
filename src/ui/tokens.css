@@ -1,0 +1,154 @@
+/* =====================================================================
+   ALPINE TOY GLOSS — 3-Layer Design Tokens
+   Layer 1: Primitives (--p-*)
+   Layer 2: Semantic Surfaces (--s-*)
+   Layer 3: Shared Icon & Button Helpers (.ui-ico, .ui-btn)
+   ===================================================================== */
+
+:root {
+  /* Layer 1: Alpine Cobalt */
+  --p-cobalt-950: #041642;
+  --p-cobalt-900: #06215c;
+  --p-cobalt-800: #0b3c94;
+  --p-cobalt-700: #114cb5;
+  --p-cobalt-600: #1b65cc;
+  --p-cobalt-500: #1ea7ff;
+  --p-cobalt-300: #7ad8ff;
+  --p-cobalt-200: #bfe9ff;
+
+  /* Layer 1: Snow & Warm Cream Showcase */
+  --p-snow-0: #ffffff;
+  --p-snow-50: #f3f9ff;
+  --p-snow-100: #e5f2ff;
+  --p-snow-200: #c8e2fc;
+  --p-snow-lip: #87b6e4;
+  --p-cream-50: #fffaf0;
+  --p-cream-100: #fff4df;
+  --p-cream-lip: #d8c29a;
+
+  /* Layer 1: Sunlit Gold («Кубок Альп») */
+  --p-gold-100: #fff6c9;
+  --p-gold-300: #ffe48d;
+  --p-gold-400: #ffd24d;
+  --p-gold-500: #f5ad26;
+  --p-gold-lip: #a56408;
+
+  /* Layer 1: Hero Emerald («Старт / Играть») */
+  --p-emerald-300: #6ef59e;
+  --p-emerald-400: #35dc74;
+  --p-emerald-500: #14a44d;
+  --p-emerald-lip: #0b6830;
+
+  /* Layer 1: Cranberry («Акцент / Выход / Опасность») */
+  --p-cranberry-300: #ff8594;
+  --p-cranberry-400: #ff4b62;
+  --p-cranberry-500: #d9233a;
+  --p-cranberry-lip: #861022;
+
+  /* Layer 1: Ink */
+  --p-ink-900: #072f68;
+  --p-ink-700: #295285;
+  --p-ink-500: #5a7aa1;
+
+  /* Layer 1: Radii */
+  --p-r-pill: 999px;
+  --p-r-xl: 24px;
+  --p-r-lg: 18px;
+  --p-r-md: 14px;
+  --p-r-sm: 10px;
+
+  /* Layer 2: 3 Unified Semantic Surfaces */
+  --s-snow-bg: linear-gradient(180deg, var(--p-snow-0) 20%, var(--p-snow-100) 100%);
+  --s-snow-border: var(--p-snow-0);
+  --s-snow-lip: var(--p-snow-lip);
+  --s-snow-ink: var(--p-ink-900);
+
+  --s-hud-bg: linear-gradient(180deg, rgba(16, 62, 146, 0.90), rgba(7, 32, 86, 0.92));
+  --s-hud-bg-strong: linear-gradient(180deg, rgba(16, 62, 146, 0.95), rgba(6, 26, 72, 0.96));
+  --s-hud-border: rgba(255, 255, 255, 0.88);
+  --s-hud-lip: var(--p-cobalt-950);
+  --s-hud-ink: var(--p-snow-0);
+  --s-hud-accent: var(--p-gold-300);
+
+  --s-cabinet-bg: linear-gradient(180deg, #1346a1 0%, #0b3078 100%);
+  --s-cabinet-border: rgba(255, 255, 255, 0.92);
+  --s-cabinet-lip: #051b4f;
+  --s-cabinet-shadow: 0 22px 54px rgba(3, 14, 42, 0.58);
+
+  /* Layer 2: Motion & Button Role Ramps */
+  --s-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --s-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  --btn-primary-bg: linear-gradient(180deg, var(--p-emerald-300) 0%, var(--p-emerald-400) 36%, var(--p-emerald-500) 100%);
+  --btn-primary-border: #d9ffe5;
+  --btn-primary-lip: var(--p-emerald-lip);
+
+  --btn-action-bg: linear-gradient(180deg, #4cc3ff 0%, var(--p-cobalt-500) 40%, var(--p-cobalt-600) 100%);
+  --btn-action-border: #d8f3ff;
+  --btn-action-lip: var(--p-cobalt-800);
+
+  --btn-gold-bg: linear-gradient(180deg, var(--p-gold-100) 0%, var(--p-gold-400) 42%, var(--p-gold-500) 100%);
+  --btn-gold-border: #fff8dc;
+  --btn-gold-lip: var(--p-gold-lip);
+  --btn-gold-ink: #472800;
+
+  --btn-snow-bg: var(--s-snow-bg);
+  --btn-snow-border: var(--p-snow-0);
+  --btn-snow-lip: var(--p-snow-lip);
+  --btn-snow-ink: var(--p-ink-900);
+
+  --btn-danger-bg: linear-gradient(180deg, var(--p-cranberry-300) 0%, var(--p-cranberry-400) 40%, var(--p-cranberry-500) 100%);
+  --btn-danger-border: #ffdce1;
+  --btn-danger-lip: var(--p-cranberry-lip);
+
+  /* Shared Alpine Progress / Boost Gradient (matches loading slider) */
+  --s-boost-gradient: linear-gradient(90deg, #1ea7ff 0%, #5ee0ff 52%, #ffd24d 100%);
+}
+
+/* Layer 3: Inline Vector Icon Sizes */
+.ui-ico {
+  width: 20px;
+  height: 20px;
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+
+.ui-ico-xs {
+  width: 14px;
+  height: 14px;
+}
+
+.ui-ico-sm {
+  width: 16px;
+  height: 16px;
+}
+
+.ui-ico-md {
+  width: 20px;
+  height: 20px;
+}
+
+.ui-ico-lg {
+  width: 28px;
+  height: 28px;
+}
+
+/* Layer 3: Unified Tactile Button Helper */
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--p-r-pill);
+  border: 2.5px solid var(--btn-border, var(--p-snow-0));
+  background: var(--btn-bg, var(--btn-snow-bg));
+  color: var(--btn-ink, var(--btn-snow-ink));
+  box-shadow: 0 4px 0 var(--btn-lip, var(--btn-snow-lip)), 0 8px 18px rgba(4, 18, 52, 0.28), inset 0 2px 0 rgba(255, 255, 255, 0.50);
+  transition: transform 150ms var(--s-ease-spring), box-shadow 150ms var(--s-ease-out), filter 140ms ease;
+}
+
+.ui-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 var(--btn-lip, var(--btn-snow-lip)), 0 4px 10px rgba(4, 18, 52, 0.26), inset 0 2px 0 rgba(255, 255, 255, 0.40);
+}
