@@ -81,6 +81,13 @@ import { GhostSystem, listFamilyGhosts, type GhostPose } from '../gameplay/Ghost
 import { getAdventCalendarDays, getDailyRunSpec, getTodayKey, MODIFIER_CATALOG, type DailyRunSpec } from '../gameplay/DailyRun';
 import { getMedal, getMedalThresholds } from '../gameplay/Medals';
 import { MAX_PROFILES, ProfileStore } from '../gameplay/ProfileStore';
+import {
+  CAMPAIGN_STAGES,
+  getCampaignLiveTarget,
+  getCampaignStageByTrack,
+  getFrontierStageIndex,
+  isStageUnlocked,
+} from '../gameplay/Campaign';
 import { evaluateRunQuests, getRankInfo, getRunCookies, STAR_COOKIES } from '../gameplay/QuestSystem';
 import { buyOrEquipHat, buyOrEquipTrail, HATS, TRAILS, type WardrobeOutcome } from '../gameplay/Wardrobe';
 import { SessionMetrics } from '../gameplay/SessionMetrics';
@@ -196,6 +203,7 @@ export class Game {
   private activeTrack: TrackDefinition = TRACKS.sunnegga;
   private activeGear: GearType = 'ski';
   private activeRunMode: RunMode = 'solo';
+  private activeCampaignStageIndex: number | null = null;
   private duelState: DuelSimState | null = null;
   private duelVisual: DuelGrinchVisual | null = null;
   private duelNotifiedGrinchFinish = false;
@@ -284,16 +292,15 @@ export class Game {
       antialias: true,
       powerPreference: isMobile ? 'default' : 'high-performance',
     });
+    this.renderer.debug.checkShaderErrors = true;
     this.gpuTier = detectGpuTier(this.renderer);
     const initialTuning = this.resolvedQualityAndTuning().tuning;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, initialTuning.maxPixelRatio));
     this.renderer.setSize(initialViewport.width, initialViewport.height, false);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
-    if (isMobile) {
-      this.renderer.shadowMap.autoUpdate = false;
-      this.renderer.shadowMap.needsUpdate = true;
-    }
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -401,6 +408,16 @@ export class Game {
       },
       onNextTrack: () => {
         this.audio.playUIClick();
+        if (this.activeRunMode === 'campaign' && this.activeCampaignStageIndex !== null) {
+          const progress = this.profileStore.getCampaignProgress();
+          const nextIdx = Math.min(CAMPAIGN_STAGES.length - 1, this.activeCampaignStageIndex + 1);
+          const targetIdx = isStageUnlocked(progress, nextIdx) ? nextIdx : getFrontierStageIndex(progress);
+          const stage = CAMPAIGN_STAGES[targetIdx];
+          if (stage) {
+            void this.startSlopeRun(stage.trackId, this.activeGear, 'campaign');
+            return;
+          }
+        }
         const index = TRACK_LIST.findIndex(track => track.id === this.activeTrack.id);
         void this.startSlopeRun(TRACK_LIST[(index + 1) % TRACK_LIST.length].id, this.activeGear, this.activeRunMode);
       },
@@ -552,9 +569,13 @@ export class Game {
       this.rudolf.loadModel('./assets/rudolf.glb?v=8'),
     ]);
     this.chaletWorld.applyInteriorReflectionProbe(this.renderer);
-    // Silently warm slope GLB models in background on desktop only; mobile loads on demand to stay cool and lean
+    // Silently warm slope GLB models in background on desktop only after user settles; mobile loads on demand
     if (!this.isIOS && !this.isTouch) {
-      window.setTimeout(() => SlopeWorld.preloadAssets(), 1500);
+      window.setTimeout(() => {
+        if (!this.disposed && (this.mode === 'CHALET' || this.mode === 'YARD')) {
+          SlopeWorld.preloadAssets();
+        }
+      }, 6500);
     }
     this.postFX.invalidateSceneCache();
 
@@ -597,7 +618,9 @@ export class Game {
       this.input.setEnabled(true);
       const trackParam = (params.get('track') as TrackId) || 'sunnegga';
       const gearParam = (params.get('gear') as GearType) || 'ski';
-      const modeParam: RunMode = params.get('mode') === 'duel' ? 'duel' : 'solo';
+      const rawMode = params.get('mode');
+      const modeParam: RunMode =
+        rawMode === 'duel' ? 'duel' : rawMode === 'campaign' ? 'campaign' : 'solo';
       await this.startSlopeRun(
         TRACKS[trackParam] ? trackParam : 'sunnegga',
         ['snowboard', 'sled', 'saucer'].includes(gearParam) ? gearParam : 'ski',
@@ -1059,6 +1082,7 @@ export class Game {
       active, profiles: this.profileStore.listProfiles(), maxProfiles: MAX_PROFILES,
       rank: getRankInfo(active.completedQuests), totalStars: this.profileStore.getTotalStars(),
     });
+    this.ui.setCampaignProgress(this.profileStore.getCampaignProgress());
     this.ui.setClubData({
       hats: HATS, trails: TRAILS, quests: active.activeQuests, daily: getDailyRunSpec(today),
       dailyDone: active.adventStickers.includes(today), modifiers: MODIFIER_CATALOG,
@@ -1125,7 +1149,18 @@ export class Game {
     this.isDailyRun = daily !== undefined;
     this.dailyDateKey = daily?.dateKey ?? '';
     this.activeModifiers = daily ? [...daily.modifiers] : [];
-    this.activeTrack = TRACKS[trackId] ?? TRACKS.sunnegga;
+    let resolvedTrackId = trackId;
+    this.activeCampaignStageIndex = null;
+    if (runMode === 'campaign') {
+      const progress = this.profileStore.getCampaignProgress();
+      const requested = getCampaignStageByTrack(trackId);
+      const stageIdx = requested && isStageUnlocked(progress, requested.index)
+        ? requested.index
+        : getFrontierStageIndex(progress);
+      this.activeCampaignStageIndex = stageIdx;
+      resolvedTrackId = CAMPAIGN_STAGES[stageIdx]?.trackId ?? 'sunnegga';
+    }
+    this.activeTrack = TRACKS[resolvedTrackId] ?? TRACKS.sunnegga;
     this.activeGear = gear;
     this.activeRunMode = runMode;
     this.slopeReady = false;
@@ -1270,8 +1305,12 @@ export class Game {
     this.ghostPose = this.ghostMesh ? this.ghost.sampleAt(0, this.activeSurface) : null;
     this.ghostMesh?.update(0, this.getGhostPose());
 
-    // Spawn Grinch Duel rival with randomly selected gear right beside Rudolf at the start gate!
-    if (this.activeRunMode === 'duel' && this.activeSurface) {
+    // Spawn Grinch rival for Duel mode OR Campaign boss stages!
+    const isCampaignBoss =
+      this.activeRunMode === 'campaign' &&
+      this.activeCampaignStageIndex !== null &&
+      Boolean(CAMPAIGN_STAGES[this.activeCampaignStageIndex]?.isBoss);
+    if ((this.activeRunMode === 'duel' || isCampaignBoss) && this.activeSurface) {
       this.duelState = createDuelRivalState(this.activeTrack, this.activeSurface, this.activeGifts.length);
       this.duelVisual = new DuelGrinchVisual(this.duelState.gear);
       this.duelVisual.update(0.016, this.elapsedTime, this.duelState, this.riderState.position);
@@ -1282,7 +1321,12 @@ export class Game {
         sled: 'Санки',
         saucer: 'Ледянка',
       };
-      this.ui.showToast(`⚔ ДУЭЛЬ! Грумм выбрал: ${gearNames[this.duelState.gear]}`, 3200);
+      this.ui.showToast(
+        isCampaignBoss
+          ? `👑 БОСС-ЭТАП! Обгони Грумма (${gearNames[this.duelState.gear]})`
+          : `⚔ ДУЭЛЬ! Грумм выбрал: ${gearNames[this.duelState.gear]}`,
+        3200,
+      );
     }
 
     this.postFX.invalidateSceneCache();
@@ -1290,7 +1334,10 @@ export class Game {
     this.countdownTimer = countdown;
     this.setMode('COUNTDOWN');
     const duelSnap = this.duelState ? buildDuelLiveSnapshot(this.duelState, this.riderState) : null;
-    this.ui.updateRidingHUD(this.riderState, this.score.getSnapshot(), this.activeTrack.name, this.activeTrack.difficulty, this.activeTrack, duelSnap);
+    const campaignTarget = this.activeRunMode === 'campaign' && this.activeCampaignStageIndex !== null
+      ? getCampaignLiveTarget(this.activeCampaignStageIndex)
+      : null;
+    this.ui.updateRidingHUD(this.riderState, this.score.getSnapshot(), this.activeTrack.name, this.activeTrack.difficulty, this.activeTrack, duelSnap, campaignTarget);
     this.ui.setCountdown(countdown > 1.7 ? '3' : 'ПОЕХАЛИ!');
   }
 
@@ -1482,12 +1529,8 @@ export class Game {
     if (this.mode !== 'GEAR_SELECT' && !this.paused && !this.chessModal.isOpen() && !this.contextLost) {
       if (!this.renderer.shadowMap.autoUpdate) {
         this.shadowFrameCounter++;
-        const updateEveryFrame =
-          this.mode === 'RIDING' ||
-          this.mode === 'COUNTDOWN' ||
-          this.mode === 'WIPEOUT' ||
-          this.mode === 'RECOVERY';
-        if (this.shadowFrameCounter <= 2 || updateEveryFrame || this.shadowFrameCounter % 2 === 0) {
+        // Update directional sun shadows at 30 Hz (imperceptible on moving snow, cuts shadow draw calls in half)
+        if (this.shadowFrameCounter <= 2 || this.shadowFrameCounter % 2 === 0) {
           this.renderer.shadowMap.needsUpdate = true;
         }
       }
@@ -1622,7 +1665,8 @@ export class Game {
    * Touch browsers let audio start at the end of a tap rather than on its first contact, and iOS can park
    * a running context later on. So every gesture tries again until the context really runs.
    */
-  private readonly unlockAudio = (): void => {
+  private readonly unlockAudio = (ev?: Event): void => {
+    if (ev && 'repeat' in ev && (ev as KeyboardEvent).repeat) return;
     if (!this.soundEnabled || (this.hasEntered && this.audio.isRunning())) return;
     this.audio.unlock();
     // The main menu stops the simulation loop after its warmup frame.
@@ -2371,6 +2415,17 @@ export class Game {
       );
       this.duelVisual.update(dt, this.elapsedTime, this.duelState, this.riderState.position);
       this.duelFX?.update(dt, this.duelState.position, this.duelState.boostTimer > 0);
+      if (!this.duelState.airborne && this.duelState.speed > 4.5) {
+        this.snowTrails.spray.emitRivalSpray(
+          this.duelState.position,
+          this.duelState.yaw,
+          this.duelState.bank,
+          this.duelState.speed,
+          this.duelState.surfaceNormal,
+          this.duelState.gear,
+          dt,
+        );
+      }
       if (duelEv.justFinished && !this.duelNotifiedGrinchFinish && !this.riderState.finished) {
         this.duelNotifiedGrinchFinish = true;
         this.audio.playClockChime();
@@ -2380,7 +2435,10 @@ export class Game {
     this.updateContactShadow();
     this.cameraCtrl.updateRiding(dt, this.riderState, this.mode, sampleGroundY);
     const duelSnap = this.duelState ? buildDuelLiveSnapshot(this.duelState, this.riderState) : null;
-    this.ui.updateRidingHUD(this.riderState, this.score.getSnapshot(), this.activeTrack.name, this.activeTrack.difficulty, this.activeTrack, duelSnap);
+    const campaignTarget = this.activeRunMode === 'campaign' && this.activeCampaignStageIndex !== null
+      ? getCampaignLiveTarget(this.activeCampaignStageIndex)
+      : null;
+    this.ui.updateRidingHUD(this.riderState, this.score.getSnapshot(), this.activeTrack.name, this.activeTrack.difficulty, this.activeTrack, duelSnap, campaignTarget);
     this.syncPowerUpHud(this.riderState);
     if (perfect) this.ui.showPerfectStomp(landing.stompStreak ?? this.riderState.stompStreak);
     this.ui.setSpeedLines(speedRush(this.riderState.speed, this.cameraCtrl.getSurge()));
@@ -2398,6 +2456,21 @@ export class Game {
           outcome.result.timeSeconds,
           this.activeTrack.length,
         );
+      }
+      if (this.activeRunMode === 'campaign' && this.activeCampaignStageIndex !== null) {
+        const beatGrumm = outcome.result.duel?.winner === 'rudolf';
+        const campaignOutcome = this.profileStore.recordCampaignRun(this.activeCampaignStageIndex, {
+          timeSeconds: outcome.result.timeSeconds,
+          score: outcome.result.score,
+          beatGrumm,
+        });
+        outcome.result.campaign = campaignOutcome;
+        this.syncProfileToUI();
+        if (campaignOutcome.chapterCompleted && campaignOutcome.chapterRewardLabel) {
+          this.ui.showToast(`🏆 Глава «${campaignOutcome.chapterTitle}» пройдена! ${campaignOutcome.chapterRewardLabel}`, 4200);
+        } else if (campaignOutcome.newlyUnlockedTrackName) {
+          this.ui.showToast(`🔓 Открыт новый этап: ${campaignOutcome.newlyUnlockedTrackName}!`, 3200);
+        }
       }
       this.rudolf.triggerSquash(1.16);
       triggerHaptic('victory');

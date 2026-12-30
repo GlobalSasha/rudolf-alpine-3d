@@ -2,17 +2,19 @@ import * as THREE from 'three';
 import type { GearType, RiderState, SnowType, Vec3, WeatherState } from '../core/Contracts';
 
 // ============================================================================
-// Procedural feathery alpine snow-cloud sprite texture (128x128, soft wisps)
+// Procedural 4x4 Sub-UV Alpine snow-cloud atlas (512x512, 16 unique puff tiles)
 // ============================================================================
 
 function createSnowCloudTexture(): THREE.CanvasTexture {
-  const size = 128;
+  const tileSize = 128;
+  const grid = 4;
+  const size = tileSize * grid;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
 
-  if (ctx) {
+  if (ctx && typeof ctx.createImageData === 'function') {
     const img = ctx.createImageData(size, size);
     const data = img.data;
 
@@ -37,25 +39,36 @@ function createSnowCloudTexture(): THREE.CanvasTexture {
     const fbm = (x: number, y: number): number =>
       noise(x, y) * 0.55 + noise(x * 2.1 + 7.3, y * 2.1 - 4.1) * 0.30 + noise(x * 4.3 - 2.7, y * 4.3 + 9.2) * 0.15;
 
-    for (let y = 0; y < size; y++) {
-      const ny = (y / (size - 1)) * 2 - 1;
-      for (let x = 0; x < size; x++) {
-        const nx = (x / (size - 1)) * 2 - 1;
-        const r = Math.hypot(nx, ny);
-        const cloudNoise = fbm(nx * 2.4 + 4.0, ny * 2.4 + 4.0);
+    for (let tile = 0; tile < grid * grid; tile++) {
+      const tc = tile % grid;
+      const tr = Math.floor(tile / grid);
+      const seedX = tc * 11.7 + tr * 5.3 + 2.1;
+      const seedY = tr * 13.9 - tc * 4.1 + 3.7;
+      // Vary silhouette: early tiles are crisp jagged snow bursts; later tiles are airy wispy clouds
+      const warpAmt = 0.28 + (tile % 5) * 0.05;
+      const softExp = 1.35 + (Math.floor(tile / 4) * 0.14);
+      const lobeStretch = tile % 3 === 0 ? 1.12 : 1.0;
 
-        // Soft multi-lobe cloud silhouette with completely feathered zero-alpha border
-        const warpedR = r + (cloudNoise - 0.5) * 0.34;
-        const radial = THREE.MathUtils.clamp(1.0 - warpedR, 0, 1);
-        const alpha = Math.pow(radial, 1.55) * (0.72 + cloudNoise * 0.38);
-
-        // Internal fluffy density shading stored in RGB
-        const density = THREE.MathUtils.clamp(0.84 + cloudNoise * 0.16, 0, 1);
-        const idx = (y * size + x) * 4;
-        data[idx] = Math.round(density * 255);
-        data[idx + 1] = Math.round(density * 255);
-        data[idx + 2] = Math.round(density * 255);
-        data[idx + 3] = Math.round(THREE.MathUtils.clamp(alpha, 0, 1) * 255);
+      for (let ly = 0; ly < tileSize; ly++) {
+        const ny = (ly / (tileSize - 1)) * 2 - 1;
+        const gy = tr * tileSize + ly;
+        for (let lx = 0; lx < tileSize; lx++) {
+          const nx = (lx / (tileSize - 1)) * 2 - 1;
+          const gx = tc * tileSize + lx;
+          // Keep safe zero-alpha border inside each tile so bilinear sampling never bleeds
+          const r = Math.hypot(nx * lobeStretch, ny);
+          const cloudNoise = fbm(nx * 2.5 + seedX, ny * 2.5 + seedY);
+          const micro = noise(nx * 6.4 + seedY, ny * 6.4 + seedX);
+          const warpedR = r + (cloudNoise - 0.5) * warpAmt + (micro - 0.5) * 0.08;
+          const radial = THREE.MathUtils.clamp(1.0 - warpedR / 0.94, 0, 1);
+          const alpha = Math.pow(radial, softExp) * (0.68 + cloudNoise * 0.42);
+          const density = THREE.MathUtils.clamp(0.80 + cloudNoise * 0.15 + micro * 0.05, 0, 1);
+          const idx = (gy * size + gx) * 4;
+          data[idx] = Math.round(density * 255);
+          data[idx + 1] = Math.round(density * 255);
+          data[idx + 2] = Math.round(density * 255);
+          data[idx + 3] = Math.round(THREE.MathUtils.clamp(alpha, 0, 1) * 255);
+        }
       }
     }
     ctx.putImageData(img, 0, 0);
@@ -68,7 +81,7 @@ function createSnowCloudTexture(): THREE.CanvasTexture {
 }
 
 // ============================================================================
-// Layer A & C: Sun-lit Volumetric Powder Plume & Spindrift Mist (900 sprites)
+// Layer A & C: Sun-lit Volumetric Powder Plume & Spindrift Mist (1600 sprites)
 // ============================================================================
 
 const PLUME_VERT = /* glsl */ `
@@ -76,18 +89,24 @@ attribute float aSize;
 attribute float aAlpha;
 attribute float aRot;
 attribute float aDensity;
+attribute float aTile;
+attribute float aFloorY;
 
 uniform float uPixelRatio;
 
 varying float vAlpha;
 varying float vRot;
 varying float vDensity;
+varying float vTile;
+varying float vFloorY;
 varying vec3 vWorldPos;
 
 void main() {
   vAlpha = aAlpha;
   vRot = aRot;
   vDensity = aDensity;
+  vTile = aTile;
+  vFloorY = aFloorY;
 
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vWorldPos = wp.xyz;
@@ -115,48 +134,145 @@ uniform float uSunIntensity;
 varying float vAlpha;
 varying float vRot;
 varying float vDensity;
+varying float vTile;
+varying float vFloorY;
 varying vec3 vWorldPos;
 
 void main() {
   if (vAlpha <= 0.004) discard;
 
-  // Rotate sprite UV per particle so billowing puffs look organic and unique
+  // Rotate sprite UV inside its 4x4 Sub-UV atlas cell with safe padding to prevent bleed
   vec2 centered = gl_PointCoord - 0.5;
   float c = cos(vRot);
   float s = sin(vRot);
-  vec2 rotUV = vec2(centered.x * c - centered.y * s, centered.x * s + centered.y * c) + 0.5;
+  vec2 localUV = vec2(centered.x * c - centered.y * s, centered.x * s + centered.y * c) * 0.90 + 0.5;
+  if (localUV.x < 0.02 || localUV.x > 0.98 || localUV.y < 0.02 || localUV.y > 0.98) discard;
 
-  vec4 tex = texture2D(uCloudMap, rotUV);
-  float alpha = tex.a * vAlpha;
+  float tileIdx = floor(clamp(vTile, 0.0, 15.0));
+  float col = mod(tileIdx, 4.0);
+  float row = floor(tileIdx / 4.0);
+  vec2 atlasUV = (vec2(col, row) + localUV) * 0.25;
+
+  vec4 tex = texture2D(uCloudMap, atlasUV);
+  // Soft ground fade eliminates harsh clipping planes where powder puffs touch the snow slope
+  float groundSoft = smoothstep(-0.04, 0.22, vWorldPos.y - vFloorY);
+  float alpha = tex.a * vAlpha * groundSoft;
   if (alpha <= 0.008) discard;
 
   // Pseudo-3D spherical cloud shading: warm sunlit top-side vs cool alpine glacier-blue underside
   vec2 sp = centered * 2.0;
   float r2 = dot(sp, sp);
   float nz = sqrt(max(0.0, 1.0 - min(r2, 1.0)));
-  // Note: gl_PointCoord.y grows downward, so -sp.y points UP toward the sky/sun
   vec3 pseudoN = normalize(vec3(sp.x, -sp.y, nz));
-  vec3 sunView = normalize((viewMatrix * vec4(normalize(uSunDir), 0.0)).xyz);
+  vec3 sunNorm = normalize(uSunDir);
+  vec3 sunView = normalize((viewMatrix * vec4(sunNorm, 0.0)).xyz);
 
   float sunWrap = clamp(dot(pseudoN, sunView) * 0.5 + 0.55, 0.0, 1.0);
   float topGrad = clamp(0.55 - centered.y * 0.9, 0.0, 1.0);
   float litFactor = clamp(mix(topGrad, sunWrap, 0.65), 0.0, 1.0);
 
-  // Subtle sunlit backlit silver rim when viewing through spray toward the sun
-  vec3 viewDir = normalize(vWorldPos - cameraPosition);
-  float forwardScatter = pow(max(dot(viewDir, normalize(uSunDir)), 0.0), 3.0) * 0.25 * uSunIntensity;
+  // Backlit subsurface scattering glow (Steep/SSX powder plume signature!)
+  vec3 viewDir = normalize(cameraPosition - vWorldPos);
+  float backLight = pow(clamp(dot(viewDir, -sunNorm), 0.0, 1.0), 3.5);
+  float sssGlow = backLight * 0.42 * (1.0 - vDensity * 0.35) * uSunIntensity;
+
+  // Rare flying ice-crystal micro-glints sparkling directly in the spray cloud
+  float sparkHash = fract(sin(dot(floor(localUV * 12.0) + tileIdx * 17.3, vec2(12.9898, 78.233))) * 43758.5453);
+  float glint = step(0.962, sparkHash) * pow(max(dot(reflect(-sunView, pseudoN), vec3(0.0, 0.0, 1.0)), 0.0), 10.0) * uSunIntensity;
 
   vec3 warmLit = mix(vec3(0.95, 0.98, 1.0), uSunColor * 1.08, 0.26) * (0.88 + 0.22 * uSunIntensity);
   vec3 coolUnder = mix(uShadowColor, vec3(0.62, 0.77, 0.96), 0.55);
   vec3 cloudCol = mix(coolUnder, warmLit, smoothstep(0.15, 0.88, litFactor));
 
-  // Dense core spray has slightly richer blue shadow contrast; fine spindrift mist is airy & bright
   cloudCol = mix(warmLit * 0.96, cloudCol, 0.6 + 0.4 * vDensity);
-  cloudCol *= (0.90 + 0.14 * tex.r) + forwardScatter;
+  cloudCol *= (0.90 + 0.14 * tex.r);
+  cloudCol += uSunColor * (sssGlow + glint * 1.65);
 
-  // Colours above are picked as seen on screen. Go through linear light so that the direct phone path and the
-  // desktop HDR pipeline show the same blue-shaded puff instead of a white one lost against the snow.
   gl_FragColor = vec4(pow(cloudCol, vec3(2.2)) * 1.12, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+// ============================================================================
+// Layer D: Velocity-Aligned Rooster-Tail Curtain (Instanced stretched quads)
+// ============================================================================
+
+const STREAK_VERT = /* glsl */ `
+attribute vec3 aOrigin;
+attribute vec3 aVel;
+attribute float aAge;
+attribute float aWidth;
+attribute float aAlpha;
+attribute float aFloorY;
+
+varying vec2 vUv;
+varying float vAlpha;
+varying float vAge;
+varying float vFloorY;
+varying vec3 vWorldPos;
+
+void main() {
+  vUv = uv;
+  vAlpha = aAlpha;
+  vAge = aAge;
+  vFloorY = aFloorY;
+
+  if (aAlpha <= 0.005) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+
+  float speed = length(aVel);
+  vec3 velDir = speed > 0.001 ? aVel / speed : vec3(0.0, 1.0, 0.0);
+  vec3 toCam = normalize(cameraPosition - aOrigin);
+  vec3 side = cross(toCam, velDir);
+  float sLen = length(side);
+  side = sLen > 0.001 ? side / sLen : vec3(1.0, 0.0, 0.0);
+
+  // Dynamic stretch along velocity vector: fast carving sprays razor-sharp snow sheets!
+  float stretch = clamp(0.22 + speed * 0.065, 0.24, 1.45) * (1.0 - aAge * 0.40);
+  vec3 worldPos = aOrigin
+    + side * (position.x * aWidth * (1.0 + aAge * 0.8))
+    + velDir * ((position.y + 0.32) * stretch);
+
+  vWorldPos = worldPos;
+  gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+}
+`;
+
+const STREAK_FRAG = /* glsl */ `
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uShadowColor;
+uniform float uSunIntensity;
+
+varying vec2 vUv;
+varying float vAlpha;
+varying float vAge;
+varying float vFloorY;
+varying vec3 vWorldPos;
+
+void main() {
+  if (vAlpha <= 0.005) discard;
+
+  // Tapered rooster-tail snow streak silhouette (crisp base edge -> feathery dispersing tip)
+  float xDist = abs(vUv.x - 0.5) * 2.0;
+  float tipMask = smoothstep(0.0, 0.16, vUv.y) * (1.0 - smoothstep(0.38, 1.0, vUv.y));
+  float widthTaper = mix(1.0, 0.35, vUv.y);
+  float sideMask = 1.0 - smoothstep(0.12, widthTaper, xDist);
+  float groundSoft = smoothstep(-0.04, 0.18, vWorldPos.y - vFloorY);
+
+  float alpha = sideMask * tipMask * vAlpha * groundSoft;
+  if (alpha <= 0.008) discard;
+
+  vec3 viewDir = normalize(cameraPosition - vWorldPos);
+  vec3 sunNorm = normalize(uSunDir);
+  float backLight = pow(clamp(dot(viewDir, -sunNorm), 0.0, 1.0), 3.0) * 0.45 * uSunIntensity;
+  vec3 col = mix(uShadowColor * 1.15, mix(vec3(0.96, 0.99, 1.0), uSunColor, 0.28), 0.55 + 0.45 * vUv.y);
+  col += uSunColor * backLight;
+
+  gl_FragColor = vec4(pow(col, vec3(2.2)) * 1.16, alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -176,12 +292,26 @@ interface PlumeParticle {
   drag: number;
   gravityScale: number;
   density: number;
+  tile: number;
+  floorY: number;
   // Aerodynamic vortex curl parameters for dramatic swirling high-speed carving plumes
   vortexStrength: number;
   vortexAxisX: number;
   vortexAxisZ: number;
   vortexPhase: number;
   vortexSign: number;
+}
+
+interface StreakParticle {
+  active: boolean;
+  age: number;
+  life: number;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  width: number;
+  peakAlpha: number;
+  drag: number;
+  floorY: number;
 }
 
 interface ChipParticle {
@@ -198,6 +328,7 @@ interface ChipParticle {
 
 const MAX_PLUMES = 1600;
 const MAX_CHIPS = 420;
+const MAX_STREAKS = 260;
 
 /**
  * How each snow leaves the edge: powder billows up in big slow puffs, groomed snow throws a flat fast sheet of
@@ -239,10 +370,25 @@ export class SnowSpraySystem {
   private readonly plumeAlphas: Float32Array;
   private readonly plumeRots: Float32Array;
   private readonly plumeDensities: Float32Array;
+  private readonly plumeTiles: Float32Array;
+  private readonly plumeFloorYs: Float32Array;
   private readonly plumeGeo: THREE.BufferGeometry;
   private readonly plumeMat: THREE.ShaderMaterial;
   private readonly cloudTex: THREE.CanvasTexture;
   private plumeCursor = 0;
+
+  // Layer D: velocity-aligned rooster-tail streaks
+  private readonly streaks: StreakParticle[] = [];
+  private readonly streakOrigins: Float32Array;
+  private readonly streakVels: Float32Array;
+  private readonly streakAges: Float32Array;
+  private readonly streakWidths: Float32Array;
+  private readonly streakAlphas: Float32Array;
+  private readonly streakFloorYs: Float32Array;
+  private readonly streakGeo: THREE.InstancedBufferGeometry;
+  private readonly streakMat: THREE.ShaderMaterial;
+  private readonly streakMesh: THREE.Mesh;
+  private streakCursor = 0;
 
   private readonly chips: ChipParticle[] = [];
   private readonly chipMesh: THREE.InstancedMesh;
@@ -267,6 +413,8 @@ export class SnowSpraySystem {
     this.plumeAlphas = new Float32Array(MAX_PLUMES);
     this.plumeRots = new Float32Array(MAX_PLUMES);
     this.plumeDensities = new Float32Array(MAX_PLUMES);
+    this.plumeTiles = new Float32Array(MAX_PLUMES);
+    this.plumeFloorYs = new Float32Array(MAX_PLUMES);
 
     for (let i = 0; i < MAX_PLUMES; i++) {
       this.plumes.push({
@@ -283,6 +431,8 @@ export class SnowSpraySystem {
         drag: 2.6,
         gravityScale: 0.55,
         density: 0.8,
+        tile: i % 16,
+        floorY: -9999,
         vortexStrength: 0,
         vortexAxisX: 0,
         vortexAxisZ: 1,
@@ -297,6 +447,8 @@ export class SnowSpraySystem {
     this.plumeGeo.setAttribute('aAlpha', new THREE.BufferAttribute(this.plumeAlphas, 1));
     this.plumeGeo.setAttribute('aRot', new THREE.BufferAttribute(this.plumeRots, 1));
     this.plumeGeo.setAttribute('aDensity', new THREE.BufferAttribute(this.plumeDensities, 1));
+    this.plumeGeo.setAttribute('aTile', new THREE.BufferAttribute(this.plumeTiles, 1));
+    this.plumeGeo.setAttribute('aFloorY', new THREE.BufferAttribute(this.plumeFloorYs, 1));
 
     this.plumeMat = new THREE.ShaderMaterial({
       uniforms: {
@@ -319,6 +471,65 @@ export class SnowSpraySystem {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 14;
     this.group.add(this.mesh);
+
+    // --- Layer D: Velocity-Aligned Rooster-Tail Curtain (1 single instanced draw call) ---
+    this.streakOrigins = new Float32Array(MAX_STREAKS * 3);
+    this.streakVels = new Float32Array(MAX_STREAKS * 3);
+    this.streakAges = new Float32Array(MAX_STREAKS);
+    this.streakWidths = new Float32Array(MAX_STREAKS);
+    this.streakAlphas = new Float32Array(MAX_STREAKS);
+    this.streakFloorYs = new Float32Array(MAX_STREAKS);
+    for (let i = 0; i < MAX_STREAKS; i++) {
+      this.streaks.push({
+        active: false,
+        age: 0,
+        life: 0.35,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        width: 0.22,
+        peakAlpha: 0.5,
+        drag: 2.2,
+        floorY: -9999,
+      });
+    }
+    this.streakGeo = new THREE.InstancedBufferGeometry();
+    const quadVerts = new Float32Array([
+      -0.5, -0.5, 0,  0.5, -0.5, 0,  0.5, 0.5, 0,
+      -0.5, -0.5, 0,  0.5, 0.5, 0,  -0.5, 0.5, 0,
+    ]);
+    const quadUvs = new Float32Array([
+      0, 0,  1, 0,  1, 1,
+      0, 0,  1, 1,  0, 1,
+    ]);
+    this.streakGeo.setAttribute('position', new THREE.BufferAttribute(quadVerts, 3));
+    this.streakGeo.setAttribute('uv', new THREE.BufferAttribute(quadUvs, 2));
+    this.streakGeo.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(this.streakOrigins, 3));
+    this.streakGeo.setAttribute('aVel', new THREE.InstancedBufferAttribute(this.streakVels, 3));
+    this.streakGeo.setAttribute('aAge', new THREE.InstancedBufferAttribute(this.streakAges, 1));
+    this.streakGeo.setAttribute('aWidth', new THREE.InstancedBufferAttribute(this.streakWidths, 1));
+    this.streakGeo.setAttribute('aAlpha', new THREE.InstancedBufferAttribute(this.streakAlphas, 1));
+    this.streakGeo.setAttribute('aFloorY', new THREE.InstancedBufferAttribute(this.streakFloorYs, 1));
+    this.streakGeo.instanceCount = MAX_STREAKS;
+
+    this.streakMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uSunDir: { value: new THREE.Vector3(0.76, 0.44, 0.48).normalize() },
+        uSunColor: { value: this.tmpSunColor.clone() },
+        uShadowColor: { value: this.tmpShadowColor.clone() },
+        uSunIntensity: { value: 1.0 },
+      },
+      vertexShader: STREAK_VERT,
+      fragmentShader: STREAK_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
+    });
+    this.streakMesh = new THREE.Mesh(this.streakGeo, this.streakMat);
+    this.streakMesh.name = 'SnowRoosterStreaks';
+    this.streakMesh.frustumCulled = false;
+    this.streakMesh.renderOrder = 13;
+    this.group.add(this.streakMesh);
 
     // --- Layer B: Ballistic Faceted Snow Clumps & Sparkling Ice Chips ---
     const chipGeo = new THREE.DodecahedronGeometry(0.065, 0);
@@ -375,6 +586,7 @@ export class SnowSpraySystem {
     vortexAxisX = 0,
     vortexAxisZ = 1,
     vortexSign = 1,
+    floorY = py - 0.12,
   ): void {
     const p = this.plumes[this.plumeCursor];
     this.plumeCursor = (this.plumeCursor + 1) % MAX_PLUMES;
@@ -391,11 +603,39 @@ export class SnowSpraySystem {
     p.drag = drag;
     p.gravityScale = gravityScale;
     p.density = density;
+    p.tile = Math.floor(Math.random() * 16);
+    p.floorY = floorY;
     p.vortexStrength = vortexStrength;
     p.vortexAxisX = vortexAxisX;
     p.vortexAxisZ = vortexAxisZ;
     p.vortexPhase = Math.random() * Math.PI * 2;
     p.vortexSign = vortexSign;
+  }
+
+  private spawnStreak(
+    px: number,
+    py: number,
+    pz: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    width: number,
+    life: number,
+    peakAlpha: number,
+    drag = 2.0,
+    floorY = py - 0.08,
+  ): void {
+    const s = this.streaks[this.streakCursor];
+    this.streakCursor = (this.streakCursor + 1) % MAX_STREAKS;
+    s.active = true;
+    s.age = 0;
+    s.life = life;
+    s.pos.set(px, py, pz);
+    s.vel.set(vx, vy, vz);
+    s.width = width;
+    s.peakAlpha = peakAlpha;
+    s.drag = drag;
+    s.floorY = floorY;
   }
 
   private spawnChip(
@@ -545,6 +785,36 @@ export class SnowSpraySystem {
           h.z,
           spraySign,
         );
+      }
+
+      // 1b. Velocity-aligned rooster-tail snow curtain sheets right off the carving edge
+      if (intensity > 0.20) {
+        const streakRate = (isBoard ? 130 : isSaucer ? 95 : 105) * intensity * phaseScale;
+        const sf = streakRate * dt;
+        let sCount = Math.floor(sf);
+        if (Math.random() < sf - sCount) sCount++;
+        sCount = Math.min(sCount, 14);
+        for (let i = 0; i < sCount; i++) {
+          const along = (Math.random() - 0.5) * (isBoard ? 1.25 : 0.9);
+          const lat = spraySign * (isBoard ? 0.16 : 0.20);
+          const px = rider.position.x + rightX * lat + h.x * along + n.x * 0.09;
+          const py = rider.position.y + rightY * lat + h.y * along + n.y * 0.09;
+          const pz = rider.position.z + rightZ * lat + h.z * along + n.z * 0.09;
+          const outS = (2.8 + Math.random() * 4.8) * look.out * Math.min(1.6, 0.65 + intensity * 0.65) * spraySign;
+          const upS = (1.9 + Math.random() * 3.1) * look.up * Math.min(1.6, 0.65 + intensity * 0.55);
+          const fwdS = speed * (0.18 + Math.random() * 0.18);
+          this.spawnStreak(
+            px, py, pz,
+            rightX * outS + n.x * upS + h.x * fwdS,
+            rightY * outS + n.y * upS + h.y * fwdS,
+            rightZ * outS + n.z * upS + h.z * fwdS,
+            (isBoard ? 0.24 : 0.18) * (0.85 + Math.random() * 0.5) * look.size,
+            0.22 + Math.random() * 0.18,
+            THREE.MathUtils.clamp(0.46 + intensity * 0.24, 0.34, 0.82),
+            2.1,
+            rider.position.y - 0.04,
+          );
+        }
       }
 
       // 2. Ballistic Sparkling Ice Chips & Snow Clumps off the steel edge!
@@ -702,6 +972,11 @@ export class SnowSpraySystem {
         1.65,
         0.52,
         0.88,
+        0,
+        0,
+        1,
+        1,
+        treeBasePos.y - 0.05,
       );
     }
 
@@ -727,6 +1002,75 @@ export class SnowSpraySystem {
     }
   }
 
+  /**
+   * Emits a lightweight powder rooster-tail & plume behind Grumm during Duel / Boss races,
+   * reusing the shared SnowSpraySystem pools (zero extra draw calls!).
+   */
+  public emitRivalSpray(
+    pos: Vec3,
+    yaw: number,
+    bank: number,
+    speed: number,
+    normal: Vec3,
+    gear: GearType,
+    dt: number,
+  ): void {
+    if (speed < 4.5 || dt <= 0) return;
+    const absBank = Math.abs(bank);
+    const intensity = THREE.MathUtils.clamp((speed / 22) * (0.38 + absBank * 1.65), 0, 1.45);
+    const sinY = Math.sin(yaw);
+    const cosY = Math.cos(yaw);
+    const rightX = cosY;
+    const rightZ = -sinY;
+    const spraySign = bank >= 0 ? -1 : 1;
+    const isBoard = gear === 'snowboard';
+
+    const pRate = (isBoard ? 75 : 58) * intensity * dt;
+    let pCount = Math.floor(pRate);
+    if (Math.random() < pRate - pCount) pCount++;
+    pCount = Math.min(pCount, 10);
+    for (let i = 0; i < pCount; i++) {
+      const along = (Math.random() - 0.5) * 1.0;
+      const lat = spraySign * (isBoard ? 0.16 : 0.22);
+      const px = pos.x + rightX * lat + sinY * along;
+      const py = pos.y + 0.08;
+      const pz = pos.z + rightZ * lat + cosY * along;
+      const outS = (1.6 + Math.random() * 3.8) * intensity * spraySign;
+      const upS = (1.1 + Math.random() * 2.4) * intensity;
+      this.spawnPlume(
+        px, py, pz,
+        rightX * outS + sinY * speed * 0.22,
+        normal.y * upS + 0.35,
+        rightZ * outS + cosY * speed * 0.22,
+        0.26 + Math.random() * 0.2,
+        1.1 + Math.random() * 0.9,
+        0.48 + Math.random() * 0.34,
+        THREE.MathUtils.clamp(0.42 * intensity, 0.22, 0.68),
+        2.4,
+        0.38,
+        0.72,
+        0.45,
+        sinY,
+        cosY,
+        spraySign,
+        pos.y - 0.06,
+      );
+      if (i % 2 === 0 && intensity > 0.35) {
+        this.spawnStreak(
+          px, py + 0.02, pz,
+          rightX * outS * 1.25 + sinY * speed * 0.16,
+          normal.y * upS * 1.2 + 0.4,
+          rightZ * outS * 1.25 + cosY * speed * 0.16,
+          0.20,
+          0.22,
+          0.52,
+          2.2,
+          pos.y - 0.04,
+        );
+      }
+    }
+  }
+
   public update(dt: number, wind?: Vec3, weather?: WeatherState, sunDir?: THREE.Vector3): void {
     const safeDt = Math.min(dt, 0.05);
     if (wind) {
@@ -735,14 +1079,18 @@ export class SnowSpraySystem {
       this.tmpWind.set(0, 0, 0);
     }
 
-    // Sync real-time Alpine sun & shadow lighting onto the volumetric spray plumes
+    // Sync real-time Alpine sun & shadow lighting onto both volumetric plumes and velocity streaks
     if (weather) {
       this.plumeMat.uniforms.uSunColor.value.setHex(weather.sunColorHex);
       this.plumeMat.uniforms.uSunIntensity.value = weather.sunIntensity;
       this.plumeMat.uniforms.uShadowColor.value.setHex(weather.ambientColorHex).multiplyScalar(0.86);
+      this.streakMat.uniforms.uSunColor.value.setHex(weather.sunColorHex);
+      this.streakMat.uniforms.uSunIntensity.value = weather.sunIntensity;
+      this.streakMat.uniforms.uShadowColor.value.setHex(weather.ambientColorHex).multiplyScalar(0.88);
     }
     if (sunDir) {
       this.plumeMat.uniforms.uSunDir.value.copy(sunDir).normalize();
+      this.streakMat.uniforms.uSunDir.value.copy(this.plumeMat.uniforms.uSunDir.value);
     }
 
     // Update billowing powder plumes
@@ -803,6 +1151,8 @@ export class SnowSpraySystem {
       this.plumeAlphas[i] = p.peakAlpha * fadeIn * fadeOut;
       this.plumeRots[i] = p.rot;
       this.plumeDensities[i] = p.density;
+      this.plumeTiles[i] = p.tile;
+      this.plumeFloorYs[i] = p.floorY;
     }
 
     if (plumesDirty) {
@@ -811,6 +1161,53 @@ export class SnowSpraySystem {
       (this.plumeGeo.getAttribute('aAlpha') as THREE.BufferAttribute).needsUpdate = true;
       (this.plumeGeo.getAttribute('aRot') as THREE.BufferAttribute).needsUpdate = true;
       (this.plumeGeo.getAttribute('aDensity') as THREE.BufferAttribute).needsUpdate = true;
+      (this.plumeGeo.getAttribute('aTile') as THREE.BufferAttribute).needsUpdate = true;
+      (this.plumeGeo.getAttribute('aFloorY') as THREE.BufferAttribute).needsUpdate = true;
+    }
+
+    // Update velocity-aligned rooster-tail streaks
+    let streaksDirty = false;
+    for (let i = 0; i < MAX_STREAKS; i++) {
+      const s = this.streaks[i];
+      if (!s.active) {
+        if (this.streakAlphas[i] !== 0) {
+          this.streakAlphas[i] = 0;
+          streaksDirty = true;
+        }
+        continue;
+      }
+      streaksDirty = true;
+      s.age += safeDt;
+      if (s.age >= s.life) {
+        s.active = false;
+        this.streakAlphas[i] = 0;
+        continue;
+      }
+      const t = s.age / s.life;
+      const df = Math.exp(-s.drag * safeDt);
+      s.vel.y -= 9.81 * 0.45 * safeDt;
+      s.vel.x = s.vel.x * df + this.tmpWind.x * 0.18 * safeDt;
+      s.vel.z = s.vel.z * df + this.tmpWind.z * 0.18 * safeDt;
+      s.pos.addScaledVector(s.vel, safeDt);
+      const i3 = i * 3;
+      this.streakOrigins[i3] = s.pos.x;
+      this.streakOrigins[i3 + 1] = s.pos.y;
+      this.streakOrigins[i3 + 2] = s.pos.z;
+      this.streakVels[i3] = s.vel.x;
+      this.streakVels[i3 + 1] = s.vel.y;
+      this.streakVels[i3 + 2] = s.vel.z;
+      this.streakAges[i] = t;
+      this.streakWidths[i] = s.width;
+      this.streakAlphas[i] = s.peakAlpha * (1.0 - t * t);
+      this.streakFloorYs[i] = s.floorY;
+    }
+    if (streaksDirty) {
+      (this.streakGeo.getAttribute('aOrigin') as THREE.InstancedBufferAttribute).needsUpdate = true;
+      (this.streakGeo.getAttribute('aVel') as THREE.InstancedBufferAttribute).needsUpdate = true;
+      (this.streakGeo.getAttribute('aAge') as THREE.InstancedBufferAttribute).needsUpdate = true;
+      (this.streakGeo.getAttribute('aWidth') as THREE.InstancedBufferAttribute).needsUpdate = true;
+      (this.streakGeo.getAttribute('aAlpha') as THREE.InstancedBufferAttribute).needsUpdate = true;
+      (this.streakGeo.getAttribute('aFloorY') as THREE.InstancedBufferAttribute).needsUpdate = true;
     }
 
     // Update tumbling ballistic snow & ice chips
@@ -859,6 +1256,12 @@ export class SnowSpraySystem {
     }
     (this.plumeGeo.getAttribute('aAlpha') as THREE.BufferAttribute).needsUpdate = true;
 
+    for (let i = 0; i < MAX_STREAKS; i++) {
+      this.streaks[i].active = false;
+      this.streakAlphas[i] = 0;
+    }
+    (this.streakGeo.getAttribute('aAlpha') as THREE.InstancedBufferAttribute).needsUpdate = true;
+
     const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
     for (let i = 0; i < MAX_CHIPS; i++) {
       this.chips[i].active = false;
@@ -870,6 +1273,8 @@ export class SnowSpraySystem {
   public dispose(): void {
     this.plumeGeo.dispose();
     this.plumeMat.dispose();
+    this.streakGeo.dispose();
+    this.streakMat.dispose();
     this.cloudTex.dispose();
     this.chipMesh.geometry.dispose();
     if (Array.isArray(this.chipMesh.material)) {

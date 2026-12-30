@@ -1,6 +1,8 @@
 import { trackCover } from './TrackCoverArt';
 import './styles.css';
 import type {
+  CampaignLiveTarget,
+  CampaignProgressState,
   DuelLiveSnapshot,
   GameMode,
   GearType,
@@ -34,6 +36,16 @@ import type { FamilyGhostOption } from '../gameplay/GhostSystem';
 import type { RankInfo } from '../gameplay/QuestSystem';
 import type { HATS, TRAILS } from '../gameplay/Wardrobe';
 import { countTrophies, getMedal, getMedalThresholds, type Medal } from '../gameplay/Medals';
+import {
+  CAMPAIGN_CHAPTERS,
+  CAMPAIGN_STAGES,
+  createEmptyCampaignProgress,
+  getCampaignStageByTrack,
+  getCampaignSummary,
+  getFrontierStageIndex,
+  getStageStars,
+  isStageUnlocked,
+} from '../gameplay/Campaign';
 import { CHALET_TRACKS } from '../audio/AudioEngine';
 import type { InputManager } from '../core/Input';
 import { canGoFullscreen, isIOSBrowserNotStandalone, isTouchDevice, toggleFullscreen } from '../core/Device';
@@ -307,7 +319,7 @@ function modeEmblemSvg(id: string, behind: string, face: string): string {
   </svg>`;
 }
 
-const MODE_ORDER: RunMode[] = ['solo', 'duel'];
+const MODE_ORDER: RunMode[] = ['solo', 'duel', 'campaign'];
 
 const MODE_META: Record<
   RunMode,
@@ -355,6 +367,30 @@ const MODE_META: Record<
       <path d="M176 26h54v140h-80z" fill="#4fa52a"/>
       <path d="M176 22l-16 66 13 6-23 76" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round"/>
       <g fill="#ffffff" stroke="#12264d" stroke-width="7" stroke-linejoin="round" paint-order="stroke" text-anchor="middle"><text x="125" y="117">V</text><text x="199" y="117">S</text></g>`,
+    ),
+  },
+  campaign: {
+    icon: '🏆',
+    title: 'Кампания · Кубок Альп',
+    short: 'Кампания',
+    text: '5 глав и 18 этапов: уложись во время и очки, чтобы открыть следующую трассу',
+    chips: ['⏱ Время + очки', '🔓 5 глав · 18 этапов', '👑 Награды глав'],
+    art: modeEmblemSvg(
+      'gs-camp',
+      `<g fill="none" stroke-linecap="round">
+        <path d="M160 10L160 28M104 26L114 40M216 26L206 40M72 68L88 74M248 68L232 74" stroke="#ffe07d" stroke-width="6"/>
+      </g>
+      <path d="M76 172l26-26 10 22-24 14z" fill="#e5384f" stroke="#7d1026" stroke-width="2"/>
+      <path d="M244 172l-26-26-10 22 24 14z" fill="#e5384f" stroke="#7d1026" stroke-width="2"/>`,
+      `<rect x="90" y="26" width="140" height="140" fill="url(#gs-camp-sky)"/>
+      <circle cx="160" cy="64" r="34" fill="#fde047" fill-opacity="0.32"/>
+      <path d="M90 166l36-58 26 28 28-46 48 76z" fill="#1e3a8a" fill-opacity="0.38"/>
+      <path d="M134 58h52l-6 42a20 20 0 0 1-40 0z" fill="#fbbf24" stroke="#92400e" stroke-width="3.5"/>
+      <path d="M142 64h14l-3 30a12 12 0 0 1-8 0z" fill="#fef08a" fill-opacity="0.65"/>
+      <path d="M134 66h-13c0 18 7 26 16 26M186 66h13c0 18-7 26-16 26" fill="none" stroke="#f59e0b" stroke-width="6" stroke-linecap="round"/>
+      <rect x="150" y="116" width="20" height="18" rx="3" fill="#d97706" stroke="#78350f" stroke-width="2.5"/>
+      <rect x="136" y="132" width="48" height="11" rx="5" fill="#92400e" stroke="#451a03" stroke-width="2"/>
+      <path d="M160 68l4.2 8.4 9.2 1.2-6.7 6.5 1.6 9.1-8.3-4.3-8.3 4.3 1.6-9.1-6.7-6.5 9.2-1.2z" fill="#fffbeb" stroke="#b45309" stroke-width="1.2"/>`,
     ),
   },
 };
@@ -588,6 +624,11 @@ export class UIManager {
   private comboTextEl!: HTMLElement;
   private comboFillEl!: HTMLElement;
   private duelPillEl!: HTMLElement;
+  private campaignPillEl!: HTMLElement;
+  private finishCampaignEl!: HTMLElement;
+  private campaignProgress: CampaignProgressState = createEmptyCampaignProgress();
+  private lastHudCampaignText = '';
+  private lastHudCampaignClass = '';
   private progressDiffDotEl!: HTMLElement;
   private progressTrackEl!: HTMLElement;
   private progressTimerEl!: HTMLElement;
@@ -638,6 +679,7 @@ export class UIManager {
   private trophyCountEl!: HTMLElement;
   private finishMedalEl!: HTMLElement;
   private trackDiffFilter: TrackDifficulty | 'all' = 'all';
+  private trackFiltersEl!: HTMLElement;
   private trackDiffFilterBtns: HTMLButtonElement[] = [];
   private trackGridEl!: HTMLElement;
   private coverResizeObserver?: ResizeObserver;
@@ -674,6 +716,7 @@ export class UIManager {
   private lastHudGear = '';
   private lastHudSnow = '';
   private lastHudScore = -1;
+  private lastHudScoreAt = 0;
   private lastHudGifts = '';
   private lastHudPauseMeta = '';
   private lastHudDuelText = '';
@@ -1189,6 +1232,13 @@ export class UIManager {
     this.countdownEl.classList.remove('alpine-hidden');
   }
 
+  public setCampaignProgress(progress: CampaignProgressState): void {
+    this.campaignProgress = progress;
+    if (this.currentMode === 'GEAR_SELECT' && this.gearStep === 'tracks' && this.selectedRunMode === 'campaign') {
+      this.renderTrackCards();
+    }
+  }
+
   public updateRidingHUD(
     rider: RiderState,
     score: ScoreSnapshot,
@@ -1196,6 +1246,7 @@ export class UIManager {
     difficulty?: TrackDifficulty,
     activeTrack?: TrackDefinition,
     duel?: DuelLiveSnapshot | null,
+    campaign?: CampaignLiveTarget | null,
   ): void {
     const ready = rider.boostCharge >= .35;
     const burning = rider.boostActive;
@@ -1236,8 +1287,16 @@ export class UIManager {
     }
 
     if (score.score !== this.lastHudScore) {
-      this.lastHudScore = score.score;
-      this.scoreValEl.textContent = score.score.toLocaleString('ru-RU');
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+      const bigJump =
+        this.lastHudScore < 0 ||
+        score.score === 0 ||
+        Math.abs(score.score - this.lastHudScore) >= 50;
+      if (bigJump || nowMs === 0 || nowMs - this.lastHudScoreAt >= 66) {
+        this.lastHudScore = score.score;
+        this.lastHudScoreAt = nowMs;
+        this.scoreValEl.textContent = score.score.toLocaleString('ru-RU');
+      }
     }
     const giftsText = this.compactHud
       ? `${score.giftsCollected}/${score.totalGifts}`
@@ -1336,6 +1395,29 @@ export class UIManager {
     } else if (this.lastHudDuelClass !== 'alpine-duel-pill alpine-hidden') {
       this.lastHudDuelClass = 'alpine-duel-pill alpine-hidden';
       this.duelPillEl.className = this.lastHudDuelClass;
+    }
+
+    // Live Campaign target indicator pill (time delta + score check)
+    if (campaign) {
+      const rem = campaign.targetTimeSec - score.timeSeconds;
+      const remText = rem >= 0 ? `−${rem.toFixed(1)} с` : `+${Math.abs(rem).toFixed(1)} с`;
+      const scoreOk = score.score >= campaign.targetScore;
+      const timeOk = rem >= 0;
+      const text = this.compactHud
+        ? `🏆 ${remText} · ${scoreOk ? '✓' : `${Math.round(score.score / 100) / 10}k/${Math.round(campaign.targetScore / 100) / 10}k`}`
+        : `🏆 Этап ${campaign.stageIndex + 1}/${campaign.totalStages} · ⏱ ${remText} · ${scoreOk ? '✓ Очки' : `${score.score.toLocaleString('ru-RU')}/${campaign.targetScore.toLocaleString('ru-RU')}`}`;
+      const cls = `alpine-campaign-pill ${timeOk && scoreOk ? 'is-ok' : !timeOk ? 'is-late' : 'is-pending'}`;
+      if (text !== this.lastHudCampaignText) {
+        this.lastHudCampaignText = text;
+        this.campaignPillEl.textContent = text;
+      }
+      if (cls !== this.lastHudCampaignClass) {
+        this.lastHudCampaignClass = cls;
+        this.campaignPillEl.className = cls;
+      }
+    } else if (this.lastHudCampaignClass !== 'alpine-campaign-pill alpine-hidden') {
+      this.lastHudCampaignClass = 'alpine-campaign-pill alpine-hidden';
+      this.campaignPillEl.className = this.lastHudCampaignClass;
     }
 
     // Combo badge
@@ -1465,20 +1547,24 @@ export class UIManager {
       banner.textContent = `Почти получилось! До ${name} не хватило ${miss.deficit.toLocaleString('ru-RU')} ${points}`;
     }
     const duel = result.duel;
-    const isDuel = Boolean(duel);
-    const starCount = isDuel
-      ? duel!.winner === 'rudolf'
-        ? 3
-        : duel!.winner === 'tie'
-          ? 2
-          : 1
-      : medal === 'gold'
-        ? 3
-        : medal === 'silver'
-          ? 2
-          : medal === 'bronze'
-            ? 1
-            : 0;
+    const campaign = result.campaign;
+    const isDuel = Boolean(duel) && !campaign;
+    const isCampaign = Boolean(campaign);
+    const starCount = isCampaign
+      ? campaign!.starsEarned
+      : isDuel
+        ? duel!.winner === 'rudolf'
+          ? 3
+          : duel!.winner === 'tie'
+            ? 2
+            : 1
+        : medal === 'gold'
+          ? 3
+          : medal === 'silver'
+            ? 2
+            : medal === 'bronze'
+              ? 1
+              : 0;
     const stamps = {
       gold: 'УРА! ФИНИШ!',
       silver: 'ФИНИШ!',
@@ -1486,18 +1572,24 @@ export class UIManager {
       none: 'ФИНИШ!',
     };
     this.finishPlaqueEl.classList.toggle('is-duel', isDuel);
-    this.finishRibbonEl.classList.toggle('is-duel-win', isDuel && duel!.winner === 'rudolf');
-    this.finishRibbonEl.classList.toggle('is-duel-loss', isDuel && duel!.winner === 'grinch');
-    this.finishTitleEl.textContent = isDuel
-      ? duel!.winner === 'rudolf'
-        ? '🏆 ПОБЕДА В ДУЭЛИ!'
-        : duel!.winner === 'grinch'
-          ? '😈 ГРУММ ПОБЕДИЛ!'
-          : '🤝 НИЧЬЯ В ДУЭЛИ!'
-      : stamps[medal];
-    this.finishSubtitleEl.textContent = isDuel
-      ? `⚔ Дуэль · ${track.name}`
-      : `${track.name} · ${GEAR_META[result.gear].icon} ${GEAR_FULL_LABELS[result.gear]}`;
+    this.finishRibbonEl.classList.toggle('is-duel-win', isDuel && duel!.winner === 'rudolf' || (isCampaign && campaign!.passed));
+    this.finishRibbonEl.classList.toggle('is-duel-loss', isDuel && duel!.winner === 'grinch' || (isCampaign && !campaign!.passed));
+    this.finishTitleEl.textContent = isCampaign
+      ? campaign!.passed
+        ? `🏆 ЭТАП ${campaign!.stageIndex + 1} ПРОЙДЕН!`
+        : `⏱ ЕЩЁ ЧУТЬ-ЧУТЬ!`
+      : isDuel
+        ? duel!.winner === 'rudolf'
+          ? '🏆 ПОБЕДА В ДУЭЛИ!'
+          : duel!.winner === 'grinch'
+            ? '😈 ГРУММ ПОБЕДИЛ!'
+            : '🤝 НИЧЬЯ В ДУЭЛИ!'
+        : stamps[medal];
+    this.finishSubtitleEl.textContent = isCampaign
+      ? `🏆 Глава ${campaign!.chapterIndex + 1}: ${campaign!.chapterTitle} · ${track.name}`
+      : isDuel
+        ? `⚔ Дуэль · ${track.name}`
+        : `${track.name} · ${GEAR_META[result.gear].icon} ${GEAR_FULL_LABELS[result.gear]}`;
     this.finishRecordBadgeEl.classList.toggle('alpine-hidden', !isNewRecord || isDuel);
     this.q('[data-role="finish-route"]').innerHTML = renderRunReplaySvg(track, result.telemetry, result.events);
     if (this.finishRouteDetailsEl) this.finishRouteDetailsEl.open = false;
@@ -1519,7 +1611,51 @@ export class UIManager {
 
     const tricksTotal = (result.breakdown?.tricksCount ?? 0) + (result.breakdown?.railsCount ?? 0);
 
-    if (isDuel && duel) {
+    this.finishCampaignEl.classList.toggle('alpine-hidden', !isCampaign);
+    if (isCampaign && campaign) {
+      this.finishStatsEl.classList.remove('alpine-hidden');
+      this.finishDuelCompareEl.classList.add('alpine-hidden');
+      this.finishMedalEl.classList.add('alpine-hidden');
+      this.finishStarHintEl.classList.remove('alpine-hidden');
+      this.finishStarHintEl.textContent = campaign.newlyUnlockedTrackName
+        ? `🔓 Открыт этап: ${campaign.newlyUnlockedTrackName}!`
+        : campaign.chapterCompleted && campaign.chapterRewardLabel
+          ? `🎁 Награда главы: ${campaign.chapterRewardLabel}`
+          : campaign.passed
+            ? `Звёзды этапа: ${'★'.repeat(campaign.bestStars)}${'☆'.repeat(3 - campaign.bestStars)}`
+            : 'Для открытия следующей трассы выполни оба условия';
+      const bossLine = campaign.isBoss
+        ? `<div class="camp-check ${campaign.beatGrumm ? 'ok' : 'miss'}">${campaign.beatGrumm ? '✓' : '☆'} Босс-дуэль с Груммом (для 3★): ${campaign.beatGrumm ? 'Победа!' : 'Нужно обогнать'}</div>`
+        : '';
+      this.finishCampaignEl.innerHTML = `
+        <div class="camp-check ${campaign.timePassed ? 'ok' : 'miss'}">${campaign.timePassed ? '✓' : '✗'} Время: <b>${formatTime(result.timeSeconds)}</b> / лимит ${formatTime(campaign.targetTimeSec)}</div>
+        <div class="camp-check ${campaign.scorePassed ? 'ok' : 'miss'}">${campaign.scorePassed ? '✓' : '✗'} Очки: <b>${result.score.toLocaleString('ru-RU')}</b> / цель ${campaign.targetScore.toLocaleString('ru-RU')}</div>
+        ${bossLine}
+      `;
+      this.finishStatsEl.innerHTML = `
+        <div class="toy-stat-card">
+          <span class="toy-stat-ic" aria-hidden="true">🎁</span>
+          <b class="toy-stat-val">${result.giftsCollected}/${result.totalGifts}</b>
+          <span class="toy-stat-lbl">Подарки</span>
+        </div>
+        <div class="toy-stat-card">
+          <span class="toy-stat-ic" aria-hidden="true">⚡</span>
+          <b class="toy-stat-val">${tricksTotal}</b>
+          <span class="toy-stat-lbl">Трюки</span>
+        </div>
+        <div class="toy-stat-card">
+          <span class="toy-stat-ic" aria-hidden="true">🍪</span>
+          <b class="toy-stat-val">+${campaign.rewardCookies}</b>
+          <span class="toy-stat-lbl">Бонус</span>
+        </div>`;
+      const nextBtn = this.root.querySelector<HTMLButtonElement>('[data-action="next-track"]');
+      if (nextBtn) {
+        nextBtn.textContent = campaign.passed && campaign.stageIndex + 1 < campaign.totalStages
+          ? 'Следующий этап →'
+          : 'Этапы кампании';
+      }
+      this.finishRetryBtnEl.innerHTML = (campaign.passed ? '↻ Улучшить' : '↻ Повторить') + keyHint('R');
+    } else if (isDuel && duel) {
       const diffSec = Math.abs(result.timeSeconds - duel.timeSeconds).toFixed(1);
       const timeSummary =
         duel.winner === 'rudolf'
@@ -1602,7 +1738,7 @@ export class UIManager {
       if (t < 1) this.totalFrame = requestAnimationFrame(count);
     };
     count(start);
-    if (!isDuel) this.renderFinishMedal(result);
+    if (!isDuel && !isCampaign) this.renderFinishMedal(result);
     this.setMode('FINISH');
   }
 
@@ -1936,6 +2072,7 @@ export class UIManager {
               </div>
             </div>
             <div class="alpine-duel-pill alpine-hidden" data-role="duel-pill"></div>
+            <div class="alpine-campaign-pill alpine-hidden" data-role="campaign-pill"></div>
           </div>
 
           <div class="alpine-top-right alpine-hud-interactive">
@@ -2194,6 +2331,7 @@ export class UIManager {
             <div class="toy-finish-star-hint" data-role="finish-star-hint"></div>
             <span class="alpine-hidden" data-role="finish-medal"></span>
           </div>
+          <div class="camp-finish-checks alpine-hidden" data-role="finish-campaign"></div>
           <div class="toy-finish-stats" data-role="finish-stats"></div>
           <div class="toy-duel-compare alpine-hidden" data-role="finish-duel-compare"></div>
           <div class="club-rewards alpine-hidden" data-role="finish-rewards" aria-label="Награды" tabindex="0"></div>
@@ -2248,6 +2386,8 @@ export class UIManager {
     this.comboTextEl = this.q('[data-role="combo-text"]');
     this.comboFillEl = this.q('[data-role="combo-fill"]');
     this.duelPillEl = this.q('[data-role="duel-pill"]');
+    this.campaignPillEl = this.q('[data-role="campaign-pill"]');
+    this.finishCampaignEl = this.q('[data-role="finish-campaign"]');
     this.progressDiffDotEl = this.q('[data-role="progress-diff-dot"]');
     this.progressTrackEl = this.q('[data-role="progress-track"]');
     this.progressRailEl = this.q('.alpine-progress-rail');
@@ -2291,6 +2431,7 @@ export class UIManager {
     this.selectionSummaryEl = this.q('[data-role="selection-summary"]');
     this.trophyCountEl = this.q('[data-role="trophy-count"]');
     this.finishMedalEl = this.q('[data-role="finish-medal"]');
+    this.trackFiltersEl = this.q('[data-pane="tracks"] .gs-filters');
     this.trackDiffFilterBtns = Array.from(
       this.root.querySelectorAll<HTMLButtonElement>('[data-diff-filter]'),
     );
@@ -2734,6 +2875,11 @@ export class UIManager {
       card.classList.toggle('selected', on);
       card.setAttribute('aria-checked', String(on));
     });
+    if (mode === 'campaign') {
+      const frontier = getFrontierStageIndex(this.campaignProgress);
+      const stage = CAMPAIGN_STAGES[frontier];
+      if (stage) this.selectedTrackId = stage.trackId;
+    }
     this.syncStepper();
     this.syncWizardFooter();
     this.updateSelectionSummary();
@@ -2778,7 +2924,9 @@ export class UIManager {
       if (this.gearStep === 'gear') this.stepGearSlide(left ? -1 : 1);
       else if (this.gearStep === 'tracks') this.stepTrackSlide(left ? -1 : 1);
       else if (!ev.repeat) {
-        this.setRunMode(this.selectedRunMode === 'solo' ? 'duel' : 'solo');
+        const curIdx = MODE_ORDER.indexOf(this.selectedRunMode);
+        const nextIdx = (curIdx + (left ? -1 : 1) + MODE_ORDER.length) % MODE_ORDER.length;
+        this.setRunMode(MODE_ORDER[nextIdx]!);
         this.callbacks.onUiTick?.();
       }
     } else if (ev.key === 'Backspace') {
@@ -3068,13 +3216,23 @@ export class UIManager {
     const next: Record<WizardStep, string> = {
       mode: 'Выбрать снаряжение →',
       gear: 'Выбрать трассу →',
-      tracks: this.selectedRunMode === 'duel' ? '⚔ В дуэль!' : 'На старт!',
+      tracks: this.selectedRunMode === 'duel'
+        ? '⚔ В дуэль!'
+        : this.selectedRunMode === 'campaign'
+          ? '🏆 Начать этап!'
+          : 'На старт!',
     };
+    const stageLocked = this.selectedRunMode === 'campaign' && (() => {
+      const st = getCampaignStageByTrack(this.selectedTrackId);
+      return Boolean(st && !isStageUnlocked(this.campaignProgress, st.index));
+    })();
     this.wizardBackBtnEl.innerHTML = back[this.gearStep];
-    this.wizardNextBtnEl.disabled = this.runLoading;
+    this.wizardNextBtnEl.disabled = this.runLoading || (this.gearStep === 'tracks' && stageLocked);
     this.wizardNextBtnEl.innerHTML = this.runLoading
       ? 'Загрузка трассы…'
-      : next[this.gearStep] + keyHint('Enter / Пробел');
+      : stageLocked
+        ? '🔒 Этап закрыт'
+        : next[this.gearStep] + keyHint('Enter / Пробел');
   }
 
   /** The first opening takes the stills, once the modal has finished its own entrance. */
@@ -3172,12 +3330,26 @@ export class UIManager {
 
   private renderTrackCards(): void {
     const bestScore = (id: TrackId) => this.recordProvider?.getBestScore(id) ?? 0;
-    const maxTrophies = this.tracks.length * 3;
-    this.trophyCountEl.textContent = `🏆 ${countTrophies(bestScore)} / ${maxTrophies}`;
+    const isCamp = this.selectedRunMode === 'campaign';
+    this.trackFiltersEl.classList.toggle('alpine-hidden', isCamp);
+    if (isCamp) {
+      const sum = getCampaignSummary(this.campaignProgress);
+      this.trophyCountEl.textContent = `🏆 ${sum.completedStages}/${sum.totalStages} · ★ ${sum.totalStars}/${sum.maxStars}`;
+    } else {
+      const maxTrophies = this.tracks.length * 3;
+      this.trophyCountEl.textContent = `🏆 ${countTrophies(bestScore)} / ${maxTrophies}`;
+    }
+
+    const orderedTracks = isCamp
+      ? CAMPAIGN_STAGES
+          .map((s) => this.tracks.find((t) => t.id === s.trackId))
+          .filter((t): t is TrackCardSummary => Boolean(t))
+      : this.tracks;
+
     const visibleTracks =
-      this.trackDiffFilter === 'all'
-        ? this.tracks
-        : this.tracks.filter((t) => t.difficulty === this.trackDiffFilter);
+      isCamp || this.trackDiffFilter === 'all'
+        ? orderedTracks
+        : orderedTracks.filter((t) => t.difficulty === this.trackDiffFilter);
 
     this.visibleTrackIds = visibleTracks.map((t) => t.id);
     if (visibleTracks.length > 0 && !this.visibleTrackIds.includes(this.selectedTrackId)) {
@@ -3190,31 +3362,47 @@ export class UIManager {
         const diff = DIFFICULTY_INFO[t.difficulty];
         const def = this.trackDefMap.get(t.id);
         const rec = this.recordProvider?.getBestRecord(t.id, this.selectedGear) ?? null;
+        const campStage = isCamp ? getCampaignStageByTrack(t.id) : undefined;
+        const campUnlocked = campStage ? isStageUnlocked(this.campaignProgress, campStage.index) : true;
+        const campStars = campStage ? getStageStars(this.campaignProgress, campStage.index) : 0;
         const stars = this.wave2.profile?.active.stars[t.id];
-        const starCount = stars?.filter(Boolean).length ?? 0;
+        const starText = campStage
+          ? `${'★'.repeat(campStars)}${'☆'.repeat(3 - campStars)}`
+          : starRow(stars);
         const gifts = def?.giftCount ?? 0;
         const jumps = def?.jumps.length ?? 0;
         const tunnels = def?.tunnels?.length ?? 0;
-        const chips = [
-          `${WEATHER_ICONS[t.defaultWeather]} ${WEATHER_LABELS[t.defaultWeather]}`,
-          gifts > 0 && `🎁 ${gifts}`,
-          jumps > 0 && `🛫 ${jumps}&nbsp;${plural(jumps, 'трамплин', 'трамплина', 'трамплинов')}`,
-          tunnels > 0 && (tunnels > 1 ? `⛰ ${tunnels}&nbsp;${plural(tunnels, 'тоннель', 'тоннеля', 'тоннелей')}` : '⛰ Тоннель'),
-          (def?.loops?.length ?? 0) > 0 && '🔁 Петля',
-          rec && `Рекорд ${rec.bestScore.toLocaleString('ru-RU')}`,
-        ].filter(Boolean);
+        const chips = campStage
+          ? [
+              `⏱ ≤ ${formatTime(campStage.timeTargets[0])}`,
+              `🏆 ≥ ${campStage.scoreTargets[0].toLocaleString('ru-RU')}`,
+              campStage.isBoss && '⚔ Босс: Грумм',
+              !campUnlocked && '🔒 Пройди прошлый этап',
+            ].filter(Boolean)
+          : [
+              `${WEATHER_ICONS[t.defaultWeather]} ${WEATHER_LABELS[t.defaultWeather]}`,
+              gifts > 0 && `🎁 ${gifts}`,
+              jumps > 0 && `🛫 ${jumps}&nbsp;${plural(jumps, 'трамплин', 'трамплина', 'трамплинов')}`,
+              tunnels > 0 && (tunnels > 1 ? `⛰ ${tunnels}&nbsp;${plural(tunnels, 'тоннель', 'тоннеля', 'тоннелей')}` : '⛰ Тоннель'),
+              (def?.loops?.length ?? 0) > 0 && '🔁 Петля',
+              rec && `Рекорд ${rec.bestScore.toLocaleString('ru-RU')}`,
+            ].filter(Boolean);
+
+        const badge = campStage
+          ? `${campStage.chapterIcon} Этап ${campStage.index + 1}/${CAMPAIGN_STAGES.length} · ${campStage.chapterTitle}`
+          : diff.label;
 
         return `
-          <div class="gs-card gs-slide" data-track-id="${t.id}" data-difficulty="${t.difficulty}" role="button" tabindex="0"
-            aria-label="${t.name}. ${diff.label}. Длина ${t.length} м, перепад ${t.verticalDrop} м. Звёзд: ${starCount} из 3">
-            <div class="gs-visual"><img class="gs-track-cover" data-cover="${t.id}" alt="" decoding="async" draggable="false"></div>
+          <div class="gs-card gs-slide${campUnlocked ? '' : ' is-locked'}" data-track-id="${t.id}" data-difficulty="${t.difficulty}" role="button" tabindex="0"
+            aria-label="${t.name}. ${badge}. ${campUnlocked ? '' : 'Закрыт.'}">
+            <div class="gs-visual"><img class="gs-track-cover" data-cover="${t.id}" alt="" decoding="async" draggable="false">${campUnlocked ? '' : '<span class="camp-lock-overlay" aria-hidden="true">🔒</span>'}</div>
             <div class="gs-panel">
               <div class="gs-track-head">
-                <span class="gs-diff-pill"><span class="alpine-diff-dot" style="background:${diff.dotColor};color:${diff.dotColor}"></span>${diff.label}</span>
-                <span class="club-track-stars">${starRow(stars)}</span>
+                <span class="gs-diff-pill"><span class="alpine-diff-dot" style="background:${diff.dotColor};color:${diff.dotColor}"></span>${badge}</span>
+                <span class="club-track-stars">${starText}</span>
               </div>
               <h3 class="gs-title">${t.name}</h3>
-              <p class="gs-text">${t.subtitle}</p>
+              <p class="gs-text">${campStage ? CAMPAIGN_CHAPTERS[campStage.chapterIndex]!.subtitle : t.subtitle}</p>
               <div class="gs-facts">
                 <div class="gs-fact"><b>📏 ${t.length.toLocaleString('ru-RU')}&nbsp;м</b><small>длина</small></div>
                 <div class="gs-fact"><b>⬇ ${t.verticalDrop}&nbsp;м</b><small>перепад</small></div>

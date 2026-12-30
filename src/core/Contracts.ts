@@ -192,6 +192,8 @@ export interface PlayerProfile {
   activeQuests: QuestProgress[];
   /** Quests handed out so far: picks the next one and keeps ids unique */
   questCounter: number;
+  /** Progress for Campaign mode («Кубок Альп») */
+  campaign?: CampaignProgressState;
 }
 
 export type TrackFeatureKind = 'turbo_gate' | 'slalom_gate' | 'mogul' | 'snowman' | 'ice_block';
@@ -487,7 +489,52 @@ export interface RunScoreBreakdown {
   wipeouts: number;
 }
 
-export type RunMode = 'solo' | 'duel';
+export type RunMode = 'solo' | 'duel' | 'campaign';
+
+export interface CampaignStageRecord {
+  bestTimeSec: number | null;
+  bestScore: number;
+  stars: 0 | 1 | 2 | 3;
+  beatGrumm?: boolean;
+}
+
+export interface CampaignProgressState {
+  stages: Record<string, CampaignStageRecord>;
+  claimedChapters: number[];
+}
+
+export interface CampaignLiveTarget {
+  stageIndex: number;
+  totalStages: number;
+  chapterIndex: number;
+  chapterTitle: string;
+  targetTimeSec: number;
+  targetScore: number;
+  goldTimeSec: number;
+  goldScore: number;
+  isBoss: boolean;
+}
+
+export interface CampaignRunOutcome {
+  stageIndex: number;
+  totalStages: number;
+  chapterIndex: number;
+  chapterTitle: string;
+  passed: boolean;
+  starsEarned: 0 | 1 | 2 | 3;
+  bestStars: 0 | 1 | 2 | 3;
+  timePassed: boolean;
+  scorePassed: boolean;
+  targetTimeSec: number;
+  targetScore: number;
+  isBoss: boolean;
+  beatGrumm: boolean;
+  newlyUnlockedStageIndex: number | null;
+  newlyUnlockedTrackName: string | null;
+  chapterCompleted: boolean;
+  chapterRewardLabel: string | null;
+  rewardCookies: number;
+}
 
 export interface DuelRivalResult {
   name: string;
@@ -519,6 +566,7 @@ export interface RunResult {
   breakdown?: RunScoreBreakdown;
   runMode?: RunMode;
   duel?: DuelRivalResult;
+  campaign?: CampaignRunOutcome;
   /** The next medal when the score fell at most 15% short of it */
   nearMissMedal?: { medal: 'bronze' | 'silver' | 'gold'; deficit: number } | null;
   trackId: TrackId;

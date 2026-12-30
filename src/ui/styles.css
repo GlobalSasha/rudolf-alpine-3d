@@ -790,6 +790,7 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   border-radius: var(--alpine-radius);
   background: var(--alpine-glass);
   border: 1px solid var(--alpine-glass-border);
+  contain: layout style paint;
 }
 
 .alpine-metric {
@@ -811,6 +812,7 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   color: #fff;
+  min-width: 66px;
 }
 
 .alpine-combo-badge {
@@ -873,6 +875,7 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   background: var(--alpine-glass);
   border: 1px solid var(--alpine-glass-border);
   box-shadow: 0 10px 28px rgba(4, 10, 20, 0.34);
+  contain: layout style paint;
 }
 
 .alpine-progress-header {
@@ -908,6 +911,8 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   color: var(--alpine-amber-bright);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+  min-width: 62px;
+  text-align: right;
 }
 
 .alpine-track-map-wrap {
@@ -1004,6 +1009,7 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   background: var(--alpine-glass);
   border: 1px solid var(--alpine-glass-border);
   min-width: 146px;
+  contain: layout style paint;
 }
 
 .alpine-speedo-row {
@@ -1105,6 +1111,7 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   box-shadow: 0 8px 26px rgba(4, 10, 20, 0.42);
   animation: alpineHazardPulse 1.15s ease-in-out infinite;
   pointer-events: none;
+  contain: layout style paint;
 }
 
 .alpine-hazard-pill.hazard-jump {
@@ -3007,8 +3014,8 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 
 .gs-modes {
   display: grid;
-  grid-template: minmax(0, 1fr) auto / repeat(2, minmax(0, 1fr));
-  column-gap: 18px;
+  grid-template: minmax(0, 1fr) auto / repeat(3, minmax(0, 1fr));
+  column-gap: 14px;
   padding-inline: 6px;
 }
 
@@ -3448,8 +3455,8 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 /* Upright phones: the stage goes above the panel */
 @container gs-shell (max-width: 600px) and (max-aspect-ratio: 5/4) {
   .gs-modes {
-    grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1fr);
-    row-gap: 16px;
+    grid-template: repeat(3, minmax(0, 1fr)) / minmax(0, 1fr);
+    row-gap: 12px;
   }
 
   .gs-mode {
@@ -3799,6 +3806,7 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
   padding: 6px 13px;
   border-radius: 999px;
   border: 2px solid rgba(255, 255, 255, 0.8);
+  contain: layout style paint;
   font-size: 12.5px;
   font-weight: 900;
   letter-spacing: 0.01em;
@@ -3817,6 +3825,69 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 
 .alpine-duel-pill.is-even {
   background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+}
+
+/* ==================== CAMPAIGN MODE («КУБОК АЛЬП») ==================== */
+.alpine-campaign-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 224, 130, 0.72);
+  background: rgba(18, 28, 48, 0.86);
+  color: #fff8e1;
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  contain: layout style paint;
+}
+.alpine-campaign-pill.is-ok {
+  border-color: rgba(74, 222, 128, 0.9);
+  background: rgba(12, 74, 48, 0.88);
+}
+.alpine-campaign-pill.is-late {
+  border-color: rgba(251, 113, 133, 0.9);
+  background: rgba(120, 22, 38, 0.88);
+}
+.gs-card.is-locked {
+  opacity: 0.62;
+  filter: grayscale(0.55);
+}
+.camp-lock-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 46px;
+  background: rgba(8, 14, 24, 0.56);
+}
+.camp-finish-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  margin: 8px 0 4px;
+}
+.camp-check {
+  padding: 7px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f1f5f9;
+}
+.camp-check.ok {
+  background: rgba(21, 128, 61, 0.35);
+  border-color: rgba(74, 222, 128, 0.65);
+  color: #dcfce7;
+}
+.camp-check.miss {
+  background: rgba(190, 18, 60, 0.32);
+  border-color: rgba(251, 113, 133, 0.6);
+  color: #ffe4e6;
 }
 
 /* Finish Ribbon variants for Duel */

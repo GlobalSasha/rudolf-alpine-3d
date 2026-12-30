@@ -1,5 +1,12 @@
-import type { GearType, PlayerProfile, TrackId } from '../core/Contracts';
+import type { CampaignProgressState, CampaignRunOutcome, GearType, PlayerProfile, TrackId } from '../core/Contracts';
 import { TRACK_LIST } from '../data/tracks';
+import {
+  applyCampaignProgress,
+  CAMPAIGN_CHAPTERS,
+  createEmptyCampaignProgress,
+  evaluateCampaignRun,
+  normalizeCampaignProgress,
+} from './Campaign';
 import { ensureThreeQuests } from './QuestSystem';
 import type { LeaderboardEntry, TrackBestRecord } from './ScoreSystem';
 
@@ -260,6 +267,35 @@ export class ProfileStore {
     return true;
   }
 
+  public getCampaignProgress(): CampaignProgressState {
+    const profile = this.find()!;
+    return copy(normalizeCampaignProgress(profile.campaign));
+  }
+
+  public recordCampaignRun(
+    stageIndex: number,
+    run: { timeSeconds: number; score: number; beatGrumm: boolean },
+  ): CampaignRunOutcome {
+    const profile = this.find()!;
+    const current = normalizeCampaignProgress(profile.campaign);
+    const outcome = evaluateCampaignRun(current, stageIndex, run);
+    profile.campaign = applyCampaignProgress(current, outcome, run.timeSeconds, run.score);
+    if (outcome.rewardCookies > 0) {
+      profile.cookies += outcome.rewardCookies;
+    }
+    if (outcome.chapterCompleted) {
+      const ch = CAMPAIGN_CHAPTERS[outcome.chapterIndex];
+      if (ch?.rewardHat && !profile.unlockedHats.includes(ch.rewardHat)) {
+        profile.unlockedHats.push(ch.rewardHat);
+      }
+      if (ch?.rewardTrail && !profile.unlockedTrails.includes(ch.rewardTrail)) {
+        profile.unlockedTrails.push(ch.rewardTrail);
+      }
+    }
+    this.commit();
+    return outcome;
+  }
+
   // Storage
 
   private find(id = this.state.activeProfileId): PlayerProfile | undefined {
@@ -371,6 +407,7 @@ function newProfile(id: string, name: string, avatar: string): PlayerProfile {
     id, name, avatar, createdAt: Date.now(), cookies: 0, completedQuests: 0,
     unlockedHats: ['classic'], equippedHat: 'classic', unlockedTrails: ['snow_classic'], equippedTrail: 'snow_classic',
     stars: {}, adventStickers: [], activeQuests: [], questCounter: 0,
+    campaign: createEmptyCampaignProgress(),
   };
   ensureThreeQuests(profile);
   return profile;
@@ -421,5 +458,6 @@ function parseProfile(raw: Record<string, unknown>): PlayerProfile {
   p.adventStickers = list(raw.adventStickers, []);
   p.activeQuests = list<unknown>(raw.activeQuests, []).filter(isObject) as unknown as PlayerProfile['activeQuests'];
   p.questCounter = count(raw.questCounter);
+  p.campaign = normalizeCampaignProgress(raw.campaign);
   return p;
 }

@@ -53,8 +53,8 @@ describe('Android thermal optimization invariants', () => {
   it('gates powerPreference, shadows, preload, chess rendering, and touch backdrop blurs cleanly', () => {
     const gameSrc = readFileSync(resolve(ROOT, 'src/core/Game.ts'), 'utf8');
     expect(gameSrc).toMatch(/powerPreference:\s*isMobile\s*\?\s*'default'\s*:\s*'high-performance'/);
-    expect(gameSrc).toMatch(/shadowMap\.type\s*=\s*isMobile\s*\?\s*THREE\.PCFShadowMap\s*:\s*THREE\.PCFSoftShadowMap/);
-    expect(gameSrc).toMatch(/if\s*\(!this\.isIOS\s*&&\s*!this\.isTouch\)\s*\{\s*window\.setTimeout\(\(\)\s*=>\s*SlopeWorld\.preloadAssets/);
+    expect(gameSrc).toMatch(/shadowMap\.type\s*=\s*(?:isMobile\s*\?\s*THREE\.PCFShadowMap\s*:\s*THREE\.PCFSoftShadowMap|THREE\.PCFShadowMap)/);
+    expect(gameSrc).toMatch(/if\s*\(!this\.isIOS\s*&&\s*!this\.isTouch\)\s*\{\s*window\.setTimeout\(\(\)\s*=>\s*\{?[\s\S]{0,140}?SlopeWorld\.preloadAssets/);
     expect(gameSrc).toMatch(/!this\.chessModal\.isOpen\(\)\s*&&\s*!this\.contextLost/);
 
     const cssSrc = readFileSync(resolve(ROOT, 'src/ui/styles.css'), 'utf8');

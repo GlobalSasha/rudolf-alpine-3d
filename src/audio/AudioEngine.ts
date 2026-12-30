@@ -1713,8 +1713,8 @@ export class AudioEngine {
     this.sfxBus.gain.value = SFX_BUS_GAIN * this.sfxVolume;
     this.sfxBus.connect(this.masterGain);
 
-    this.noiseBuffer = this.createWhiteNoiseBuffer(ctx, 2.5);
-    this.pinkNoiseBuffer = this.createPinkNoiseBuffer(ctx, 4.0);
+    this.noiseBuffer = this.createWhiteNoiseBuffer(ctx, 1.0);
+    this.pinkNoiseBuffer = this.createPinkNoiseBuffer(ctx, 1.5);
 
     // Continuous Wind Loop
     const windSrc = ctx.createBufferSource();

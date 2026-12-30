@@ -553,13 +553,15 @@ export class SlopeWorld {
       const run = () => {
         const entry = queue[idx++];
         if (!entry) return;
-        void SlopeWorld.loadCachedGltf(entry[0], entry[1]).finally(scheduleNext);
+        void SlopeWorld.loadCachedGltf(entry[0], entry[1]).finally(() => {
+          globalThis.setTimeout(scheduleNext, 900);
+        });
       };
       if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
         (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number })
-          .requestIdleCallback(run, { timeout: 600 });
+          .requestIdleCallback(run, { timeout: 1200 });
       } else {
-        globalThis.setTimeout(run, 160);
+        globalThis.setTimeout(run, 400);
       }
     };
     scheduleNext();
@@ -811,6 +813,61 @@ export class SlopeWorld {
     this.buildGifts(propsRoot);
     this.buildPickups();
     this.applyDistanceCulling(0);
+    this.freezeStaticSubtrees();
+  }
+
+  private freezeStaticSubtrees(): void {
+    const skip = new Set<THREE.Object3D>();
+    for (const f of this.jumpFlagAnims) skip.add(f.mesh);
+    for (const w of this.wildlifeSpectators) skip.add(w.root);
+    for (const v of this.giftVisuals.values()) skip.add(v.root);
+    for (const v of this.starVisuals.values()) skip.add(v.root);
+    for (const v of this.powerUpVisuals.values()) skip.add(v.root);
+    if (this.penguinSquad) skip.add(this.penguinSquad.group);
+    if (this.grinchAmbush) skip.add(this.grinchAmbush.group);
+    if (this.resortProps) skip.add(this.resortProps.group);
+    if (this.town) skip.add(this.town.root);
+    if (this.iceReflections) skip.add(this.iceReflections.group);
+    if (this.cloudSea) skip.add(this.cloudSea);
+    if (this.finishEffects) skip.add(this.finishEffects);
+    if (this.beams) skip.add(this.beams);
+    if (this.nightMotes) skip.add(this.nightMotes);
+
+    const freezeNode = (obj: THREE.Object3D) => {
+      if (skip.has(obj)) return;
+      const n = obj.name || '';
+      if (
+        n.includes('Lift') ||
+        n.includes('Chair') ||
+        n.includes('Gondola') ||
+        n.includes('Cable') ||
+        n.includes('Flag') ||
+        n.includes('Banner') ||
+        n.includes('BNet') ||
+        n.includes('Fence') ||
+        n.includes('Smoke') ||
+        n.includes('Actor') ||
+        n.includes('Skater') ||
+        n.includes('Carousel') ||
+        n.includes('Ferris') ||
+        n.includes('Train') ||
+        n.includes('Delivery')
+      ) {
+        return;
+      }
+      obj.updateMatrix();
+      obj.matrixAutoUpdate = false;
+      for (let i = 0; i < obj.children.length; i++) {
+        freezeNode(obj.children[i]!);
+      }
+    };
+
+    this.group.updateMatrixWorld(true);
+    for (let i = 0; i < this.group.children.length; i++) {
+      freezeNode(this.group.children[i]!);
+    }
+    this.group.updateMatrix();
+    this.group.matrixAutoUpdate = false;
   }
 
   /**
