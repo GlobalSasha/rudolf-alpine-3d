@@ -64,8 +64,8 @@
         width: 100%;
         height: 100%;
         object-fit: cover;
-        object-position: 56% 42%;
-        transform-origin: 58% 42%;
+        object-position: 64% 38%;
+        transform-origin: 66% 38%;
         animation: aaaKenBurns 13s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
         will-change: transform;
       }
@@ -74,15 +74,15 @@
         to { transform: scale(1.075) translate3d(-0.9%, -0.45%, 0); }
       }
 
-      /* Layered alpine twilight vignette + bottom contrast scrim (keeps Rudolf & castle bright) */
+      /* Alpine-cobalt atmospheric scrim: preserves sunlit Variant 5 sky & clouds while sharpening UI contrast */
       .aaa-scrim {
         position: absolute;
         inset: 0;
         z-index: 1;
         pointer-events: none;
         background:
-          radial-gradient(62% 52% at 14% 12%, rgba(7, 13, 28, 0.56) 0%, rgba(7, 13, 28, 0) 100%),
-          linear-gradient(180deg, rgba(6, 11, 22, 0.32) 0%, rgba(6, 11, 22, 0.0) 28%, rgba(6, 11, 22, 0.08) 54%, rgba(6, 11, 22, 0.78) 80%, rgba(5, 9, 19, 0.96) 100%);
+          radial-gradient(54% 44% at 14% 12%, rgba(7, 36, 94, 0.56) 0%, rgba(7, 36, 94, 0) 100%),
+          linear-gradient(180deg, rgba(8, 36, 92, 0.24) 0%, rgba(8, 36, 92, 0) 26%, rgba(8, 36, 92, 0) 56%, rgba(7, 32, 84, 0.74) 82%, rgba(5, 22, 62, 0.92) 100%);
       }
 
       /* Lightweight GPU-compositor parallax snowfall (zero main-thread JS) */
@@ -161,32 +161,31 @@
       }
       .aaa-title {
         margin: 0;
-        font-family: 'Pattaya', 'Cormorant Garamond', Georgia, serif;
-        font-size: clamp(28px, 4.2vw, 48px);
-        font-weight: 700;
+        font-family: 'Manrope', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
+        font-size: clamp(28px, 4.4vw, 50px);
+        font-weight: 900;
         line-height: 1.02;
-        letter-spacing: 0.015em;
-        color: #fbf7ef;
-        text-shadow: 0 4px 24px rgba(3, 8, 18, 0.82), 0 1px 2px rgba(3, 8, 18, 0.9);
+        letter-spacing: -0.025em;
+        color: #ffffff;
+        text-shadow: 0 3px 0 #0a42a0, 0 8px 22px rgba(4, 20, 56, 0.65);
       }
       .aaa-title span {
-        color: #ffd382;
+        color: #ffe48d;
       }
       .aaa-edition-badge {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        padding: 6px 12px;
+        gap: 8px;
+        padding: 7px 14px;
         border-radius: 999px;
-        border: 1px solid rgba(255, 224, 166, 0.24);
-        background: rgba(8, 15, 29, 0.54);
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
+        border: 1.5px solid rgba(152, 234, 255, 0.55);
+        background: rgba(6, 46, 118, 0.72);
+        box-shadow: 0 3px 0 rgba(3, 24, 68, 0.65), 0 8px 18px rgba(4, 18, 52, 0.35);
         font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 0.14em;
+        font-weight: 800;
+        letter-spacing: 0.12em;
         text-transform: uppercase;
-        color: rgba(247, 244, 238, 0.86);
+        color: #f4fbff;
       }
       .aaa-edition-dot {
         width: 6px;
@@ -284,34 +283,70 @@
         white-space: nowrap;
       }
       .aaa-percent {
-        font-size: clamp(20px, 2.4vw, 28px);
-        font-weight: 800;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 68px;
+        padding: 5px 14px;
+        border-radius: 999px;
+        border: 2px solid #ffe494;
+        background: linear-gradient(180deg, #1b65cc, #0b3c94);
+        box-shadow: 0 3px 0 #05225c, 0 6px 16px rgba(3, 18, 56, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+        font-size: clamp(16px, 2vw, 22px);
+        font-weight: 900;
         line-height: 1;
         letter-spacing: -0.02em;
         font-variant-numeric: tabular-nums;
-        color: #fff6e2;
-        text-shadow: 0 2px 14px rgba(242, 179, 90, 0.35);
+        color: #fff9e6;
       }
 
-      /* Sleek AAA Golden Ski-Edge Progress Rail (GPU scaleX, zero width reflow) */
+      /* Tactile Game-Style Alpine Ski-Track Loading Slider (GPU scaleX + translate3d) */
+      .loading-slider-wrap {
+        position: relative;
+        width: 100%;
+        padding: 10px 0;
+        container-type: inline-size;
+      }
       .loading-track {
         position: relative;
         width: 100%;
-        height: 4px;
+        height: 20px;
         border-radius: 999px;
         overflow: hidden;
-        background: rgba(255, 245, 228, 0.14);
-        box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+        border: 2.5px solid rgba(255, 255, 255, 0.95);
+        background: linear-gradient(180deg, rgba(6, 30, 82, 0.86), rgba(14, 56, 134, 0.76));
+        box-shadow: 0 4px 0 #072664, 0 10px 24px rgba(3, 18, 56, 0.48), inset 0 3px 6px rgba(2, 14, 42, 0.6);
       }
+      .loading-ticks {
+        position: absolute;
+        inset: 0;
+        z-index: 2;
+        pointer-events: none;
+      }
+      .loading-ticks span {
+        position: absolute;
+        top: 50%;
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.72);
+        box-shadow: 0 0 6px rgba(173, 232, 255, 0.75);
+        transform: translate(-50%, -50%);
+      }
+      .loading-ticks span:nth-child(1) { left: 25%; }
+      .loading-ticks span:nth-child(2) { left: 50%; }
+      .loading-ticks span:nth-child(3) { left: 75%; }
       .loading-fill {
         position: relative;
+        z-index: 1;
         width: 100%;
         height: 100%;
         border-radius: inherit;
+        overflow: hidden;
         transform-origin: left center;
         transform: scaleX(var(--progress-scale, 0.02));
-        background: linear-gradient(90deg, #d98c32 0%, #f5be64 60%, #fff3cf 100%);
-        box-shadow: 0 0 14px rgba(255, 206, 114, 0.75);
+        background: linear-gradient(90deg, #1ea7ff 0%, #5ee0ff 48%, #ffd24d 84%, #fff3b0 100%);
+        box-shadow: inset 0 2px 1px rgba(255, 255, 255, 0.8), 0 0 16px rgba(102, 224, 255, 0.55);
         transition: transform 140ms linear;
         will-change: transform;
       }
@@ -319,12 +354,75 @@
         content: '';
         position: absolute;
         inset: 0;
-        background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.65) 50%, transparent 100%);
-        transform: translateX(-100%);
-        animation: aaaShimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        width: 200%;
+        background: repeating-linear-gradient(
+          -55deg,
+          rgba(255, 255, 255, 0.30) 0px,
+          rgba(255, 255, 255, 0.30) 10px,
+          transparent 10px,
+          transparent 22px
+        );
+        transform: translateX(-22px);
+        animation: aaaCandyStripe 0.9s linear infinite;
+        will-change: transform;
       }
-      @keyframes aaaShimmer {
-        to { transform: translateX(100%); }
+      @keyframes aaaCandyStripe {
+        from { transform: translateX(-22px); }
+        to { transform: translateX(0); }
+      }
+      .loading-flag {
+        position: absolute;
+        right: 2px;
+        top: 50%;
+        z-index: 3;
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        border: 2px solid #ffffff;
+        background: linear-gradient(180deg, #ffffff, #d9efff);
+        box-shadow: 0 3px 0 #072664, 0 5px 12px rgba(3, 18, 56, 0.45);
+        display: grid;
+        place-items: center;
+        transform: translateY(-50%);
+        pointer-events: none;
+      }
+      .loading-flag svg {
+        width: 15px;
+        height: 15px;
+        display: block;
+      }
+      .loading-rider {
+        position: absolute;
+        left: 0;
+        top: 50%;
+        z-index: 4;
+        width: 40px;
+        height: 40px;
+        pointer-events: none;
+        transform: translate3d(clamp(16px, calc(var(--progress-scale, 0.02) * 100cqw), calc(100cqw - 18px)), -50%, 0) translate3d(-50%, 0, 0);
+        transition: transform 140ms linear;
+        will-change: transform;
+      }
+      .loading-rider-badge {
+        width: 100%;
+        height: 100%;
+        border-radius: 50%;
+        border: 2.5px solid #ffffff;
+        background: radial-gradient(circle at 35% 28%, #fff8dc, #ffd24d 58%, #e59312 100%);
+        box-shadow: 0 3px 0 #9a5706, 0 6px 16px rgba(4, 20, 58, 0.55);
+        display: grid;
+        place-items: center;
+        animation: riderBob 1.1s ease-in-out infinite;
+        will-change: transform;
+      }
+      .loading-rider-badge svg {
+        width: 26px;
+        height: 26px;
+        display: block;
+      }
+      @keyframes riderBob {
+        0%, 100% { transform: translate3d(0, 0, 0) rotate(-3deg); }
+        50% { transform: translate3d(0, -3px, 0) rotate(3deg); }
       }
 
       /* Error fallback panel */
@@ -369,15 +467,21 @@
         }
         .aaa-title { font-size: clamp(22px, 4.5vw, 30px); }
         .aaa-eyebrow { font-size: 10px; }
+        .aaa-edition-badge { display: none; }
         .aaa-footer { gap: 9px; }
         .aaa-tip-text { font-size: 12px; line-height: 1.35; }
         .loading-label { font-size: 12px; }
-        .aaa-percent { font-size: 19px; }
+        .aaa-percent { font-size: 15px; min-width: 56px; padding: 4px 10px; }
+        .loading-track { height: 16px; }
+        .loading-rider { width: 32px; height: 32px; }
+        .loading-rider-badge svg { width: 21px; height: 21px; }
+        .loading-flag { width: 24px; height: 24px; }
+        .loading-flag svg { width: 13px; height: 13px; }
       }
 
       /* Mobile portrait */
       @media (max-width: 680px) and (orientation: portrait) {
-        .aaa-art { object-position: 70% 36%; }
+        .aaa-art { object-position: 72% 36%; }
         .aaa-edition-badge { display: none; }
         .aaa-meta-row {
           flex-direction: column;
@@ -388,19 +492,22 @@
           flex-direction: row;
           align-items: center;
           justify-content: space-between;
+          gap: 10px;
         }
+        .loading-label { font-size: 11.5px; }
+        .aaa-percent { min-width: 58px; padding: 4px 11px; font-size: 16px; }
       }
 
       @media (prefers-reduced-motion: reduce) {
-        #loading-overlay, .loading-fill, .aaa-tip-text { transition: none; }
-        .aaa-art, .aaa-snow, .aaa-header, .aaa-footer, .aaa-spinner, .loading-fill::after {
+        #loading-overlay, .loading-fill, .loading-rider, .aaa-tip-text { transition: none; }
+        .aaa-art, .aaa-snow, .aaa-header, .aaa-footer, .aaa-spinner, .loading-fill::after, .loading-rider-badge {
           animation: none;
         }
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-DDrGpnA5.js"></script>
+    <script type="module" crossorigin src="./assets/index-Dxb8Av0Q.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/three-BtekLeLY.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-B4_DuPAb.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-C40YhcK1.css">
   </head>
   <body>
     <div id="app">
@@ -427,7 +534,7 @@
           </div>
           <div class="aaa-edition-badge" aria-hidden="true">
             <span class="aaa-edition-dot"></span>
-            16 трасс · 4 снаряда
+            18 трасс · 4 снаряда · Кубок Альп
           </div>
         </header>
 
@@ -452,7 +559,41 @@
               <span class="aaa-percent" data-role="loading-percent">0%</span>
             </div>
           </div>
-          <div class="loading-track"><div class="loading-fill"></div></div>
+          <div class="loading-slider-wrap" aria-hidden="true">
+            <div class="loading-track">
+              <div class="loading-ticks"><span></span><span></span><span></span></div>
+              <div class="loading-fill"></div>
+            </div>
+            <div class="loading-flag">
+              <svg viewBox="0 0 20 20" fill="none">
+                <path d="M4 18V3" stroke="#0b3c94" stroke-width="2" stroke-linecap="round"/>
+                <rect x="5" y="3" width="11" height="8" rx="1.2" fill="#ffffff" stroke="#0b3c94" stroke-width="1.3"/>
+                <path d="M5 3h2.75v2.67H5zm5.5 0h2.75v2.67H10.5zM7.75 5.67h2.75v2.66H7.75zm5.5 0H16v2.66h-2.75zM5 8.33h2.75V11H5zm5.5 0h2.75V11H10.5z" fill="#0b3c94"/>
+              </svg>
+            </div>
+            <div class="loading-rider">
+              <div class="loading-rider-badge">
+                <svg viewBox="0 0 32 32" fill="none">
+                  <path d="M9 11L6 6M9 8.5L7.5 7M23 11L26 6M23 8.5L24.5 7" stroke="#5c3317" stroke-width="2.2" stroke-linecap="round"/>
+                  <ellipse cx="9.2" cy="14.5" rx="2.6" ry="1.8" transform="rotate(-18 9.2 14.5)" fill="#a86734" stroke="#5c3317" stroke-width="1"/>
+                  <ellipse cx="22.8" cy="14.5" rx="2.6" ry="1.8" transform="rotate(18 22.8 14.5)" fill="#a86734" stroke="#5c3317" stroke-width="1"/>
+                  <circle cx="16" cy="18.5" r="8.5" fill="#c47d44" stroke="#5c3317" stroke-width="1.3"/>
+                  <ellipse cx="16" cy="21" rx="5.2" ry="3.8" fill="#f3d2b0"/>
+                  <path d="M9.5 13C10.5 7.5 15 4.5 18.8 5.4C21.2 6 22.5 8.5 23 13Z" fill="#e0314b" stroke="#7d1026" stroke-width="1.1"/>
+                  <path d="M10.4 10.6h12.2M11.6 8.2h9.8" stroke="#2f8f46" stroke-width="1.8"/>
+                  <circle cx="23.4" cy="6.6" r="2.1" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+                  <rect x="8.8" y="11.6" width="14.4" height="2.8" rx="1.4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.8"/>
+                  <circle cx="13" cy="17.6" r="1.45" fill="#2d1b10"/>
+                  <circle cx="19" cy="17.6" r="1.45" fill="#2d1b10"/>
+                  <circle cx="13.45" cy="17.1" r="0.5" fill="#ffffff"/>
+                  <circle cx="19.45" cy="17.1" r="0.5" fill="#ffffff"/>
+                  <circle cx="16" cy="20.4" r="2.65" fill="#ff2e4c" stroke="#9f1239" stroke-width="1"/>
+                  <circle cx="15.1" cy="19.5" r="0.85" fill="#ffc2cb"/>
+                  <path d="M13.8 23.6c1.2 1 3.2 1 4.4 0" stroke="#5c3317" stroke-width="1.2" stroke-linecap="round"/>
+                </svg>
+              </div>
+            </div>
+          </div>
         </footer>
       </div>
     </div>
