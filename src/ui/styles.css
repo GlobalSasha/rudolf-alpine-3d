@@ -123,12 +123,12 @@ body,
 
 .ny-menu-bg {
   object-fit: cover;
-  object-position: 50% 42%;
+  object-position: 62% 38%;
   will-change: transform;
 }
 
 .ny-menu-scrim {
-  background: linear-gradient(90deg, #02195099, #06379638 32%, transparent 56%);
+  background: linear-gradient(90deg, rgba(6, 36, 98, 0.64) 0%, rgba(10, 56, 142, 0.30) 36%, rgba(10, 56, 142, 0) 60%);
 }
 
 .ny-menu-layout {
@@ -1948,7 +1948,7 @@ html:not(.touch-ui) .alpine-fullscreen-btn {
 }
 
 @media (orientation: portrait) {
-  .ny-menu-bg { object-position: 72% 42%; }
+  .ny-menu-bg { object-position: 74% 38%; }
   .ny-menu-layout {
     align-items: flex-end;
     justify-content: center;

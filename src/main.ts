@@ -14,7 +14,7 @@ const LOADING_TIPS = [
 
 const LOADING_STAGES: Array<{ until: number; label: string }> = [
   { until: 0.26, label: 'Зажигаем огни альпийского шале…' },
-  { until: 0.56, label: 'Прокладываем 16 альпийских трасс…' },
+  { until: 0.56, label: 'Прокладываем 18 альпийских трасс…' },
   { until: 0.84, label: 'Готовим снаряжение Рудольфа…' },
   { until: 0.99, label: 'Настраиваем снег, ветер и сияние…' },
   { until: 1.01, label: 'Склон готов!' },
